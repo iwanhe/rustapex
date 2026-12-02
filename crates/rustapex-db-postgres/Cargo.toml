@@ -1,0 +1,21 @@
+[package]
+name = "rustapex-db-postgres"
+description = "PostgreSQL adapter and platform migrations for RustAPEX"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rustapex-db.workspace = true
+sqlx.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

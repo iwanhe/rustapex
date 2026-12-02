@@ -1,0 +1,392 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rustapex.dev/schema/metadata/v1/application.schema.json",
+  "title": "RustAPEX Application Definition",
+  "description": "Metadata schema v1.0. An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "application", "pages"],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this metadata schema the document conforms to.",
+      "const": "1.0"
+    },
+    "application": { "$ref": "#/$defs/application" },
+    "datasources": {
+      "description": "Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "$ref": "#/$defs/datasource" }
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/page" }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 63
+    },
+    "slug": {
+      "description": "URL-safe identifier: lowercase letters, digits and single hyphens.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 63
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "plain_text": {
+      "description": "Plain text. Always output-encoded by the renderer; HTML is never interpreted.",
+      "type": "string",
+      "maxLength": 4000
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "column_name": {
+      "description": "Database column or table name (unquoted identifier).",
+      "type": "string",
+      "pattern": "^[a-z_][a-z0-9_]*$",
+      "maxLength": 63
+    },
+    "secret_name": {
+      "description": "Name of an environment variable / secret holding the connection string.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "maxLength": 128
+    },
+    "role_name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "maxLength": 63
+    },
+    "application": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "slug", "version"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "name": { "$ref": "#/$defs/label" },
+        "slug": { "$ref": "#/$defs/slug" },
+        "version": { "$ref": "#/$defs/semver" },
+        "description": { "$ref": "#/$defs/plain_text" },
+        "home_page": {
+          "description": "Page id opened at the application root. Defaults to the first page.",
+          "$ref": "#/$defs/identifier"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "theme": { "$ref": "#/$defs/identifier" },
+            "timezone": { "type": "string", "pattern": "^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*$", "maxLength": 64 },
+            "locale": { "type": "string", "pattern": "^[a-z]{2,3}(?:-[A-Z]{2})?$" }
+          }
+        },
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authentication": { "type": "boolean", "default": true },
+            "roles": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/role_name" }
+            }
+          }
+        },
+        "navigation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["side_menu", "top_menu", "none"], "default": "side_menu" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label", "page"],
+                "properties": {
+                  "label": { "$ref": "#/$defs/label" },
+                  "page": { "$ref": "#/$defs/identifier" },
+                  "icon": { "$ref": "#/$defs/identifier" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "datasource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "connection_secret"],
+      "properties": {
+        "type": { "enum": ["postgres"] },
+        "connection_secret": { "$ref": "#/$defs/secret_name" },
+        "description": { "$ref": "#/$defs/plain_text" }
+      }
+    },
+    "authorization": {
+      "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roles"],
+      "properties": {
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/role_name" }
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "page_number", "name", "path"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "page_number": { "type": "integer", "minimum": 1, "maximum": 99999 },
+        "name": { "$ref": "#/$defs/label" },
+        "path": {
+          "type": "string",
+          "pattern": "^/(?:[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*)?$",
+          "maxLength": 200
+        },
+        "type": {
+          "enum": ["dashboard", "report", "form", "detail", "landing", "blank", "wizard", "modal"],
+          "default": "blank"
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": { "enum": ["single_column", "two_column", "three_column"], "default": "single_column" }
+          }
+        },
+        "authorization": { "$ref": "#/$defs/authorization" },
+        "regions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/region" }
+        },
+        "validations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/validation" }
+        },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dynamic_action" }
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "type": {
+          "description": "Allowlisted component type. Unknown types are rejected.",
+          "enum": ["container", "region", "form", "report", "interactive_report", "breadcrumb", "alert"]
+        },
+        "title": { "$ref": "#/$defs/label" },
+        "text": { "$ref": "#/$defs/plain_text" },
+        "variant": { "enum": ["info", "success", "warning", "danger"] },
+        "column": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "source": { "$ref": "#/$defs/table_source" },
+        "authorization": { "$ref": "#/$defs/authorization" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/item" }
+        },
+        "buttons": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/button" }
+        },
+        "regions": {
+          "description": "Child regions (only meaningful for containers).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/region" }
+        }
+      }
+    },
+    "table_source": {
+      "description": "Declarative table source. SQL text sources arrive in a later schema version together with SQL validation and allowlisting.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["datasource", "table"],
+      "properties": {
+        "datasource": { "$ref": "#/$defs/identifier" },
+        "schema": { "$ref": "#/$defs/column_name" },
+        "table": { "$ref": "#/$defs/column_name" },
+        "primary_key": { "$ref": "#/$defs/column_name" },
+        "columns": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/column_name" }
+        },
+        "order_by": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["column"],
+            "properties": {
+              "column": { "$ref": "#/$defs/column_name" },
+              "direction": { "enum": ["asc", "desc"], "default": "asc" }
+            }
+          }
+        },
+        "page_size": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "type": {
+          "enum": ["text", "textarea", "number", "date", "checkbox", "select", "hidden", "display_only", "lov"]
+        },
+        "label": { "$ref": "#/$defs/label" },
+        "source": { "$ref": "#/$defs/column_name" },
+        "default": { "type": ["string", "number", "boolean", "null"] },
+        "required": { "type": "boolean", "default": false },
+        "read_only": { "type": "boolean", "default": false },
+        "hidden": { "type": "boolean", "default": false },
+        "format_mask": { "type": "string", "maxLength": 64 },
+        "help_text": { "$ref": "#/$defs/plain_text" },
+        "css_class": { "type": "string", "pattern": "^[A-Za-z0-9_ -]*$", "maxLength": 200 },
+        "lov": { "$ref": "#/$defs/lov" },
+        "authorization": { "$ref": "#/$defs/authorization" }
+      }
+    },
+    "lov": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["static"],
+          "properties": {
+            "static": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["value", "label"],
+                "properties": {
+                  "value": { "type": ["string", "number"] },
+                  "label": { "$ref": "#/$defs/label" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["datasource", "table", "value_column", "label_column"],
+          "properties": {
+            "datasource": { "$ref": "#/$defs/identifier" },
+            "table": { "$ref": "#/$defs/column_name" },
+            "value_column": { "$ref": "#/$defs/column_name" },
+            "label_column": { "$ref": "#/$defs/column_name" }
+          }
+        }
+      ]
+    },
+    "button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "action"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "maxLength": 63 },
+        "label": { "$ref": "#/$defs/label" },
+        "action": { "enum": ["save", "submit", "delete", "cancel", "navigate"] },
+        "target_page": { "$ref": "#/$defs/identifier" },
+        "style": { "enum": ["primary", "secondary", "danger"], "default": "secondary" },
+        "authorization": { "$ref": "#/$defs/authorization" }
+      },
+      "if": { "properties": { "action": { "const": "navigate" } } },
+      "then": { "required": ["target_page"] }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "item"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "type": {
+          "enum": ["required", "min_length", "max_length", "greater_than", "less_than", "range", "pattern", "email"]
+        },
+        "item": { "$ref": "#/$defs/identifier" },
+        "value": { "type": ["string", "number"] },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "message": { "$ref": "#/$defs/plain_text" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["min_length", "max_length", "greater_than", "less_than", "pattern"] } } },
+          "then": { "required": ["value"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "range" } } },
+          "then": { "required": ["min", "max"] }
+        }
+      ]
+    },
+    "dynamic_action": {
+      "description": "Declarative event-driven behaviour. Executed by the runtime from an allowlist; no JavaScript.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "event", "execute"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "event": { "enum": ["click", "change", "submit", "load", "before_save"] },
+        "target": {
+          "description": "Item name or region id the event is bound to. Omit for page-level events such as load.",
+          "$ref": "#/$defs/identifier"
+        },
+        "condition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["operator"],
+          "properties": {
+            "operator": {
+              "enum": ["equals", "not_equals", "greater_than", "less_than", "is_null", "is_not_null"]
+            },
+            "value": { "type": ["string", "number", "boolean"] }
+          }
+        },
+        "execute": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "enum": ["show", "hide", "set_value", "enable", "disable", "refresh", "navigate", "submit", "alert", "execute_query"]
+              },
+              "target": { "$ref": "#/$defs/identifier" },
+              "value": { "type": ["string", "number", "boolean", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

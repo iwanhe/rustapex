@@ -1,0 +1,379 @@
+//! `rustapex` — one binary for the server, migrations and metadata tooling.
+
+mod client;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context as _, bail};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use rustapex_metadata::Format;
+use rustapex_server::{AdminToken, LogFormat, ServerConfig};
+
+use crate::client::Client;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "rustapex",
+    version,
+    about = "RustAPEX — metadata-driven enterprise application platform"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the HTTP server (platform API, runtime API, probes).
+    Server(ServerArgs),
+    /// Platform database operations.
+    #[command(subcommand)]
+    Db(DbCommand),
+    /// Application metadata operations.
+    #[command(subcommand)]
+    App(AppCommand),
+    /// Print the metadata JSON Schema (v1) for editor integration.
+    Schema,
+    /// Check that a running server is healthy and ready.
+    Doctor {
+        #[command(flatten)]
+        remote: RemoteArgs,
+        /// Only check liveness (used as the container health check).
+        #[arg(long)]
+        health_only: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct ServerArgs {
+    #[arg(long, env = "RUSTAPEX_BIND", default_value = "0.0.0.0:8080")]
+    bind: SocketAddr,
+    #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+    database_url: String,
+    /// Apply pending platform migrations before serving.
+    #[arg(long, env = "RUSTAPEX_MIGRATE")]
+    migrate: bool,
+    /// Bearer token protecting the platform API (min. 32 chars). Unset = API disabled.
+    #[arg(long, env = "RUSTAPEX_ADMIN_TOKEN", hide_env_values = true)]
+    admin_token: Option<String>,
+    #[arg(long, env = "RUSTAPEX_LOG_FORMAT", value_enum, default_value_t = LogFormatArg::Pretty)]
+    log_format: LogFormatArg,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LogFormatArg {
+    Pretty,
+    Json,
+}
+
+#[derive(Debug, Subcommand)]
+enum DbCommand {
+    /// Apply pending platform migrations.
+    Migrate {
+        #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+    },
+}
+
+#[derive(Debug, Args)]
+struct RemoteArgs {
+    /// Base URL of the RustAPEX server.
+    #[arg(long, env = "RUSTAPEX_URL", default_value = "http://localhost:8080")]
+    url: String,
+    /// Admin token for the platform API.
+    #[arg(long, env = "RUSTAPEX_ADMIN_TOKEN", hide_env_values = true)]
+    token: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum FormatArg {
+    Yaml,
+    Json,
+}
+
+impl From<FormatArg> for Format {
+    fn from(value: FormatArg) -> Self {
+        match value {
+            FormatArg::Yaml => Self::Yaml,
+            FormatArg::Json => Self::Json,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum AppCommand {
+    /// Validate metadata files locally (no server needed). Exit code 1 on any error.
+    Validate {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// List applications on the server.
+    List {
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Import a metadata file: creates the application or saves it as the new draft.
+    Import {
+        file: PathBuf,
+        /// Publish the draft right after importing.
+        #[arg(long)]
+        publish: bool,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Export an application (published version by default, else latest draft).
+    Export {
+        slug: String,
+        #[arg(long, value_enum, default_value_t = FormatArg::Yaml)]
+        format: FormatArg,
+        #[arg(long)]
+        revision: Option<i32>,
+        /// Write to this file instead of stdout.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Publish the current draft.
+    Publish {
+        slug: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Make a previously published revision live again.
+    Rollback {
+        slug: String,
+        #[arg(long)]
+        revision: i32,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    match cli.command {
+        Command::Server(args) => {
+            let log_format = match args.log_format {
+                LogFormatArg::Pretty => LogFormat::Pretty,
+                LogFormatArg::Json => LogFormat::Json,
+            };
+            rustapex_server::init_tracing(log_format);
+            let admin_token = args
+                .admin_token
+                .filter(|t| !t.is_empty())
+                .map(AdminToken::new)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
+            rustapex_server::serve(ServerConfig {
+                bind: args.bind,
+                database_url: args.database_url,
+                migrate: args.migrate,
+                admin_token,
+                log_format,
+            })
+            .await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Db(DbCommand::Migrate { database_url }) => {
+            let pool = rustapex_db_postgres::connect(&database_url, &Default::default()).await?;
+            rustapex_db_postgres::migrate(&pool).await?;
+            println!("platform migrations are up to date");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Schema => {
+            print!("{}", rustapex_metadata::SCHEMA_V1);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Doctor {
+            remote,
+            health_only,
+        } => doctor(&remote, health_only).await,
+        Command::App(cmd) => app(cmd).await,
+    }
+}
+
+async fn doctor(remote: &RemoteArgs, health_only: bool) -> anyhow::Result<ExitCode> {
+    let client = Client::new(&remote.url, remote.token.as_deref())?;
+    let probes: &[&str] = if health_only {
+        &["/health"]
+    } else {
+        &["/health", "/ready"]
+    };
+    let mut ok = true;
+    for probe in probes {
+        let (status, body) = client.probe(probe).await?;
+        let good = status.is_success();
+        ok &= good;
+        println!("{} {probe} {status} {body}", if good { "✔" } else { "✘" });
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
+    match cmd {
+        AppCommand::Validate { files } => {
+            let mut failed = 0;
+            for file in &files {
+                let text = std::fs::read_to_string(file)
+                    .with_context(|| format!("reading {}", file.display()))?;
+                match rustapex_metadata::load(&text, Format::from_path(&file.to_string_lossy())) {
+                    Ok(v) => println!(
+                        "✔ {} — {} v{} ({} page(s), sha256 {})",
+                        file.display(),
+                        v.definition.application.slug,
+                        v.definition.application.version,
+                        v.definition.pages.len(),
+                        &v.checksum[..12]
+                    ),
+                    Err(e) => {
+                        failed += 1;
+                        println!("✘ {} — {e}", file.display());
+                        for issue in &e.issues {
+                            println!("    {issue}");
+                        }
+                    }
+                }
+            }
+            Ok(if failed == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        AppCommand::List { remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client.get_json("/api/v1/applications").await?;
+            let apps = body["applications"].as_array().cloned().unwrap_or_default();
+            if apps.is_empty() {
+                println!("no applications");
+            }
+            for a in apps {
+                println!(
+                    "{:<24} {:<10} published r{:<4} draft r{:<4} {}",
+                    a["slug"].as_str().unwrap_or("?"),
+                    a["status"].as_str().unwrap_or("?"),
+                    a["published_revision"]
+                        .as_i64()
+                        .map_or("-".into(), |r| r.to_string()),
+                    a["draft_revision"]
+                        .as_i64()
+                        .map_or("-".into(), |r| r.to_string()),
+                    a["name"].as_str().unwrap_or(""),
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Import {
+            file,
+            publish,
+            remote,
+        } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let format = Format::from_path(&file.to_string_lossy());
+            // Validate locally first: fast feedback, no network round trip for bad files.
+            let v = rustapex_metadata::load(&text, format).map_err(|e| {
+                let details: Vec<String> = e.issues.iter().map(ToString::to_string).collect();
+                anyhow::anyhow!("{e}\n  {}", details.join("\n  "))
+            })?;
+            let slug = v.definition.application.slug.clone();
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let version = client.import(&slug, &text, format).await?;
+            let revision = &version["revision"];
+            let status = version["status"].as_str().unwrap_or_default();
+            if version["unchanged"].as_bool().unwrap_or(false) {
+                println!("✔ {slug} is unchanged (r{revision}, {status})");
+            } else {
+                let checksum = version["checksum"].as_str().unwrap_or_default();
+                println!(
+                    "✔ imported {slug} as draft r{revision} (sha256 {})",
+                    checksum.get(..12).unwrap_or_default()
+                );
+            }
+            if publish {
+                if status == "published" {
+                    println!("✔ {slug} r{revision} is already live");
+                } else {
+                    let path = format!("/api/v1/applications/{slug}/publish");
+                    let published = client.post_json(&path, None).await?;
+                    println!("✔ published {slug} r{}", published["version"]["revision"]);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Export {
+            slug,
+            format,
+            revision,
+            output,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let format_name = match format {
+                FormatArg::Yaml => "yaml",
+                FormatArg::Json => "json",
+            };
+            let mut path = format!("/api/v1/applications/{slug}/export?format={format_name}");
+            if let Some(r) = revision {
+                path.push_str(&format!("&revision={r}"));
+            }
+            let text = client.get_text(&path).await?;
+            match output {
+                Some(out) => {
+                    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::write(&out, text)
+                        .with_context(|| format!("writing {}", out.display()))?;
+                    eprintln!("✔ exported {slug} to {}", out.display());
+                }
+                None => print!("{text}"),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Publish { slug, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let res = client
+                .post_json(&format!("/api/v1/applications/{slug}/publish"), None)
+                .await?;
+            println!("✔ published {slug} r{}", res["version"]["revision"]);
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Rollback {
+            slug,
+            revision,
+            remote,
+        } => {
+            if revision < 1 {
+                bail!("revision must be positive");
+            }
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = serde_json::json!({ "revision": revision });
+            let res = client
+                .post_json(
+                    &format!("/api/v1/applications/{slug}/rollback"),
+                    Some(&body),
+                )
+                .await?;
+            println!("✔ {slug} now serves r{}", res["version"]["revision"]);
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}

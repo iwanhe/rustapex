@@ -1,0 +1,11 @@
+**/target
+**/node_modules
+**/.next
+.git
+.github
+.env
+.env.*
+docs
+tests
+*.md
+!apps/web/**/*.md

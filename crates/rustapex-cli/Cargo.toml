@@ -1,0 +1,27 @@
+[package]
+name = "rustapex-cli"
+description = "The `rustapex` command: server, migrations and application metadata tooling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "rustapex"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+rustapex-core.workspace = true
+rustapex-db-postgres.workspace = true
+rustapex-metadata.workspace = true
+rustapex-server.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

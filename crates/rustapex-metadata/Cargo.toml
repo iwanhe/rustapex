@@ -1,0 +1,22 @@
+[package]
+name = "rustapex-metadata"
+description = "RustAPEX application metadata: typed definitions, JSON Schema + semantic validation, YAML/JSON I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+hex.workspace = true
+jsonschema.workspace = true
+rustapex-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
