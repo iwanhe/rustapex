@@ -110,14 +110,22 @@ jobs:
         run: |
           set -euo pipefail
           source .env
-          curl -fsS http://127.0.0.1:8080/health
-          curl -fsS http://127.0.0.1:8080/ready | tee /dev/stderr | grep -q '"ready"'
-          curl -fsS http://127.0.0.1:8080/api/v1/runtime/apps/hello | grep -q '"slug":"hello"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/applications)" = 401
-          curl -fsS -H "Authorization: Bearer $RUSTAPEX_ADMIN_TOKEN" http://127.0.0.1:8080/api/v1/applications | grep -q hello
-          curl -fsS http://127.0.0.1:3000/apps/hello | grep -q "Hello from RustAPEX"
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/builder)" = 401
-          curl -fsS -u "admin:$RUSTAPEX_BUILDER_PASSWORD" http://127.0.0.1:3000/builder | grep -q "Hello RustAPEX"
+          # Capture bodies first: `curl | grep -q` fails under pipefail when grep exits early.
+          expect() { # expect <needle> <curl args...>
+            local needle=$1; shift
+            local body; body=$(curl -fsS "$@")
+            grep -qF -- "$needle" <<<"$body" || { echo "::error::'$needle' not found in $*"; echo "$body" | head -c 2000; exit 1; }
+            echo "ok: $*"
+          }
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          expect '"ok"' http://127.0.0.1:8080/health
+          expect '"ready"' http://127.0.0.1:8080/ready
+          expect '"slug":"hello"' http://127.0.0.1:8080/api/v1/runtime/apps/hello
+          test "$(status http://127.0.0.1:8080/api/v1/applications)" = 401
+          expect hello -H "Authorization: Bearer $RUSTAPEX_ADMIN_TOKEN" http://127.0.0.1:8080/api/v1/applications
+          expect "Hello from RustAPEX" http://127.0.0.1:3000/apps/hello
+          test "$(status http://127.0.0.1:3000/builder)" = 401
+          expect "Hello RustAPEX" -u "admin:$RUSTAPEX_BUILDER_PASSWORD" http://127.0.0.1:3000/builder
       - name: Logs
         if: always()
         run: docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color
