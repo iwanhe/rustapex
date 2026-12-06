@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Typed values (`rustapex_db::Value`) and parameterised `query`/`execute` on the adapter contract;
+  PostgreSQL implementation with exact decimals, dates, timestamps, UUID, JSON, untyped NULL,
+  `max_rows` truncation and classified constraint errors (E05-004, #3).
+- `NamedQuery`: APEX-style `:P10_ITEM` bind variables rewritten to positional parameters, ignoring
+  literals, identifiers, comments and dollar-quoted bodies (E05-004).
+- Application datasources: lazy pools per `RUSTAPEX_DB_*` secret, `GET /api/v1/applications/{slug}/datasources`
+  test-connection endpoint, datasource health in `/ready` (informational) (E05-011, #2).
+
+### Security
+
+- Datasource secrets must start with `RUSTAPEX_DB_` (metadata validation and server), so
+  applications can never reference platform secrets such as `DATABASE_URL`.
+
 ## [0.0.1] — WP-00 Project Foundation
 
 ### Added

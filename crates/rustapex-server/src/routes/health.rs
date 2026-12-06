@@ -24,7 +24,7 @@ async fn health() -> Json<Value> {
 async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let database = match state.db().health_check().await {
         Ok(h) => {
-            json!({ "status": "ok", "adapter": h.adapter, "server_version": h.server_version })
+            json!({ "status": "ok", "adapter": h.adapter, "server_version": h.server_version, "database": h.database })
         }
         Err(e) => {
             tracing::warn!(error = %e, "readiness: database check failed");
@@ -39,6 +39,24 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             json!({ "status": "error" })
         }
     };
+    // Application datasources are reported but never affect readiness: one app's database
+    // being down must not take the platform out of the load balancer.
+    let datasources: serde_json::Map<String, Value> = state
+        .datasources()
+        .health()
+        .await
+        .into_iter()
+        .map(|(secret, result)| {
+            let v = match result {
+                Ok(h) => json!({ "status": "ok", "database": h.database }),
+                Err(e) => {
+                    tracing::warn!(%secret, error = %e, "readiness: datasource check failed");
+                    json!({ "status": "error" })
+                }
+            };
+            (secret, v)
+        })
+        .collect();
     let ready = database["status"] == "ok" && migrations["status"] == "ok";
     let status = if ready {
         StatusCode::OK
@@ -49,7 +67,7 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
         status,
         Json(json!({
             "status": if ready { "ready" } else { "not_ready" },
-            "checks": { "database": database, "migrations": migrations },
+            "checks": { "database": database, "migrations": migrations, "datasources": datasources },
         })),
     )
 }

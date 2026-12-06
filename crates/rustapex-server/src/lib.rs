@@ -10,6 +10,7 @@
 
 mod auth;
 mod config;
+mod datasources;
 mod error;
 mod routes;
 mod state;
@@ -26,6 +27,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 pub use config::{AdminToken, LogFormat, ServerConfig};
+pub use datasources::{EnvSecrets, SecretResolver, StaticSecrets};
 pub use state::AppState;
 
 /// Maximum accepted request body (metadata documents included).

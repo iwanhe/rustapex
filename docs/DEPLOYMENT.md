@@ -34,6 +34,20 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_LOG_FORMAT` | `pretty` (`json` in the image) | Log format. |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
+### Application datasources
+
+Each datasource in metadata names a secret, e.g. `connection_secret: RUSTAPEX_DB_PRIMARY`. Set
+that variable on the **server** to a PostgreSQL URL. Only names starting with `RUSTAPEX_DB_` are
+accepted. Pools are created lazily on first use (a database that is down never blocks start-up)
+and shared per secret; a changed value takes effect after a restart.
+
+```bash
+RUSTAPEX_DB_PRIMARY=postgres://app_user:***@db.internal:5432/purchasing
+```
+
+Check connectivity with `GET /api/v1/applications/{slug}/datasources` (admin), which reports each
+datasource as `ok` (with database name and server version) or `unavailable` — never the secret value.
+
 ### Web app
 
 | Variable | Default | Description |
@@ -54,7 +68,7 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | Endpoint | Meaning | Use for |
 |---|---|---|
 | `GET /health` | Process is up; never touches the DB | liveness |
-| `GET /ready` | DB reachable **and** all migrations applied | readiness, load-balancer checks |
+| `GET /ready` | DB reachable **and** all migrations applied; also lists application datasource pools (informational, never affects readiness) | readiness, load-balancer checks |
 
 ## Environment configuration and secrets
 

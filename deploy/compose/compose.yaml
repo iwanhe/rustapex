@@ -37,6 +37,8 @@ services:
     command: ["server", "--migrate"]
     environment:
       <<: *server-env
+      # Application datasource secrets (optional; empty = not configured).
+      RUSTAPEX_DB_PRIMARY: ${RUSTAPEX_DB_PRIMARY:-}
     ports:
       - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
     depends_on:

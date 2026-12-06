@@ -5,11 +5,16 @@
 
 use std::time::Duration;
 
+mod codec;
+
 use async_trait::async_trait;
+use futures_util::TryStreamExt as _;
 use rustapex_db::{
-    ColumnMetadata, DatabaseAdapter, DatabaseError, HealthStatus, TableMetadata, TableRef,
+    ColumnMetadata, DatabaseAdapter, DatabaseError, Dialect, ExecuteResult, HealthStatus,
+    QueryRequest, QueryResult, TableMetadata, TableRef,
 };
 use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::{AssertSqlSafe, Executor as _, Row as _, SqlSafeStr as _, Statement as _};
 
 pub use sqlx::migrate::Migrator;
 
@@ -40,6 +45,19 @@ pub async fn connect(url: &str, settings: &PoolSettings) -> Result<PgPool, Datab
         .connect(url)
         .await
         .map_err(|e| DatabaseError::Unavailable(redact(&e)))
+}
+
+/// Creates a pool without connecting; connections are opened on first use. Used for
+/// application datasources so a down datasource never blocks server start-up.
+pub fn connect_lazy(url: &str, settings: &PoolSettings) -> Result<PgPool, DatabaseError> {
+    PgPoolOptions::new()
+        .max_connections(settings.max_connections)
+        .acquire_timeout(settings.acquire_timeout)
+        .connect_lazy(url)
+        // The parse error may echo parts of the URL: keep it generic.
+        .map_err(|_| {
+            DatabaseError::InvalidRequest("invalid PostgreSQL connection string".to_owned())
+        })
 }
 
 /// Applies pending platform migrations.
@@ -92,14 +110,80 @@ impl PostgresAdapter {
 
 #[async_trait]
 impl DatabaseAdapter for PostgresAdapter {
-    async fn health_check(&self) -> Result<HealthStatus, DatabaseError> {
-        let server_version: String = sqlx::query_scalar("select current_setting('server_version')")
-            .fetch_one(&self.pool)
+    fn dialect(&self) -> Dialect {
+        Dialect::Postgres
+    }
+
+    async fn query(&self, request: QueryRequest) -> Result<QueryResult, DatabaseError> {
+        let QueryRequest {
+            sql,
+            params,
+            max_rows,
+        } = request;
+        // ADR-0008: `sql` carries placeholders only; every value is bound by `bind_all`.
+        let sql = AssertSqlSafe(sql).into_sql_str();
+        let query = codec::bind_all(sqlx::query(sql.clone()), params);
+        let mut stream = query.fetch(&self.pool);
+
+        let mut columns = None;
+        let mut rows = Vec::new();
+        let mut truncated = false;
+        while let Some(row) = stream.try_next().await.map_err(codec::map_error)? {
+            if max_rows.is_some_and(|max| rows.len() >= max) {
+                truncated = true;
+                break;
+            }
+            let cols = columns.get_or_insert_with(|| {
+                row.columns()
+                    .iter()
+                    .map(codec::result_column)
+                    .collect::<Vec<_>>()
+            });
+            rows.push(codec::decode_row(&row, cols)?);
+        }
+        drop(stream);
+
+        let columns = match columns {
+            Some(c) => c,
+            // No rows: describe the statement so callers still get the column list.
+            None => self
+                .pool
+                .prepare(sql)
+                .await
+                .map_err(codec::map_error)?
+                .columns()
+                .iter()
+                .map(codec::result_column)
+                .collect(),
+        };
+        Ok(QueryResult {
+            columns,
+            rows,
+            truncated,
+        })
+    }
+
+    async fn execute(&self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError> {
+        let sql = AssertSqlSafe(request.sql).into_sql_str();
+        let done = codec::bind_all(sqlx::query(sql), request.params)
+            .execute(&self.pool)
             .await
-            .map_err(|e| DatabaseError::Unavailable(redact(&e)))?;
+            .map_err(codec::map_error)?;
+        Ok(ExecuteResult {
+            rows_affected: done.rows_affected(),
+        })
+    }
+
+    async fn health_check(&self) -> Result<HealthStatus, DatabaseError> {
+        let (server_version, database): (String, String) =
+            sqlx::query_as("select current_setting('server_version'), current_database()::text")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| DatabaseError::Unavailable(redact(&e)))?;
         Ok(HealthStatus {
             adapter: "postgres",
             server_version,
+            database,
         })
     }
 

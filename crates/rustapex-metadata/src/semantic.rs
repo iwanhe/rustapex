@@ -51,6 +51,22 @@ impl Checker<'_> {
             .unwrap_or_default();
         self.check_roles_declared(&declared_roles);
 
+        for (name, ds) in &self.def.datasources {
+            if !ds
+                .connection_secret
+                .starts_with(crate::DATASOURCE_SECRET_PREFIX)
+            {
+                self.push(
+                    format!("/datasources/{name}/connection_secret"),
+                    format!(
+                        "connection secret `{}` must start with `{}`; platform secrets such as DATABASE_URL can never be used by applications",
+                        ds.connection_secret,
+                        crate::DATASOURCE_SECRET_PREFIX
+                    ),
+                );
+            }
+        }
+
         if let Some(nav) = &app.navigation {
             for (i, item) in nav.items.iter().enumerate() {
                 if !self.page_exists(&item.page) {
