@@ -2,7 +2,7 @@
 # RustAPEX web app (Builder + Runtime UI), Next.js standalone output.
 # Build context: repository root.
 
-FROM node:22-bookworm-slim AS deps
+FROM node:26-bookworm-slim AS deps
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/package.json
@@ -14,7 +14,7 @@ COPY schema schema
 COPY apps/web apps/web
 RUN npm run build -w apps/web
 
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 LABEL org.opencontainers.image.title="rustapex-web" \
       org.opencontainers.image.source="https://github.com/iwanhe/rustapex" \
       org.opencontainers.image.licenses="Apache-2.0"
