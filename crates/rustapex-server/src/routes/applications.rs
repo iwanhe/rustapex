@@ -9,6 +9,7 @@
 //! POST   /api/v1/applications/{slug}/publish          publish the draft
 //! POST   /api/v1/applications/{slug}/rollback         {"revision": n} → make n live again
 //! GET    /api/v1/applications/{slug}/export           ?format=yaml|json&revision=n
+//! GET    /api/v1/applications/{slug}/datasources      test each datasource connection
 //! POST   /api/v1/metadata/validate                    validate without saving
 //! ```
 
@@ -34,6 +35,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/{slug}/publish", post(publish))
         .route("/{slug}/rollback", post(rollback))
         .route("/{slug}/export", get(export))
+        .route("/{slug}/datasources", get(datasources))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::auth::require_admin,
@@ -194,6 +196,46 @@ async fn export(
         text,
     )
         .into_response())
+}
+
+/// Tests every datasource of the application (published version, else latest draft) —
+/// the platform's "test connection". Always 200; each entry carries its own status.
+async fn datasources(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let record = store::get_version(state.pool(), app.id, None)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("version not found".to_owned()))?;
+    let mut out = Vec::new();
+    for (name, ds) in &record.definition.datasources {
+        let status = match state.datasources().adapter(ds) {
+            Err(e) => json!({ "status": "unavailable", "message": e.to_string() }),
+            Ok(adapter) => match crate::datasources::check(adapter.as_ref()).await {
+                Ok(h) => json!({
+                    "status": "ok",
+                    "adapter": h.adapter,
+                    "database": h.database,
+                    "server_version": h.server_version,
+                }),
+                Err(e) => {
+                    tracing::warn!(%slug, datasource = %name, error = %e, "datasource check failed");
+                    json!({ "status": "unavailable", "message": "cannot connect to the datasource" })
+                }
+            },
+        };
+        out.push(json!({
+            "name": name,
+            "type": ds.kind,
+            "connection_secret": ds.connection_secret,
+            "health": status,
+        }));
+    }
+    Ok(Json(
+        json!({ "slug": slug, "revision": record.info.revision, "datasources": out }),
+    ))
 }
 
 /// Picks the parser from `Content-Type` and validates the document.

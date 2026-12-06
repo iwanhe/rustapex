@@ -250,3 +250,28 @@ fn qualified_item_names_follow_apex_convention() {
     assert_eq!(page.qualified_item_name("amount"), "P10_AMOUNT");
     assert_eq!(page.all_items().count(), 6);
 }
+
+#[test]
+fn datasource_secrets_must_use_the_application_prefix() {
+    for secret in [
+        "DATABASE_URL",
+        "RUSTAPEX_ADMIN_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+        "RUSTAPEX_DBX",
+    ] {
+        let mut doc = minimal();
+        doc["datasources"] =
+            serde_json::json!({ "primary": { "type": "postgres", "connection_secret": secret } });
+        assert!(
+            has_issue(
+                &issues(&doc),
+                IssueKind::Semantic,
+                "/datasources/primary/connection_secret"
+            ),
+            "{secret} must be rejected"
+        );
+    }
+    let mut doc = minimal();
+    doc["datasources"] = serde_json::json!({ "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } });
+    assert!(validate(&doc).is_ok());
+}

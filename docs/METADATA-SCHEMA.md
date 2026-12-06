@@ -64,6 +64,11 @@ datasources:
     connection_secret: RUSTAPEX_DB_PRIMARY   # env var / secret name, never a URL
 ```
 
+`connection_secret` **must start with `RUSTAPEX_DB_`**. The prefix separates secrets an
+application may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_ADMIN_TOKEN`), so metadata
+can never point an application at the platform database. Applications that name the same secret
+share one connection pool.
+
 ### `pages[]`
 
 | Field | Type | Notes |
@@ -163,7 +168,7 @@ alert, execute_query. Steps that act on something must have a `target`.
 2. **Schema** — every structural error is reported with its JSON pointer.
 3. **Semantic** — duplicate page ids/numbers/paths, duplicate region ids (application-wide), duplicate
    item names (per page) and button names (per region); unknown pages, datasources, items, regions
-   and roles; data regions without a source; child regions outside containers.
+   and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 

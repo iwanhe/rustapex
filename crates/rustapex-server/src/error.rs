@@ -23,6 +23,8 @@ pub enum ApiError {
     UnsupportedMediaType(String),
     #[error("{0}")]
     AuthenticationRequired(String),
+    #[error("{0}")]
+    DatasourceUnavailable(String),
     #[error("internal server error")]
     Internal(#[source] anyhow::Error),
 }
@@ -41,6 +43,9 @@ impl ApiError {
             }
             Self::AuthenticationRequired(_) => {
                 (StatusCode::UNAUTHORIZED, "authentication_required")
+            }
+            Self::DatasourceUnavailable(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "datasource_unavailable")
             }
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
@@ -105,3 +110,9 @@ impl From<sqlx::Error> for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+impl From<crate::datasources::DatasourceError> for ApiError {
+    fn from(value: crate::datasources::DatasourceError) -> Self {
+        Self::DatasourceUnavailable(value.to_string())
+    }
+}

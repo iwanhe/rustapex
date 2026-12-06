@@ -44,9 +44,9 @@ All decisions: [`docs/adr/`](adr).
 |---|---|---|
 | `rustapex-core` | Shared types (Slug), UUIDv7 identity, version | ✅ |
 | `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
-| `rustapex-db` | `DatabaseAdapter` trait (health, table discovery; query/execute/transactions in E05) | ✅ |
+| `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
-| `rustapex-server` | HTTP server, platform store, platform + runtime API, probes | ✅ |
+| `rustapex-server` | HTTP server, platform store, datasource registry, platform + runtime API, probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time

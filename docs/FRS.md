@@ -77,11 +77,11 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 | ID | Requirement | Pri | Status |
 |---|---|---|---|
 | FR-DATA-001 | Data source definition | P0 | ✅ metadata (secret reference only) |
-| FR-DATA-002 | Database connection | P0 | ◐ platform DB; app datasources in E05 |
+| FR-DATA-002 | Database connection | P0 | ✅ lazy pools per `RUSTAPEX_DB_*` secret, test-connection API (E05-011) |
 | FR-DATA-003 | Table/column discovery | P0 | ◐ adapter `describe_table` |
 | FR-DATA-004 | CRUD | P0 | ☐ |
 | FR-DATA-005 | SQL query source | P0 | ☐ schema 1.1 with SQL validation |
-| FR-DATA-006 | Bind variables | P0 | ☐ |
+| FR-DATA-006 | Bind variables | P0 | ◐ typed binds + `:NAME` variables in the adapter (E05-004); runtime use in E05-006/007 |
 | FR-DATA-007 | Transaction management | P0 | ☐ |
 | FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ☐ (declared in metadata) |
 | FR-DATA-011 | Data validation | P0 | ◐ declared in metadata |
@@ -170,7 +170,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
 | E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done |
 | E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ |
-| E05 Database | adapter trait, PostgreSQL adapter, pool (✅); query binding, schema discovery, CRUD, pagination, transactions, SQL validation (P0); Oracle POC (P1) | ◐ |
+| E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004) ✅; schema discovery, CRUD, pagination, transactions, SQL validation (P0); Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ render only |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ◐ audit only |
 | E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
