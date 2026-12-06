@@ -1,0 +1,30 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security issues:** do not file them here — see SECURITY.md."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the command or request, the response and the expected behaviour.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal metadata (YAML) or commands that reproduce the problem.
+      render: shell
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      placeholder: "rustapex --version, or a commit SHA"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [metadata, server / API, runtime UI, builder, CLI, database / migrations, docker / deployment, docs]

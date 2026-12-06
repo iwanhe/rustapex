@@ -1,0 +1,142 @@
+# Purchase Request — the "first killer feature" reference application.
+# In WP-00 this file exercises the metadata schema (forms, reports, LOVs, validations,
+# dynamic actions, authorization). Data binding and CRUD arrive in Phase 1.
+schema_version: "1.0"
+application:
+  id: app_purchase_request
+  name: Purchase Request
+  slug: purchase-request
+  version: 1.0.0
+  home_page: request_list
+  settings:
+    theme: default
+    timezone: Asia/Jakarta
+    locale: id-ID
+  security:
+    authentication: true
+    roles: [APP_USER, APPROVER, FINANCE]
+  navigation:
+    type: side_menu
+    items:
+      - label: Requests
+        page: request_list
+      - label: New Request
+        page: request_form
+datasources:
+  primary:
+    type: postgres
+    connection_secret: RUSTAPEX_DB_PRIMARY
+pages:
+  - id: request_list
+    page_number: 1
+    name: Purchase Requests
+    path: /requests
+    type: report
+    authorization:
+      roles: [APP_USER, APPROVER, FINANCE]
+    regions:
+      - id: request_report
+        type: interactive_report
+        title: Purchase Requests
+        source:
+          datasource: primary
+          table: purchase_requests
+          primary_key: id
+          columns: [request_number, request_date, department, amount, status]
+          order_by:
+            - column: request_date
+              direction: desc
+          page_size: 25
+        buttons:
+          - name: CREATE
+            label: New Request
+            action: navigate
+            target_page: request_form
+            style: primary
+
+  - id: request_form
+    page_number: 10
+    name: Purchase Request
+    path: /requests/edit
+    type: form
+    layout:
+      type: two_column
+    authorization:
+      roles: [APP_USER]
+    regions:
+      - id: request_header
+        type: form
+        title: Request Header
+        source:
+          datasource: primary
+          table: purchase_requests
+          primary_key: id
+          columns: [request_number, request_date, department, amount, finance_approval, approval_level]
+        items:
+          - name: request_number
+            type: display_only
+            label: Request Number
+            source: request_number
+            read_only: true
+          - name: request_date
+            type: date
+            label: Request Date
+            source: request_date
+            required: true
+          - name: department
+            type: select
+            label: Department
+            source: department
+            required: true
+            lov:
+              static:
+                - { value: FIN, label: Finance }
+                - { value: IT, label: Information Technology }
+                - { value: OPS, label: Operations }
+          - name: amount
+            type: number
+            label: Amount (IDR)
+            source: amount
+            required: true
+            format_mask: "999G999G999G990"
+          - name: finance_approval
+            type: checkbox
+            label: Requires Finance Approval
+            source: finance_approval
+            hidden: true
+          - name: approval_level
+            type: hidden
+            source: approval_level
+        buttons:
+          - name: SAVE
+            label: Save
+            action: save
+            style: primary
+          - name: SUBMIT
+            label: Submit for Approval
+            action: submit
+          - name: CANCEL
+            action: navigate
+            target_page: request_list
+    validations:
+      - id: amount_positive
+        type: greater_than
+        item: amount
+        value: 0
+        message: Amount must be greater than zero.
+      - id: department_required
+        type: required
+        item: department
+    actions:
+      - id: finance_threshold
+        event: change
+        target: amount
+        condition:
+          operator: greater_than
+          value: 10000000
+        execute:
+          - type: show
+            target: finance_approval
+          - type: set_value
+            target: approval_level
+            value: FINANCE

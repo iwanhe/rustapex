@@ -1,0 +1,193 @@
+# Functional Requirements Specification
+
+Priorities: **P0** MVP-blocking · **P1** V1 (post-MVP) · **P2** future.
+Status: ✅ done · ◐ partial · ☐ not started. Status reflects `0.0.1` (WP-00).
+
+## 1. Application management (FR-APP)
+
+| ID | Requirement | Pri | Status |
+|---|---|---|---|
+| FR-APP-001 | Create application | P0 | ✅ API/CLI (Builder UI in Phase 2) |
+| FR-APP-002 | Edit application properties | P0 | ◐ via new draft |
+| FR-APP-003 | Application ID and slug | P0 | ✅ `application.id` + immutable slug |
+| FR-APP-004 | Application versioning | P0 | ✅ revisions, checksum |
+| FR-APP-005 | Export to YAML/JSON | P0 | ✅ |
+| FR-APP-006 | Import | P0 | ✅ idempotent |
+| FR-APP-007 | Clone | P1 | ☐ |
+| FR-APP-008 | Environment management | P1 | ☐ |
+| FR-APP-009 | Lifecycle draft/published | P0 | ✅ draft → published → superseded, rollback |
+| FR-APP-010 | Deployment | P0 | ◐ publish; packaging in Phase 4 |
+
+Application structure: navigation · pages · shared components · data sources · security ·
+workflows · REST APIs · settings · deployment.
+
+## 2. Page management (FR-PAGE)
+
+| ID | Requirement | Pri | Status |
+|---|---|---|---|
+| FR-PAGE-001 | Create page | P0 | ✅ metadata |
+| FR-PAGE-002 | Page ID | P0 | ✅ |
+| FR-PAGE-003 | Page name | P0 | ✅ |
+| FR-PAGE-004 | URL/path | P0 | ✅ |
+| FR-PAGE-005 | Page layout | P0 | ✅ single/two/three column |
+| FR-PAGE-006 | Page access control | P0 | ◐ declared + enforced for anonymous; roles in E07 |
+| FR-PAGE-007 | Page navigation | P0 | ✅ side/top menu |
+| FR-PAGE-008 | Page template | P1 | ☐ |
+| FR-PAGE-009 | Responsive layout | P0 | ✅ |
+| FR-PAGE-010 | Page lifecycle hooks | P1 | ☐ |
+
+Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
+
+## 3. Components / regions (FR-COMP)
+
+| Component | Description | Pri | Status |
+|---|---|---|---|
+| Container | Layout container | P0 | ✅ |
+| Region | Component grouping / static text | P0 | ✅ |
+| Form | Data entry | P0 | ◐ structure rendered, data in Phase 1 |
+| Table / Report | Data display | P0 | ◐ structure rendered, data in Phase 1 |
+| Interactive Report | Search/filter/sort | P0 | ◐ structure rendered |
+| Breadcrumb | Navigation | P0 | ✅ |
+| Button | Action | P0 | ◐ navigate works; save/submit in Phase 1 |
+| Alert | Notification | P0 | ✅ |
+| Editable Grid | Inline editing | P1 | ☐ |
+| Chart, KPI, Tabs, Cards, Modal, File Upload | | P1 | ☐ |
+| Rich Text, Calendar, Map | | P2 | ☐ |
+
+## 4. Page items
+
+| Item | Pri | Status | | Item | Pri | Status |
+|---|---|---|---|---|---|---|
+| Text | P0 | ✅ | | Radio | P1 | ☐ |
+| Textarea | P0 | ✅ | | Switch | P1 | ☐ |
+| Number | P0 | ✅ | | Password | P1 | ☐ |
+| Date | P0 | ✅ | | File | P1 | ☐ |
+| Checkbox | P0 | ✅ | | Multi-select | P1 | ☐ |
+| Select | P0 | ✅ | | JSON | P2 | ☐ |
+| Hidden | P0 | ✅ | | | | |
+| Display only | P0 | ✅ | | | | |
+| LOV | P0 | ◐ static; table LOV data in Phase 1 | | | | |
+
+Item properties: name, label, type, source, default, required, read-only, hidden, format mask,
+validation, LOV, value binding, authorization, CSS class, help text. Items are addressed in
+APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
+
+## 5. Data management (FR-DATA)
+
+| ID | Requirement | Pri | Status |
+|---|---|---|---|
+| FR-DATA-001 | Data source definition | P0 | ✅ metadata (secret reference only) |
+| FR-DATA-002 | Database connection | P0 | ◐ platform DB; app datasources in E05 |
+| FR-DATA-003 | Table/column discovery | P0 | ◐ adapter `describe_table` |
+| FR-DATA-004 | CRUD | P0 | ☐ |
+| FR-DATA-005 | SQL query source | P0 | ☐ schema 1.1 with SQL validation |
+| FR-DATA-006 | Bind variables | P0 | ☐ |
+| FR-DATA-007 | Transaction management | P0 | ☐ |
+| FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ☐ (declared in metadata) |
+| FR-DATA-011 | Data validation | P0 | ◐ declared in metadata |
+| FR-DATA-012 | Optimistic locking | P1 | ☐ |
+| FR-DATA-013/014 | CSV / Excel export | P1 | ☐ |
+| FR-DATA-015 | Multiple database connections | P1 | ☐ |
+
+## 6. Dynamic actions (FR-ACT)
+
+Declarative, event-driven behaviour without JavaScript. Events: click, change, submit, load,
+before_save. Actions: show, hide, set_value, enable, disable, refresh, navigate, submit, alert,
+execute_query. **Status:** schema + reference validation ✅, execution ☐ (Phase 3).
+
+```yaml
+actions:
+  - id: finance_threshold
+    event: change
+    target: amount
+    condition: { operator: greater_than, value: 10000000 }
+    execute:
+      - { type: show, target: finance_approval }
+      - { type: set_value, target: approval_level, value: FINANCE }
+```
+
+## 7. Validation
+
+Types: required, min/max length, greater/less than, range, pattern, email (schema 1.0); unique,
+SQL-based, custom server-side, cross-field and business rules follow. **Status:** declared and
+reference-checked ✅, executed ☐ (Phase 1).
+
+## 8. Authentication & authorization (FR-SEC)
+
+Authentication MVP: local username/password, Argon2id hashing, session management, logout, expiry.
+Authorization: RBAC at application, page, component and API level; row-level policies (P1).
+Default roles: ADMIN, DEVELOPER, APP_USER, APPROVER, AUDITOR.
+
+**Status:** interim admin token for the platform API and Basic auth for the Builder ✅
+([ADR-0009](adr/0009-interim-admin-authentication.md)); anonymous runtime only for applications
+declaring `authentication: false`, with role-guarded objects stripped server-side ✅; users,
+sessions and RBAC ☐ (E07).
+
+## 9. Workflow (FR-WF)
+
+Submit, approve, reject, return, cancel; sequential and conditional approval; assignment;
+delegation and SLA (P1). **Status:** ☐ (Phase 3).
+
+## 10. REST APIs (FR-API)
+
+Generated CRUD API, custom APIs, OpenAPI, authentication, authorization; rate limiting, webhooks and
+versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐.
+
+## 11. Audit
+
+Must record: login, logout, application access, create, update, delete, approval, security events,
+deployment, metadata modification. Data: user, timestamp, application, page, action, entity, record
+ID, old values, new values, IP address, correlation ID. **Status:** metadata modification,
+publish, rollback and archive audited with actor, IP and request ID in an append-only table ✅.
+
+## Non-functional requirements
+
+| ID | Requirement | Target | Status |
+|---|---|---|---|
+| NFR-001 | Runtime performance | p95 < 300 ms excluding DB workload | ☐ benchmark |
+| NFR-002 | Metadata load | Cache application definitions | ☐ (E04-010) |
+| NFR-003 | Availability | 99.9 % deployment target | ☐ |
+| NFR-004 | Security | OWASP ASVS-oriented controls | ◐ |
+| NFR-005 | Encryption | TLS + encrypted secrets | ◐ secrets by reference |
+| NFR-006 | Scalability | Horizontal replicas | ✅ stateless server |
+| NFR-007 | Portability | Docker | ✅ |
+| NFR-008 | Database support | PostgreSQL MVP | ✅ |
+| NFR-009 | Oracle support | Adapter, future release | ☐ |
+| NFR-010 | Observability | Logs, metrics, tracing | ◐ structured logs, request IDs |
+| NFR-011 | Testability | Unit, integration, E2E | ◐ unit + integration + compose smoke |
+| NFR-012 | Accessibility | WCAG 2.1 AA | ◐ semantic markup |
+| NFR-013 | API documentation | OpenAPI | ☐ |
+| NFR-014 | Metadata portability | YAML/JSON | ✅ |
+| NFR-015 | Upgradeability | Versioned metadata migrations | ◐ `schema_version` |
+
+Performance targets must be measured with benchmarks, not claimed.
+
+## Product backlog
+
+| Epic | Scope | WP-00 status |
+|---|---|---|
+| E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning (P0); release pipeline, SBOM (P1) | ✅ P0 done |
+| E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
+| E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done |
+| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ |
+| E05 Database | adapter trait, PostgreSQL adapter, pool (✅); query binding, schema discovery, CRUD, pagination, transactions, SQL validation (P0); Oracle POC (P1) | ◐ |
+| E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ render only |
+| E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ◐ audit only |
+| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
+| E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
+| E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅ except init); package, promotion, rollback (P1, rollback ✅) | ◐ |
+
+## MVP acceptance criteria (Definition of Done for 0.5)
+
+| ID | Scenario | WP-00 coverage |
+|---|---|---|
+| AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) |
+| AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
+| AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ☐ Phase 1 |
+| AC-04 | Report with pagination, sorting, filtering, authorization | ☐ Phase 1 |
+| AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ☐ E07 |
+| AC-06 | Export/import: readable, version-controllable, equivalent on import, IDs consistent, validated first | ✅ (checksum-equal round trip) |
+| AC-07 | Publish: immutable published version, runtime uses it, drafts do not affect runtime, rollback | ✅ (DB-enforced immutability) |
+| AC-08 | Direct API call without permission is rejected and audited | ◐ rejected; security-event audit in E07 |
+| AC-09 | Docker Compose: runtime + DB start, migrations run, health passes, builder accessible, sample opens | ✅ CI smoke test |
+| AC-10 | CI: fmt, clippy, Rust tests, frontend lint, typecheck, build, integration tests, security checks | ✅ |

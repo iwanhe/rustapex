@@ -1,0 +1,125 @@
+//! Minimal HTTP client for the RustAPEX platform API.
+
+use anyhow::{Context as _, bail};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, header};
+use rustapex_metadata::Format;
+use serde_json::Value;
+
+#[derive(Debug)]
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    token: Option<String>,
+}
+
+impl Client {
+    pub fn new(base: &str, token: Option<&str>) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("rustapex-cli/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        Ok(Self {
+            http,
+            base: base.trim_end_matches('/').to_owned(),
+            token: token.filter(|t| !t.is_empty()).map(str::to_owned),
+        })
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let req = self.http.request(method, format!("{}{path}", self.base));
+        match &self.token {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        }
+    }
+
+    pub async fn probe(&self, path: &str) -> anyhow::Result<(StatusCode, String)> {
+        let res = self
+            .request(Method::GET, path)
+            .send()
+            .await
+            .with_context(|| format!("connecting to {}", self.base))?;
+        Ok((res.status(), res.text().await.unwrap_or_default()))
+    }
+
+    pub async fn get_json(&self, path: &str) -> anyhow::Result<Value> {
+        let res = self.send(self.request(Method::GET, path)).await?;
+        Ok(res.json().await?)
+    }
+
+    pub async fn get_text(&self, path: &str) -> anyhow::Result<String> {
+        let res = self.send(self.request(Method::GET, path)).await?;
+        Ok(res.text().await?)
+    }
+
+    pub async fn post_json(&self, path: &str, body: Option<&Value>) -> anyhow::Result<Value> {
+        let mut req = self.request(Method::POST, path);
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        Ok(self.send(req).await?.json().await?)
+    }
+
+    /// Creates the application, or saves the document as its draft if it already exists.
+    pub async fn import(&self, slug: &str, text: &str, format: Format) -> anyhow::Result<Value> {
+        let content_type = match format {
+            Format::Yaml => "application/yaml",
+            Format::Json => "application/json",
+        };
+        let create = self
+            .request(Method::POST, "/api/v1/applications")
+            .header(header::CONTENT_TYPE, content_type)
+            .body(text.to_owned())
+            .send()
+            .await
+            .with_context(|| format!("connecting to {}", self.base))?;
+        let res = if create.status() == StatusCode::CONFLICT {
+            let update = self
+                .request(Method::PUT, &format!("/api/v1/applications/{slug}/draft"))
+                .header(header::CONTENT_TYPE, content_type)
+                .body(text.to_owned());
+            self.send(update).await?
+        } else {
+            check(create).await?
+        };
+        let mut body: Value = res.json().await?;
+        let unchanged = body["unchanged"].as_bool().unwrap_or(false);
+        let mut version = body["version"].take();
+        version["unchanged"] = Value::Bool(unchanged);
+        Ok(version)
+    }
+
+    async fn send(&self, req: RequestBuilder) -> anyhow::Result<Response> {
+        let res = req
+            .send()
+            .await
+            .with_context(|| format!("connecting to {}", self.base))?;
+        check(res).await
+    }
+}
+
+async fn check(res: Response) -> anyhow::Result<Response> {
+    if res.status().is_success() {
+        return Ok(res);
+    }
+    let status = res.status();
+    let body: Value = res.json().await.unwrap_or(Value::Null);
+    let message = body["error"]["message"]
+        .as_str()
+        .unwrap_or("request failed");
+    let mut text = format!("{status}: {message}");
+    if let Some(issues) = body["error"]["issues"].as_array() {
+        for i in issues {
+            text.push_str(&format!(
+                "\n  [{}] {}: {}",
+                i["kind"].as_str().unwrap_or("?"),
+                i["path"].as_str().unwrap_or(""),
+                i["message"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    if status == StatusCode::UNAUTHORIZED {
+        text.push_str("\n  hint: set RUSTAPEX_ADMIN_TOKEN or pass --token");
+    }
+    bail!(text)
+}

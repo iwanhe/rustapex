@@ -1,0 +1,217 @@
+//! Platform API: application metadata lifecycle (FR-APP-001..006, 009, 010).
+//!
+//! ```text
+//! GET    /api/v1/applications                         list
+//! POST   /api/v1/applications                         create (YAML or JSON body) → draft r1
+//! GET    /api/v1/applications/{slug}                  summary + version history
+//! DELETE /api/v1/applications/{slug}                  archive (runtime stops serving it)
+//! PUT    /api/v1/applications/{slug}/draft            save draft (new revision if none open)
+//! POST   /api/v1/applications/{slug}/publish          publish the draft
+//! POST   /api/v1/applications/{slug}/rollback         {"revision": n} → make n live again
+//! GET    /api/v1/applications/{slug}/export           ?format=yaml|json&revision=n
+//! POST   /api/v1/metadata/validate                    validate without saving
+//! ```
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router, middleware};
+use rustapex_metadata::{Format, ValidatedDefinition};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::Audit;
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+use crate::store;
+
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/", get(list).post(create))
+        .route("/{slug}", get(detail).delete(archive))
+        .route("/{slug}/draft", put(save_draft))
+        .route("/{slug}/publish", post(publish))
+        .route("/{slug}/rollback", post(rollback))
+        .route("/{slug}/export", get(export))
+        .route_layer(middleware::from_fn_with_state(
+            state,
+            crate::auth::require_admin,
+        ))
+}
+
+async fn list(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let apps = store::list_applications(state.pool(), ws).await?;
+    Ok(Json(json!({ "applications": apps })))
+}
+
+async fn detail(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let versions = store::list_versions(state.pool(), app.id).await?;
+    Ok(Json(json!({ "application": app, "versions": versions })))
+}
+
+/// `POST /api/v1/metadata/validate` — admin-protected dry run used by the CLI and CI.
+pub fn validate_router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/validate", post(validate))
+        .route_layer(middleware::from_fn_with_state(
+            state,
+            crate::auth::require_admin,
+        ))
+}
+
+async fn validate(headers: HeaderMap, body: String) -> ApiResult<Json<Value>> {
+    let v = parse_body(&headers, &body)?;
+    Ok(Json(json!({
+        "valid": true,
+        "slug": v.definition.application.slug,
+        "checksum": v.checksum,
+    })))
+}
+
+async fn create(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    headers: HeaderMap,
+    body: String,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let v = parse_body(&headers, &body)?;
+    let ws = store::default_workspace(state.pool()).await?;
+    let version = store::create_application(state.pool(), ws, &v, &ctx).await?;
+    tracing::info!(slug = %v.definition.application.slug, "application created");
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "slug": v.definition.application.slug, "version": version })),
+    ))
+}
+
+async fn save_draft(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    body: String,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let v = parse_body(&headers, &body)?;
+    let ws = store::default_workspace(state.pool()).await?;
+    let (status, version, unchanged) =
+        match store::save_draft(state.pool(), ws, &slug, &v, &ctx).await? {
+            store::DraftOutcome::Created(info) => (StatusCode::CREATED, info, false),
+            store::DraftOutcome::Updated(info) => (StatusCode::OK, info, false),
+            store::DraftOutcome::Unchanged(info) => (StatusCode::OK, info, true),
+        };
+    Ok((
+        status,
+        Json(json!({ "slug": slug, "version": version, "unchanged": unchanged })),
+    ))
+}
+
+async fn publish(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let version = store::publish(state.pool(), ws, &slug, &ctx).await?;
+    tracing::info!(%slug, revision = version.revision, "application published");
+    Ok(Json(json!({ "slug": slug, "version": version })))
+}
+
+#[derive(Debug, Deserialize)]
+struct RollbackRequest {
+    revision: i32,
+}
+
+async fn rollback(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    Path(slug): Path<String>,
+    Json(req): Json<RollbackRequest>,
+) -> ApiResult<Json<Value>> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let version = store::rollback(state.pool(), ws, &slug, req.revision, &ctx).await?;
+    tracing::info!(%slug, revision = version.revision, "application rolled back");
+    Ok(Json(json!({ "slug": slug, "version": version })))
+}
+
+async fn archive(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    Path(slug): Path<String>,
+) -> ApiResult<StatusCode> {
+    let ws = store::default_workspace(state.pool()).await?;
+    store::archive(state.pool(), ws, &slug, &ctx).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportQuery {
+    format: Option<String>,
+    revision: Option<i32>,
+}
+
+async fn export(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<ExportQuery>,
+) -> ApiResult<Response> {
+    let format = match q.format.as_deref() {
+        None | Some("yaml") => Format::Yaml,
+        Some("json") => Format::Json,
+        Some(other) => return Err(ApiError::BadRequest(format!("unknown format `{other}`"))),
+    };
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let record = store::get_version(state.pool(), app.id, q.revision)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("version not found".to_owned()))?;
+    let text = rustapex_metadata::to_string(&record.definition, format)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    let (content_type, ext) = match format {
+        Format::Yaml => ("application/yaml; charset=utf-8", "yaml"),
+        Format::Json => ("application/json", "json"),
+    };
+    let disposition = format!(
+        "attachment; filename=\"{slug}-r{}.{ext}\"",
+        record.info.revision
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, disposition),
+            (
+                header::HeaderName::from_static("x-rustapex-revision"),
+                record.info.revision.to_string(),
+            ),
+            (
+                header::HeaderName::from_static("x-rustapex-checksum"),
+                record.info.checksum,
+            ),
+        ],
+        text,
+    )
+        .into_response())
+}
+
+/// Picks the parser from `Content-Type` and validates the document.
+fn parse_body(headers: &HeaderMap, body: &str) -> ApiResult<ValidatedDefinition> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    let format = match mime {
+        "application/json" => Format::Json,
+        "application/yaml" | "application/x-yaml" | "text/yaml" | "text/x-yaml" => Format::Yaml,
+        _ => {
+            return Err(ApiError::UnsupportedMediaType(
+                "send metadata as application/json or application/yaml".to_owned(),
+            ));
+        }
+    };
+    Ok(rustapex_metadata::load(body, format)?)
+}

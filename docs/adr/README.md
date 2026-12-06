@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+Short records of decisions that shape the architecture. Format: context → decision → consequences.
+Add a new numbered file for every new decision; supersede rather than rewrite old ones.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-modular-monolith.md) | Modular monolith for the MVP | Accepted |
+| [0002](0002-rust-axum-tokio-sqlx.md) | Rust backend on Axum, Tokio and SQLx | Accepted |
+| [0003](0003-postgresql-platform-database.md) | PostgreSQL as platform database; other databases as adapters | Accepted |
+| [0004](0004-versioned-metadata-document.md) | Application metadata as one versioned JSONB document | Accepted |
+| [0005](0005-no-executable-metadata.md) | No executable code or raw HTML in metadata | Accepted |
+| [0006](0006-single-nextjs-web-app.md) | One Next.js app for Builder, Runtime UI and Admin | Accepted |
+| [0007](0007-apache-2-license.md) | Apache License 2.0 | Accepted |
+| [0008](0008-sql-safety.md) | SQL safety: static platform SQL, bound parameters, no concatenation | Accepted |
+| [0009](0009-interim-admin-authentication.md) | Interim admin authentication until E07 | Accepted (temporary) |
+
+Template: [`0000-template.md`](0000-template.md).

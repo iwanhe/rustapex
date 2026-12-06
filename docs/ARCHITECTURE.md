@@ -1,0 +1,145 @@
+# Architecture
+
+## Overview
+
+```text
+┌──────────────────────────── Browser ─────────────────────────────┐
+│  Builder (/builder)          Runtime UI (/apps/{slug}/…)          │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ HTML / RSC
+┌───────────────────── Next.js web app (apps/web) ─────────────────┐
+│  Server Components fetch from the Rust server; the admin token   │
+│  lives only on this server. Allowlisted component registry.      │
+└───────────────────────────────┬──────────────────────────────────┘
+                                │ JSON over HTTP
+┌──────────────── Rust server (crates/rustapex-server) ────────────┐
+│  Axum · Tokio · tower-http (request id, security headers, limits)│
+│  ├─ Probes        /health  /ready                                │
+│  ├─ Platform API  /api/v1/applications   /api/v1/metadata        │
+│  └─ Runtime API   /api/v1/runtime/apps/{slug}[/page?path=]       │
+├───────────────────────────────────────────────────────────────────┤
+│  Metadata engine (rustapex-metadata): parse → JSON Schema →       │
+│  semantic checks → canonical document + SHA-256                   │
+│  Platform store (server::store): versions, publish, audit (SQLx)  │
+│  Adapter layer (rustapex-db trait, rustapex-db-postgres)          │
+└───────────────────────────────┬──────────────────────────────────┘
+                                ▼
+                   PostgreSQL — platform database
+```
+
+Planned layers that slot into the same process: **platform services** (security, workflow, audit,
+jobs) and an **integration engine** (REST, database, events, webhooks), see the roadmap.
+
+## Design decisions
+
+The MVP is a **modular monolith** ([ADR-0001](adr/0001-modular-monolith.md)): one Rust process,
+module boundaries enforced by crates. It is faster to build, simpler to deploy (no Kubernetes
+needed), easier to test, and services can still be split later along crate boundaries.
+
+All decisions: [`docs/adr/`](adr).
+
+## Cargo workspace
+
+| Crate | Responsibility | WP-00 |
+|---|---|---|
+| `rustapex-core` | Shared types (Slug), UUIDv7 identity, version | ✅ |
+| `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
+| `rustapex-db` | `DatabaseAdapter` trait (health, table discovery; query/execute/transactions in E05) | ✅ |
+| `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
+| `rustapex-server` | HTTP server, platform store, platform + runtime API, probes | ✅ |
+| `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
+
+Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time
+and no value): `runtime`, `renderer`, `components`, `data`, `db-oracle`, `security`, `auth`,
+`session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `jobs`, `storage`, `plugin`,
+`observability`, `schema`. Today the JSON Schema lives in `/schema` and is embedded by
+`rustapex-metadata`; audit writes live in the platform store.
+
+## Repository layout
+
+```text
+rustapex/
+├── crates/            Rust workspace members
+├── apps/web/          Next.js: Builder + Runtime UI (ADR-0006)
+├── schema/metadata/   JSON Schema — the metadata contract
+├── migrations/        Platform database migrations (embedded into the binary)
+├── examples/          Sample applications (hello-world, purchase-request)
+├── deploy/            Dockerfiles and Docker Compose
+├── docs/              Specifications, ADRs
+└── .github/           CI, templates, Dependabot
+```
+
+## Metadata lifecycle
+
+```text
+YAML/JSON ──parse──► JSON value ──JSON Schema──► typed model ──semantic──► canonical JSON + sha256
+                                                                                │
+             POST /applications (r1 draft) · PUT /{slug}/draft (replace or new revision)
+                                                                                ▼
+   draft ──publish──► published ──(next publish)──► superseded ──rollback──► published
+```
+
+- At most **one draft** and **one published** version per application (partial unique indexes).
+- Published and superseded versions are **immutable** — enforced by a database trigger, not only by
+  application code.
+- Saving a document identical to the open draft or the live version is a **no-op**, so imports are
+  idempotent.
+- The runtime only ever reads the version referenced by `applications.published_version_id`.
+
+## Runtime request lifecycle
+
+```text
+User ─► Web  GET /apps/hello/about
+Web  ─► Rust GET /api/v1/runtime/apps/hello              (shell: navigation, page index)
+Web  ─► Rust GET /api/v1/runtime/apps/hello/page?path=/about
+Rust ─► resolve workspace + slug → published version only
+     ─► application requires authentication? → 401 until E07
+     ─► page has authorization? → 401
+     ─► strip role-guarded regions/items/buttons (anonymous request)
+     ◄─ page definition + revision + checksum
+Web  ─► PageRenderer → componentRegistry[region.type] → React (text always escaped)
+```
+
+Phase 1 inserts session validation, RBAC checks, datasource resolution, component queries and item
+binding into this flow, plus a per-revision metadata cache (the checksum is the cache key).
+
+## Save process (Phase 1 target)
+
+```text
+submit → validate session → authorize → validate input ─invalid→ return errors
+                                              │ valid
+                                              ▼
+                       begin transaction → DML (typed binds) → audit → commit → success
+```
+
+## Dynamic SQL policy
+
+SQLx compile-time checking is used for static platform queries; metadata-driven queries are dynamic.
+The platform therefore separates static platform SQL, dynamic execution for application metadata,
+typed parameter binding, SQL validation, query allowlisting and adapter abstraction. **Dynamic SQL
+is never built by concatenating user or metadata values** ([ADR-0008](adr/0008-sql-safety.md)).
+
+Cross-database queries use a declarative query builder that each adapter renders in its own
+dialect; raw SQL sources declare their dialect explicitly:
+
+```yaml
+query:
+  type: query_builder
+  source: { table: employees }
+  select: [employee_id, employee_name]
+  filters:
+    - { column: department_id, operator: equals, bind: P10_DEPARTMENT }
+```
+
+## Component rendering model
+
+The frontend never receives arbitrary HTML from metadata. Metadata selects a component type from an
+allowlist and configures it; `componentRegistry` maps each type to a React component. Unknown types
+render a neutral placeholder. See [ADR-0005](adr/0005-no-executable-metadata.md).
+
+## Frontend stack
+
+Next.js (App Router, Cache Components), React, TypeScript (strict), Tailwind CSS. Planned with the
+Builder: shadcn/ui, TanStack Query/Table, React Hook Form, Zod, Zustand (designer state), React Flow
+(workflow designer). TypeScript metadata types are **generated from the JSON Schema**
+(`npm run gen:types`) and CI fails if they drift.
