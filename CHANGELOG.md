@@ -16,8 +16,23 @@ All notable changes to this project are documented here. The format follows
 - Application datasources: lazy pools per `RUSTAPEX_DB_*` secret, `GET /api/v1/applications/{slug}/datasources`
   test-connection endpoint, datasource health in `/ready` (informational) (E05-011, #2).
 
+- Transactions on the adapter contract (`begin` → `query`/`execute` → `commit`/`rollback`,
+  rolled back when dropped) with a transaction-local statement timeout and `Timeout` error (E05-008, #6).
+- Schema discovery: `list_tables` (tables and views, system schemas excluded) and
+  `GET /api/v1/applications/{slug}/datasources/{name}/tables[/{table}]` (E05-005, #5).
+- Publish and rollback verify every referenced table and column against the live datasource
+  catalogue; mismatches are `catalog` issues (422) with exact paths, an unreachable datasource
+  is 503 (E05-009, #4).
+
+### Changed
+
+- Publishing requires the draft that was verified (checksum match); a draft edited during
+  verification is refused with 409.
+
 ### Security
 
+- `Dialect::quote_ident`: the single function allowed to put identifiers into generated SQL
+  (exact quoting, embedded quotes doubled, empty/NUL/over-long names rejected) (E05-009).
 - Datasource secrets must start with `RUSTAPEX_DB_` (metadata validation and server), so
   applications can never reference platform secrets such as `DATABASE_URL`.
 

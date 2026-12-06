@@ -45,6 +45,9 @@ and shared per secret; a changed value takes effect after a restart.
 RUSTAPEX_DB_PRIMARY=postgres://app_user:***@db.internal:5432/purchasing
 ```
 
+Publishing an application verifies its tables and columns against the datasource, so the
+datasource must be reachable at publish time (otherwise 503 `datasource_unavailable`).
+
 Check connectivity with `GET /api/v1/applications/{slug}/datasources` (admin), which reports each
 datasource as `ok` (with database name and server version) or `unavailable` — never the secret value.
 

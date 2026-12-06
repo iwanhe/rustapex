@@ -1,0 +1,101 @@
+//! Statement execution shared by pooled calls and transactions.
+
+use async_trait::async_trait;
+use futures_util::TryStreamExt as _;
+use rustapex_db::{DatabaseError, DatabaseTransaction, ExecuteResult, QueryRequest, QueryResult};
+use sqlx::postgres::PgConnection;
+use sqlx::{AssertSqlSafe, Executor as _, Postgres, Row as _, SqlSafeStr as _, Statement as _};
+
+use crate::codec;
+
+/// Runs a row-returning statement on one connection.
+pub(crate) async fn query_on(
+    conn: &mut PgConnection,
+    request: QueryRequest,
+) -> Result<QueryResult, DatabaseError> {
+    let QueryRequest {
+        sql,
+        params,
+        max_rows,
+    } = request;
+    // ADR-0008: `sql` carries placeholders only; every value is bound by `bind_all`.
+    let sql = AssertSqlSafe(sql).into_sql_str();
+
+    let mut columns = None;
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    {
+        let mut stream = codec::bind_all(sqlx::query(sql.clone()), params).fetch(&mut *conn);
+        while let Some(row) = stream.try_next().await.map_err(codec::map_error)? {
+            if max_rows.is_some_and(|max| rows.len() >= max) {
+                truncated = true;
+                break;
+            }
+            let cols = columns.get_or_insert_with(|| {
+                row.columns()
+                    .iter()
+                    .map(codec::result_column)
+                    .collect::<Vec<_>>()
+            });
+            rows.push(codec::decode_row(&row, cols)?);
+        }
+    }
+
+    let columns = match columns {
+        Some(c) => c,
+        // No rows: describe the statement so callers still get the column list.
+        None => conn
+            .prepare(sql)
+            .await
+            .map_err(codec::map_error)?
+            .columns()
+            .iter()
+            .map(codec::result_column)
+            .collect(),
+    };
+    Ok(QueryResult {
+        columns,
+        rows,
+        truncated,
+    })
+}
+
+/// Runs a data-changing statement on one connection.
+pub(crate) async fn execute_on(
+    conn: &mut PgConnection,
+    request: QueryRequest,
+) -> Result<ExecuteResult, DatabaseError> {
+    let sql = AssertSqlSafe(request.sql).into_sql_str();
+    let done = codec::bind_all(sqlx::query(sql), request.params)
+        .execute(&mut *conn)
+        .await
+        .map_err(codec::map_error)?;
+    Ok(ExecuteResult {
+        rows_affected: done.rows_affected(),
+    })
+}
+
+/// A PostgreSQL transaction. sqlx rolls back automatically when it is dropped uncommitted.
+#[derive(Debug)]
+pub(crate) struct PgTransaction {
+    pub(crate) tx: sqlx::Transaction<'static, Postgres>,
+}
+
+#[async_trait]
+impl DatabaseTransaction for PgTransaction {
+    async fn query(&mut self, request: QueryRequest) -> Result<QueryResult, DatabaseError> {
+        query_on(&mut self.tx, request).await
+    }
+
+    async fn execute(&mut self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError> {
+        execute_on(&mut self.tx, request).await
+    }
+
+    async fn commit(self: Box<Self>) -> Result<(), DatabaseError> {
+        self.tx.commit().await.map_err(codec::map_error)
+    }
+
+    async fn rollback(self: Box<Self>) -> Result<(), DatabaseError> {
+        self.tx.rollback().await.map_err(codec::map_error)
+    }
+}

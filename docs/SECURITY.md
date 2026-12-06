@@ -8,7 +8,7 @@ component definitions and dynamic execution are not designed safely. To report a
 
 | Threat | Mitigation | WP-00 |
 |---|---|---|
-| SQL injection | Parameter binding only, no string concatenation; identifiers in metadata restricted to `^[a-z_][a-z0-9_]*$` | ✅ platform; app data in E05 |
+| SQL injection | Typed parameter binding only; identifiers restricted by schema, verified against the datasource catalogue at publish, and emitted only through `Dialect::quote_ident` | ✅ adapter + publish verification; CRUD generators in E05-006 |
 | Unauthorized access | RBAC + page/component authorization, server-side | ◐ admin token; anonymous runtime filtering |
 | Privilege escalation | Server-side permission validation on every request | ◐ |
 | CSRF | Token validation for cookie sessions | ☐ E07 (bearer/basic auth are not CSRF-prone) |
