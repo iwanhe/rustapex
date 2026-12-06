@@ -2,7 +2,7 @@
 # RustAPEX server image: one static-ish binary (`rustapex`) on a distroless base.
 # Build context: repository root.
 
-FROM rust:1.97-bookworm AS build
+FROM rust:1.99-bookworm AS build
 WORKDIR /src
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates crates
