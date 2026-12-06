@@ -30,6 +30,14 @@ which is the classic path to SQL injection.
 - The adapter is the single place where non-constant SQL text is wrapped in `AssertSqlSafe`; it
   never builds SQL from values.
 
+## Implementation notes (E05-009)
+
+- `Dialect::quote_ident` / `quote_qualified` are the only functions that put a name into SQL text.
+  Quoting makes names exact (reserved words, case) and doubles embedded quotes; empty, NUL and
+  over-long names are rejected.
+- Publish and rollback verify every referenced table and column against the live catalogue
+  (cached per datasource secret, invalidated before each verification).
+
 ## Consequences
 
 - SQL injection is structurally prevented rather than reviewed for.

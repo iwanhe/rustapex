@@ -10,7 +10,7 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use rustapex_db::{DatabaseAdapter, DatabaseError, HealthStatus};
+use rustapex_db::{DatabaseAdapter, DatabaseError, HealthStatus, TableMetadata, TableRef};
 use rustapex_db_postgres::{PoolSettings, PostgresAdapter};
 use rustapex_metadata::DATASOURCE_SECRET_PREFIX;
 use rustapex_metadata::model::{Datasource, DatasourceType};
@@ -71,13 +71,21 @@ pub enum DatasourceError {
     InvalidSecret { secret: String, reason: String },
 }
 
-/// Pools for application datasources, keyed by secret name.
+/// Cache key for table metadata: (secret, schema, table).
+type TableKey = (String, String, String);
+
+/// Pools for application datasources, keyed by secret name, plus a catalogue cache
+/// (table → columns) used to verify metadata against the real database (E05-009).
 #[derive(Debug)]
 pub struct DatasourceRegistry {
     secrets: Arc<dyn SecretResolver>,
     settings: PoolSettings,
     pools: RwLock<HashMap<String, Arc<dyn DatabaseAdapter>>>,
+    tables: RwLock<HashMap<TableKey, Arc<TableMetadata>>>,
 }
+
+/// Default schema when metadata does not name one.
+pub const DEFAULT_SCHEMA: &str = "public";
 
 /// Time budget for a datasource health check, so `/ready` stays fast when one is down.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -89,7 +97,53 @@ impl DatasourceRegistry {
             secrets,
             settings: PoolSettings::default(),
             pools: RwLock::new(HashMap::new()),
+            tables: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Table metadata from the cache, loading it from the datasource on a miss.
+    pub async fn describe(
+        &self,
+        ds: &Datasource,
+        schema: Option<&str>,
+        table: &str,
+    ) -> Result<Arc<TableMetadata>, CatalogError> {
+        let schema = schema.unwrap_or(DEFAULT_SCHEMA);
+        let key = (
+            ds.connection_secret.clone(),
+            schema.to_owned(),
+            table.to_owned(),
+        );
+        if let Some(hit) = self
+            .tables
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+        {
+            return Ok(Arc::clone(hit));
+        }
+        let adapter = self.adapter(ds)?;
+        let meta = Arc::new(
+            adapter
+                .describe_table(TableRef {
+                    schema: Some(schema),
+                    name: table,
+                })
+                .await?,
+        );
+        self.tables
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, Arc::clone(&meta));
+        Ok(meta)
+    }
+
+    /// Forgets cached table metadata for a secret, e.g. before verifying a publish.
+    pub fn invalidate(&self, secret: &str) {
+        self.tables
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(s, _, _), _| s != secret);
     }
 
     /// Returns the adapter for a datasource, creating its pool on first use.
@@ -149,6 +203,15 @@ impl DatasourceRegistry {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// Failure to read the catalogue of a datasource.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    #[error(transparent)]
+    Datasource(#[from] DatasourceError),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
 }
 
 /// Health check bounded by [`HEALTH_TIMEOUT`].

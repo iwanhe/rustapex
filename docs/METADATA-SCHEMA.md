@@ -171,6 +171,12 @@ alert, execute_query. Steps that act on something must have a `target`.
    and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
+5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
+   `order_by` column, item `source` and table-LOV column is checked against the datasource's live
+   catalogue. Mismatches are `catalog` issues (422) with exact paths, e.g.
+   `/pages/1/regions[request_header]/items[approval_level]/source`. If a datasource cannot be reached
+   the publish is refused with 503 `datasource_unavailable` — an unverified version never goes live.
+   Drafts can be saved without a reachable datasource.
 
 ```bash
 $ rustapex app validate examples/*/app.yaml

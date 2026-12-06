@@ -130,6 +130,9 @@ pub(crate) fn map_error(error: sqlx::Error) -> DatabaseError {
                 Some("23514") => Some(ConstraintKind::Check),
                 _ => None,
             };
+            if db.code().as_deref() == Some("57014") {
+                return DatabaseError::Timeout; // query_canceled (statement_timeout)
+            }
             match kind {
                 Some(kind) => DatabaseError::Constraint {
                     kind,

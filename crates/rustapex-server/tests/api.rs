@@ -17,7 +17,6 @@ use tower::ServiceExt;
 
 const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
 const HELLO: &str = include_str!("../../../examples/hello-world/app.yaml");
-const PURCHASE_REQUEST: &str = include_str!("../../../examples/purchase-request/app.yaml");
 
 struct TestApp {
     router: Router,
@@ -410,12 +409,14 @@ async fn published_versions_and_audit_log_are_immutable(pool: PgPool) {
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn runtime_refuses_apps_that_require_authentication(pool: PgPool) {
     let app = TestApp::new(pool);
-    assert_eq!(
-        app.create_yaml(PURCHASE_REQUEST).await.status,
-        StatusCode::CREATED
-    );
-    assert_eq!(app.publish("purchase-request").await.status, StatusCode::OK);
-    let res = app.get("/api/v1/runtime/apps/purchase-request").await;
+    // Same app as hello, but declaring that it needs signed-in users.
+    let secured = HELLO
+        .replace("authentication: false", "authentication: true")
+        .replace("slug: hello", "slug: secured")
+        .replace("id: app_hello", "id: app_secured");
+    assert_eq!(app.create_yaml(&secured).await.status, StatusCode::CREATED);
+    assert_eq!(app.publish("secured").await.status, StatusCode::OK);
+    let res = app.get("/api/v1/runtime/apps/secured").await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
     assert_eq!(res.json()["error"]["code"], "authentication_required");
 }

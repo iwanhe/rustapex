@@ -6,15 +6,15 @@
 use std::time::Duration;
 
 mod codec;
+mod exec;
 
 use async_trait::async_trait;
-use futures_util::TryStreamExt as _;
 use rustapex_db::{
-    ColumnMetadata, DatabaseAdapter, DatabaseError, Dialect, ExecuteResult, HealthStatus,
-    QueryRequest, QueryResult, TableMetadata, TableRef,
+    ColumnMetadata, DatabaseAdapter, DatabaseError, DatabaseTransaction, Dialect, ExecuteResult,
+    HealthStatus, QueryRequest, QueryResult, TableKind, TableMetadata, TableRef, TableSummary,
+    TransactionOptions,
 };
 use sqlx::postgres::{PgPool, PgPoolOptions};
-use sqlx::{AssertSqlSafe, Executor as _, Row as _, SqlSafeStr as _, Statement as _};
 
 pub use sqlx::migrate::Migrator;
 
@@ -115,63 +115,57 @@ impl DatabaseAdapter for PostgresAdapter {
     }
 
     async fn query(&self, request: QueryRequest) -> Result<QueryResult, DatabaseError> {
-        let QueryRequest {
-            sql,
-            params,
-            max_rows,
-        } = request;
-        // ADR-0008: `sql` carries placeholders only; every value is bound by `bind_all`.
-        let sql = AssertSqlSafe(sql).into_sql_str();
-        let query = codec::bind_all(sqlx::query(sql.clone()), params);
-        let mut stream = query.fetch(&self.pool);
-
-        let mut columns = None;
-        let mut rows = Vec::new();
-        let mut truncated = false;
-        while let Some(row) = stream.try_next().await.map_err(codec::map_error)? {
-            if max_rows.is_some_and(|max| rows.len() >= max) {
-                truncated = true;
-                break;
-            }
-            let cols = columns.get_or_insert_with(|| {
-                row.columns()
-                    .iter()
-                    .map(codec::result_column)
-                    .collect::<Vec<_>>()
-            });
-            rows.push(codec::decode_row(&row, cols)?);
-        }
-        drop(stream);
-
-        let columns = match columns {
-            Some(c) => c,
-            // No rows: describe the statement so callers still get the column list.
-            None => self
-                .pool
-                .prepare(sql)
-                .await
-                .map_err(codec::map_error)?
-                .columns()
-                .iter()
-                .map(codec::result_column)
-                .collect(),
-        };
-        Ok(QueryResult {
-            columns,
-            rows,
-            truncated,
-        })
+        let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
+        exec::query_on(&mut conn, request).await
     }
 
     async fn execute(&self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError> {
-        let sql = AssertSqlSafe(request.sql).into_sql_str();
-        let done = codec::bind_all(sqlx::query(sql), request.params)
-            .execute(&self.pool)
-            .await
-            .map_err(codec::map_error)?;
-        Ok(ExecuteResult {
-            rows_affected: done.rows_affected(),
-        })
+        let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
+        exec::execute_on(&mut conn, request).await
+    }
+
+    async fn begin(
+        &self,
+        options: TransactionOptions,
+    ) -> Result<Box<dyn DatabaseTransaction>, DatabaseError> {
+        let mut tx = self.pool.begin().await.map_err(codec::map_error)?;
+        if let Some(timeout) = options.statement_timeout {
+            // `set_config(..., true)` is transaction-local and, unlike SET, accepts a bind value.
+            sqlx::query("select set_config('statement_timeout', $1, true)")
+                .bind(format!("{}ms", timeout.as_millis().max(1)))
+                .execute(&mut *tx)
+                .await
+                .map_err(codec::map_error)?;
+        }
+        Ok(Box::new(exec::PgTransaction { tx }))
+    }
+
+    async fn list_tables(&self, schema: Option<&str>) -> Result<Vec<TableSummary>, DatabaseError> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "select table_schema::text, table_name::text, table_type::text
+               from information_schema.tables
+              where table_type in ('BASE TABLE', 'VIEW')
+                and table_schema not in ('pg_catalog', 'information_schema')
+                and table_schema not like 'pg\\_%'
+                and ($1::text is null or table_schema = $1)
+              order by table_schema, table_name",
+        )
+        .bind(schema)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(codec::map_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|(schema, name, kind)| TableSummary {
+                schema,
+                name,
+                kind: if kind == "VIEW" {
+                    TableKind::View
+                } else {
+                    TableKind::Table
+                },
+            })
+            .collect())
     }
 
     async fn health_check(&self) -> Result<HealthStatus, DatabaseError> {

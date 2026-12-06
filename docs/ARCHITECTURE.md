@@ -85,6 +85,8 @@ YAML/JSON ──parse──► JSON value ──JSON Schema──► typed model
 - Saving a document identical to the open draft or the live version is a **no-op**, so imports are
   idempotent.
 - The runtime only ever reads the version referenced by `applications.published_version_id`.
+- Publish and rollback verify the version against the datasource catalogue first; the publish
+  carries the verified draft's checksum, so a draft edited mid-verification is refused (409).
 
 ## Runtime request lifecycle
 

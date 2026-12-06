@@ -9,6 +9,7 @@
 //! | Runtime API | `/api/v1/runtime` | public for published apps with `authentication: false` |
 
 mod auth;
+mod catalog;
 mod config;
 mod datasources;
 mod error;

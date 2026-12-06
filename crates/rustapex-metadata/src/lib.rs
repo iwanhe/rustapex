@@ -65,6 +65,8 @@ pub enum IssueKind {
     Parse,
     Schema,
     Semantic,
+    /// The metadata references a table or column the datasource does not have.
+    Catalog,
 }
 
 /// A single validation finding, located by a JSON-pointer-like path.

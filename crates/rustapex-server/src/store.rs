@@ -326,26 +326,48 @@ pub async fn save_draft(
     })
 }
 
+/// The open draft of an application, if any.
+pub async fn get_draft(pool: &PgPool, application_id: Uuid) -> ApiResult<Option<VersionRecord>> {
+    let sql = sqlx::AssertSqlSafe(format!(
+        "select {VERSION_COLUMNS}, v.definition from application_versions v
+          where v.application_id = $1 and v.status = 'draft'"
+    ));
+    let row: Option<VersionRow> = sqlx::query_as(sql)
+        .bind(application_id)
+        .fetch_optional(pool)
+        .await?;
+    row.map(VersionRow::into_record).transpose()
+}
+
 /// Publishes the current draft. The previously published version becomes `superseded`.
+///
+/// `expected_checksum` is the checksum of the draft the caller verified; if the draft changed
+/// in the meantime the publish is refused, so an unverified document can never go live.
 pub async fn publish(
     pool: &PgPool,
     workspace: Uuid,
     slug: &str,
+    expected_checksum: &str,
     ctx: &AuditContext,
 ) -> ApiResult<VersionInfo> {
     let mut tx = pool.begin().await?;
     let (app_id, _) = lock_application(&mut tx, workspace, slug).await?;
-    let draft: Option<(Uuid, i32)> = sqlx::query_as(
-        "select id, revision from application_versions where application_id = $1 and status = 'draft'",
+    let draft: Option<(Uuid, i32, String)> = sqlx::query_as(
+        "select id, revision, checksum from application_versions where application_id = $1 and status = 'draft'",
     )
     .bind(app_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((draft_id, revision)) = draft else {
+    let Some((draft_id, revision, checksum)) = draft else {
         return Err(ApiError::Conflict(format!(
             "application `{slug}` has no draft to publish"
         )));
     };
+    if checksum != expected_checksum {
+        return Err(ApiError::Conflict(
+            "the draft changed while it was being verified; publish again".to_owned(),
+        ));
+    }
     let previous = supersede_published(&mut tx, app_id).await?;
     let info = activate(&mut tx, app_id, draft_id).await?;
     audit(

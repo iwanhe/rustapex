@@ -60,6 +60,9 @@ curl -s -H "$H" -H 'content-type: application/yaml' --data-binary @examples/hell
      localhost:8080/api/v1/metadata/validate | jq
 curl -s -H "$H" -X POST localhost:8080/api/v1/applications/hello/publish | jq
 curl -s -H "$H" 'localhost:8080/api/v1/applications/hello/export?format=yaml'
+curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources | jq
+curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables | jq
+curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables/purchase_requests | jq
 curl -s localhost:8080/api/v1/runtime/apps/hello | jq
 curl -s 'localhost:8080/api/v1/runtime/apps/hello/page?path=/about' | jq
 ```
