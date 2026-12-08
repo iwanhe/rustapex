@@ -1,0 +1,317 @@
+//! Paged, sorted, filtered rows for report regions (E05-007).
+
+use std::collections::BTreeMap;
+
+use rustapex_db::{DatabaseAdapter, Dialect, QueryRequest, TableMetadata, Value};
+use rustapex_metadata::model::{SortDirection, TableSource};
+use serde::{Deserialize, Serialize};
+
+use crate::{DEFAULT_PAGE_SIZE, DataError, MAX_PAGE_SIZE};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOp {
+    /// Exact match (typed).
+    Eq,
+    /// Case-insensitive substring match on the column's text form.
+    Contains,
+    /// Greater than or equal (typed).
+    Gte,
+    /// Less than or equal (typed).
+    Lte,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Filter {
+    pub column: String,
+    pub op: FilterOp,
+    /// Raw user input; coerced with the column's catalogue type and always bound.
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SortSpec {
+    pub column: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct ReportRequest {
+    /// 1-based page number; 0 is treated as 1.
+    #[serde(default)]
+    pub page: u32,
+    /// Rows per page; defaults to the region's `page_size`, capped at [`MAX_PAGE_SIZE`].
+    pub page_size: Option<u32>,
+    #[serde(default)]
+    pub sort: Vec<SortSpec>,
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    /// Also count all matching rows (an extra query; off by default for large tables).
+    #[serde(default)]
+    pub include_total: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportPage {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+    pub page: u32,
+    pub page_size: u32,
+    pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+struct Col {
+    data_type: String,
+    quoted: String,
+}
+
+/// Report plan for one table source. Only the source's columns can be returned, sorted or
+/// filtered; everything else is rejected.
+#[derive(Debug, Clone)]
+pub struct ReportAccess {
+    dialect: Dialect,
+    table_sql: String,
+    /// Returned columns in order.
+    columns: Vec<String>,
+    /// Allowlist: column → type/quoted name.
+    allowed: BTreeMap<String, Col>,
+    default_sort: Vec<SortSpec>,
+    /// Primary key columns, appended to every ORDER BY so pages are stable.
+    tiebreak: Vec<String>,
+    page_size: u32,
+}
+
+impl ReportAccess {
+    pub fn new(
+        dialect: Dialect,
+        source: &TableSource,
+        table: &TableMetadata,
+    ) -> Result<Self, DataError> {
+        let columns: Vec<String> = if source.columns.is_empty() {
+            table.columns.iter().map(|c| c.name.clone()).collect()
+        } else {
+            source.columns.clone()
+        };
+        let mut allowed = BTreeMap::new();
+        for name in &columns {
+            let meta = table
+                .columns
+                .iter()
+                .find(|c| &c.name == name)
+                .ok_or_else(|| {
+                    DataError::Unsupported(format!(
+                        "column `{name}` does not exist in `{}.{}`",
+                        table.schema, table.name
+                    ))
+                })?;
+            allowed.insert(
+                name.clone(),
+                Col {
+                    data_type: meta.data_type.clone(),
+                    quoted: dialect.quote_ident(name)?,
+                },
+            );
+        }
+        let mut tiebreak: Vec<String> = match &source.primary_key {
+            Some(pk) => vec![pk.clone()],
+            None => table
+                .columns
+                .iter()
+                .filter(|c| c.primary_key)
+                .map(|c| c.name.clone())
+                .collect(),
+        };
+        for pk in &tiebreak {
+            if !table.columns.iter().any(|c| &c.name == pk) {
+                return Err(DataError::Unsupported(format!(
+                    "primary key `{pk}` does not exist"
+                )));
+            }
+        }
+        if tiebreak.is_empty() {
+            // Views without a key: order by every returned column for a deterministic page order.
+            tiebreak.clone_from(&columns);
+        }
+        let default_sort = source
+            .order_by
+            .iter()
+            .map(|o| SortSpec {
+                column: o.column.clone(),
+                descending: o.direction == Some(SortDirection::Desc),
+            })
+            .collect();
+        Ok(Self {
+            dialect,
+            table_sql: dialect.quote_qualified(Some(&table.schema), &table.name)?,
+            columns,
+            allowed,
+            default_sort,
+            tiebreak,
+            page_size: source
+                .page_size
+                .unwrap_or(DEFAULT_PAGE_SIZE)
+                .clamp(1, MAX_PAGE_SIZE),
+        })
+    }
+
+    pub async fn fetch(
+        &self,
+        db: &dyn DatabaseAdapter,
+        req: &ReportRequest,
+    ) -> Result<ReportPage, DataError> {
+        let page = req.page.max(1);
+        let page_size = req
+            .page_size
+            .unwrap_or(self.page_size)
+            .clamp(1, MAX_PAGE_SIZE);
+
+        let mut params = Vec::new();
+        let where_sql = self.where_clause(&req.filters, &mut params)?;
+        let order_sql = self.order_clause(&req.sort)?;
+        let select = self
+            .columns
+            .iter()
+            .map(|c| self.allowed[c].quoted.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let offset = u64::from(page - 1) * u64::from(page_size);
+        let mut page_params = params.clone();
+        page_params.push(Value::Int(i64::from(page_size) + 1));
+        page_params.push(Value::Int(
+            i64::try_from(offset).map_err(|_| DataError::NotAllowed("page".to_owned()))?,
+        ));
+        let n = page_params.len();
+        let sql = format!(
+            "select {select} from {}{where_sql} order by {order_sql} limit {} offset {}",
+            self.table_sql,
+            self.dialect.placeholder(n - 1),
+            self.dialect.placeholder(n)
+        );
+        let result = db.query(QueryRequest::new(sql, page_params)).await?;
+        let mut rows = result.rows;
+        let has_more = rows.len() > page_size as usize;
+        rows.truncate(page_size as usize);
+
+        let total = if req.include_total {
+            let sql = format!("select count(*) from {}{where_sql}", self.table_sql);
+            match db
+                .query(QueryRequest::new(sql, params))
+                .await?
+                .rows
+                .first()
+                .and_then(|r| r.first())
+            {
+                Some(Value::Int(n)) => Some(*n),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        Ok(ReportPage {
+            columns: self.columns.clone(),
+            rows,
+            page,
+            page_size,
+            has_more,
+            total,
+        })
+    }
+
+    fn col(&self, name: &str) -> Result<&Col, DataError> {
+        self.allowed
+            .get(name)
+            .ok_or_else(|| DataError::NotAllowed(name.to_owned()))
+    }
+
+    fn where_clause(
+        &self,
+        filters: &[Filter],
+        params: &mut Vec<Value>,
+    ) -> Result<String, DataError> {
+        let mut parts = Vec::new();
+        for f in filters {
+            let col = self.col(&f.column)?;
+            match f.op {
+                FilterOp::Contains => {
+                    params.push(Value::Text(format!("%{}%", escape_like(&f.value))));
+                    parts.push(format!(
+                        "{}::text ilike {} escape '\\'",
+                        col.quoted,
+                        self.dialect.placeholder(params.len())
+                    ));
+                }
+                op => {
+                    params.push(crate::coerce_str(&f.column, &col.data_type, &f.value)?);
+                    let sym = match op {
+                        FilterOp::Eq => "=",
+                        FilterOp::Gte => ">=",
+                        _ => "<=",
+                    };
+                    parts.push(format!(
+                        "{} {sym} {}",
+                        col.quoted,
+                        self.dialect.placeholder(params.len())
+                    ));
+                }
+            }
+        }
+        Ok(if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", parts.join(" and "))
+        })
+    }
+
+    fn order_clause(&self, sort: &[SortSpec]) -> Result<String, DataError> {
+        let requested = if sort.is_empty() {
+            &self.default_sort
+        } else {
+            sort
+        };
+        let mut used = Vec::new();
+        let mut parts = Vec::new();
+        for s in requested {
+            let col = self.col(&s.column)?;
+            used.push(s.column.clone());
+            parts.push(format!(
+                "{} {}",
+                col.quoted,
+                if s.descending { "desc" } else { "asc" }
+            ));
+        }
+        for t in &self.tiebreak {
+            if !used.contains(t) {
+                parts.push(format!("{} asc", self.dialect.quote_ident(t)?));
+            }
+        }
+        Ok(parts.join(", "))
+    }
+}
+
+/// Escapes `\`, `%` and `_` so user input is matched literally by LIKE/ILIKE.
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_wildcards_are_escaped() {
+        assert_eq!(escape_like(r"50%_off\"), r"50\%\_off\\");
+    }
+}

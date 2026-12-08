@@ -111,6 +111,22 @@ impl From<sqlx::Error> for ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+impl From<rustapex_data::DataError> for ApiError {
+    fn from(value: rustapex_data::DataError) -> Self {
+        use rustapex_data::DataError as E;
+        match value {
+            E::NotAllowed(_) | E::InvalidValue { .. } => Self::BadRequest(value.to_string()),
+            E::NotFound => Self::NotFound(value.to_string()),
+            E::Database(
+                rustapex_db::DatabaseError::Unavailable(_) | rustapex_db::DatabaseError::Timeout,
+            ) => {
+                Self::DatasourceUnavailable("the datasource is unavailable or too slow".to_owned())
+            }
+            other => Self::Internal(anyhow::Error::new(other)),
+        }
+    }
+}
+
 impl From<crate::datasources::DatasourceError> for ApiError {
     fn from(value: crate::datasources::DatasourceError) -> Self {
         Self::DatasourceUnavailable(value.to_string())

@@ -46,11 +46,12 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
 | `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
-| `rustapex-server` | HTTP server, platform store, datasource registry, platform + runtime API, probes | ✅ |
+| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type | ✅ |
+| `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime API, probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time
-and no value): `runtime`, `renderer`, `components`, `data`, `db-oracle`, `security`, `auth`,
+and no value): `runtime`, `renderer`, `components`, `db-oracle`, `security`, `auth`,
 `session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `jobs`, `storage`, `plugin`,
 `observability`, `schema`. Today the JSON Schema lives in `/schema` and is embedded by
 `rustapex-metadata`; audit writes live in the platform store.
@@ -104,6 +105,20 @@ Web  ─► PageRenderer → componentRegistry[region.type] → React (text alwa
 
 Phase 1 inserts session validation, RBAC checks, datasource resolution, component queries and item
 binding into this flow, plus a per-revision metadata cache (the checksum is the cache key).
+
+## Data engine (`rustapex-data`)
+
+```text
+region source + items + catalogue ──► FormAccess   fetch / create / update / delete by primary key
+                                  └─► ReportAccess  page · sort · filter (allowlisted columns only)
+```
+
+- Writable columns = items with a `source` that are neither `read_only` nor `display_only`; the
+  primary key is never updated; anything else in a request is rejected (`NotAllowed`).
+- Values are coerced with the column's catalogue type before binding (`coerce_str`/`coerce_json`).
+- Every change: lock old row → DML `returning` → audit (platform DB) → commit ([ADR-0010](adr/0010-audit-before-commit.md)).
+- Report pages use offset paging with the primary key appended to `ORDER BY` for a stable order;
+  `contains` filters escape LIKE wildcards; totals are opt-in.
 
 ## Save process (Phase 1 target)
 

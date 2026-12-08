@@ -24,6 +24,13 @@ All notable changes to this project are documented here. The format follows
   catalogue; mismatches are `catalog` issues (422) with exact paths, an unreachable datasource
   is 503 (E05-009, #4).
 
+- `rustapex-data` crate: `FormAccess` CRUD by primary key (writable-column allowlist, primary key
+  never updated, defaults/identity values returned) and `ReportAccess` paging, sorting and filtering
+  on allowlisted columns; value coercion by catalogue type (E05-006, E05-007, #7, #8).
+- `GET /api/v1/runtime/apps/{slug}/regions/{region}/rows` — read-only report rows with `page`,
+  `page_size` (≤ 1000), `sort`, `filter=column:op:value`, `total` (E05-007).
+- `PlatformAuditSink`: application data changes recorded in `audit_logs` with old/new values (ADR-0010).
+
 ### Changed
 
 - Publishing requires the draft that was verified (checksum match); a draft edited during
@@ -31,6 +38,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- Data changes are audited before commit; if the audit record cannot be written the change is
+  rolled back (ADR-0010).
+- serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and a map-key advisory).
 - `Dialect::quote_ident`: the single function allowed to put identifiers into generated SQL
   (exact quoting, embedded quotes doubled, empty/NUL/over-long names rejected) (E05-009).
 - Datasource secrets must start with `RUSTAPEX_DB_` (metadata validation and server), so

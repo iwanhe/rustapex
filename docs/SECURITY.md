@@ -22,6 +22,7 @@ component definitions and dynamic execution are not designed safely. To report a
 | File upload attack | MIME/content validation, size limits | ☐ (request body limited to 2 MiB) |
 | SSRF | URL allowlisting, network restrictions | ☐ with REST adapters |
 | Audit manipulation | Append-only audit table (update/delete/truncate blocked by trigger) | ✅ tested |
+| Unaudited data change | Application data changes audited before commit; audit failure rolls the change back (ADR-0010) | ✅ tested |
 | Dependency vulnerabilities | cargo-deny (advisories, licenses, sources), npm audit, Dependabot | ✅ CI |
 
 ## Authorization model
