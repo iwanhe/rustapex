@@ -1888,6 +1888,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-data"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "rust_decimal",
+ "rustapex-db",
+ "rustapex-db-postgres",
+ "rustapex-metadata",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rustapex-db"
 version = "0.0.1"
 dependencies = [
@@ -1935,9 +1954,11 @@ name = "rustapex-server"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "http-body-util",
  "rustapex-core",
+ "rustapex-data",
  "rustapex-db",
  "rustapex-db-postgres",
  "rustapex-metadata",
@@ -2143,9 +2164,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

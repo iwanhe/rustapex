@@ -67,6 +67,32 @@ impl Value {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }
+
+    /// Plain JSON for display and audit: numbers stay numbers, decimals and dates become
+    /// strings (decimals keep every digit), `Null` becomes `null`.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value as J;
+        match self {
+            Self::Null => J::Null,
+            Self::Bool(v) => J::Bool(*v),
+            Self::Int(v) => J::from(*v),
+            Self::Float(v) => serde_json::Number::from_f64(*v).map_or(J::Null, J::Number),
+            Self::Decimal(v) => J::String(v.to_string()),
+            Self::Text(v) => J::String(v.clone()),
+            Self::Date(v) => J::String(v.to_string()),
+            Self::Timestamp(v) => J::String(
+                v.format(&time::format_description::well_known::Iso8601::DATE_TIME)
+                    .unwrap_or_else(|_| v.to_string()),
+            ),
+            Self::TimestampTz(v) => J::String(
+                v.format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_else(|_| v.to_string()),
+            ),
+            Self::Uuid(v) => J::String(v.to_string()),
+            Self::Json(v) => v.clone(),
+        }
+    }
 }
 
 macro_rules! from_impl {
@@ -113,6 +139,19 @@ mod tests {
             r#"{"type":"decimal","value":"12345678901234567890.12"}"#
         );
         assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), v);
+    }
+
+    #[test]
+    fn plain_json_keeps_decimals_exact() {
+        let d: Decimal = "10000000.50".parse().unwrap();
+        assert_eq!(
+            Value::Decimal(d).to_json(),
+            serde_json::json!("10000000.50")
+        );
+        assert_eq!(Value::Int(7).to_json(), serde_json::json!(7));
+        assert_eq!(Value::Null.to_json(), serde_json::Value::Null);
+        let date = time::macros::date!(2026 - 12 - 08);
+        assert_eq!(Value::Date(date).to_json(), serde_json::json!("2026-12-08"));
     }
 
     #[test]

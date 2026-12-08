@@ -14,5 +14,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0007](0007-apache-2-license.md) | Apache License 2.0 | Accepted |
 | [0008](0008-sql-safety.md) | SQL safety: static platform SQL, bound parameters, no concatenation | Accepted |
 | [0009](0009-interim-admin-authentication.md) | Interim admin authentication until E07 | Accepted (temporary) |
+| [0010](0010-audit-before-commit.md) | Application data changes are audited before they are committed | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

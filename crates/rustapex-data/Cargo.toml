@@ -1,0 +1,29 @@
+[package]
+name = "rustapex-data"
+description = "RustAPEX data engine: CRUD over form regions and paged, sorted, filtered reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rust_decimal.workspace = true
+rustapex-db.workspace = true
+rustapex-metadata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["macros"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rustapex-db-postgres.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

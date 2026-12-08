@@ -11,6 +11,7 @@
 mod auth;
 mod catalog;
 mod config;
+mod data_audit;
 mod datasources;
 mod error;
 mod routes;
@@ -28,6 +29,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 pub use config::{AdminToken, LogFormat, ServerConfig};
+pub use data_audit::PlatformAuditSink;
 pub use datasources::{EnvSecrets, SecretResolver, StaticSecrets};
 pub use state::AppState;
 
