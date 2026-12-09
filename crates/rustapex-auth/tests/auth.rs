@@ -347,21 +347,29 @@ async fn idle_and_absolute_timeouts_expire_sessions(pool: PgPool) {
         Err(SessionRejection::Expired)
     );
 
-    // Activity slides the idle deadline, but never past the absolute deadline (2 s).
+    // Activity slides the idle deadline, but never past the absolute deadline.
+    // Margins are wide on purpose: CI runners can stall for hundreds of milliseconds.
     let sliding = SessionStore::new(
         pool.clone(),
         SessionConfig {
-            idle_timeout: Duration::from_secs(1),
-            absolute_timeout: Duration::from_secs(2),
+            idle_timeout: Duration::from_millis(1500),
+            absolute_timeout: Duration::from_secs(4),
             touch_interval: Duration::ZERO,
         },
     );
     let (busy, _) = sliding.create(user.id, &client()).await.unwrap();
-    for _ in 0..3 {
-        tokio::time::sleep(Duration::from_millis(600)).await;
+    let started = std::time::Instant::now();
+    // Touches at ~0.8, 1.6, 2.4 and 3.2 s: the later ones are past the original idle
+    // deadline (1.5 s), so they only succeed because activity slides it.
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        if started.elapsed() >= Duration::from_millis(3800) {
+            break; // runner too slow to touch safely before the absolute deadline
+        }
         sliding.validate(&busy).await.unwrap().unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Past the absolute deadline (4 s), whatever the idle deadline says.
+    tokio::time::sleep(Duration::from_millis(4300).saturating_sub(started.elapsed())).await;
     assert_eq!(
         sliding.validate(&busy).await.unwrap(),
         Err(SessionRejection::Expired)
