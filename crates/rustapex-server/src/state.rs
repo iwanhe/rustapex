@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 use crate::config::AdminToken;
 use crate::datasources::{DatasourceRegistry, EnvSecrets, SecretResolver};
+use crate::security::{LoginThrottle, RateLimiter, SecurityConfig};
 
 /// Shared, cheaply clonable application state.
 #[derive(Debug, Clone)]
@@ -20,6 +21,9 @@ struct Inner {
     datasources: DatasourceRegistry,
     users: UserStore,
     sessions: SessionStore,
+    security: SecurityConfig,
+    login_throttle: LoginThrottle,
+    rate_limiter: RateLimiter,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -29,9 +33,17 @@ pub struct AppStateBuilder {
     admin_token: Option<AdminToken>,
     secrets: Arc<dyn SecretResolver>,
     session_config: SessionConfig,
+    security: SecurityConfig,
 }
 
 impl AppStateBuilder {
+    /// Trusted proxies, allowed origins, rate limits and sign-in throttling.
+    #[must_use]
+    pub fn security(mut self, config: SecurityConfig) -> Self {
+        self.security = config;
+        self
+    }
+
     #[must_use]
     pub fn admin_token(mut self, token: Option<AdminToken>) -> Self {
         self.admin_token = token;
@@ -60,6 +72,9 @@ impl AppStateBuilder {
                 datasources: DatasourceRegistry::new(self.secrets),
                 users: UserStore::new(self.pool.clone()),
                 sessions: SessionStore::new(self.pool, self.session_config),
+                login_throttle: LoginThrottle::new(self.security.login_throttle),
+                rate_limiter: RateLimiter::new(self.security.rate_limit),
+                security: self.security,
             }),
         }
     }
@@ -73,6 +88,7 @@ impl AppState {
             admin_token: None,
             secrets: Arc::new(EnvSecrets),
             session_config: SessionConfig::default(),
+            security: SecurityConfig::default(),
         }
     }
 
@@ -117,5 +133,17 @@ impl AppState {
 
     pub(crate) fn users(&self) -> &UserStore {
         &self.inner.users
+    }
+
+    pub(crate) fn security(&self) -> &SecurityConfig {
+        &self.inner.security
+    }
+
+    pub(crate) fn login_throttle(&self) -> &LoginThrottle {
+        &self.inner.login_throttle
+    }
+
+    pub(crate) fn rate_limiter(&self) -> &RateLimiter {
+        &self.inner.rate_limiter
     }
 }

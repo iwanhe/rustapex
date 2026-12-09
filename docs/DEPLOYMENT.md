@@ -33,6 +33,9 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_ADMIN_TOKEN` | unset | Platform API bearer token (≥ 32 chars). Unset disables the platform API. |
 | `RUSTAPEX_LOG_FORMAT` | `pretty` (`json` in the image) | Log format. |
 | `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` / `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | unset | Initial user created on first start when no users exist; ignored afterwards. Password from a secret, never logged. Empty values count as unset; a password without a username is a startup error. |
+| `RUSTAPEX_TRUSTED_PROXIES` | empty | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is believed (the web app, load balancers). Without it, every user behind a proxy shares one address for rate limits and audit. Compose sets the Docker network range. |
+| `RUSTAPEX_ALLOWED_ORIGINS` | empty | Extra browser origins allowed to send state-changing requests directly to the server (same-host is always allowed). |
+| `RUSTAPEX_RATE_LIMIT_PER_SECOND` / `RUSTAPEX_RATE_LIMIT_BURST` | `50` / `100` | Global per-client-IP request limit (`429` + `Retry-After`); `0` disables. Per instance. |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
 ### Application datasources

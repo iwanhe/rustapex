@@ -14,6 +14,8 @@ pub struct ServerConfig {
     pub log_format: LogFormat,
     /// Initial user created on first start when no users exist yet (one-time).
     pub bootstrap_admin: Option<BootstrapAdmin>,
+    /// Trusted proxies, allowed origins, rate limits, sign-in throttling.
+    pub security: crate::security::SecurityConfig,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

@@ -188,7 +188,7 @@ impl UserStore {
             .await?
             .ok_or(AuthError::NotFound)?;
         if status == UserStatus::Disabled {
-            crate::sessions::revoke_user_in(&mut tx, user.id, "user_disabled").await?;
+            crate::sessions::revoke_user_in(&mut tx, user.id, "user_disabled", actor).await?;
         }
         let action = if status == UserStatus::Disabled {
             "user_disable"
@@ -223,7 +223,7 @@ impl UserStore {
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(AuthError::NotFound)?;
-        crate::sessions::revoke_user_in(&mut tx, user.id, "password_reset").await?;
+        crate::sessions::revoke_user_in(&mut tx, user.id, "password_reset", actor).await?;
         audit::record(
             &mut tx,
             actor,

@@ -11,11 +11,14 @@
 //! region's `source.columns`. Writes arrive with the submit pipeline (E04-011), behind sign-in
 //! and CSRF protection.
 //!
-//! Drafts are never visible here (AC-07). Until sign-in exists (E07), only applications
-//! that declare `security.authentication: false` are served, and every object guarded by an
-//! `authorization` block is removed server-side before the response is built.
+//! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
+//! (the default) need a signed-in session (E07-003); without one the answer is
+//! `401 authentication_required`. Until roles arrive (E07-005), every object guarded by an
+//! `authorization` block is removed server-side before the response is built, and opening a
+//! guarded page directly answers 401 (anonymous) or 403 (signed in).
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
 use rustapex_metadata::ApplicationDefinition;
@@ -37,8 +40,9 @@ pub fn router() -> Router<AppState> {
 async fn app_shell(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let record = load(&state, &slug).await?;
+    let (record, _) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let pages: Vec<Value> = def
         .pages
@@ -65,8 +69,9 @@ async fn page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     Query(q): Query<PageQuery>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let record = load(&state, &slug).await?;
+    let (record, signed_in) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let page = match q.path.as_deref() {
         None | Some("") => def.home_page(),
@@ -74,9 +79,7 @@ async fn page(
     }
     .ok_or_else(|| ApiError::NotFound("page not found".to_owned()))?;
     if page.authorization.is_some() {
-        return Err(ApiError::AuthenticationRequired(
-            "this page requires a signed-in user with an authorized role".to_owned(),
-        ));
+        return Err(role_required(signed_in, "page"));
     }
     Ok(Json(json!({
         "application": shell(def),
@@ -92,8 +95,9 @@ async fn region_rows(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,
     Query(params): Query<Vec<(String, String)>>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let record = load(&state, &slug).await?;
+    let (record, signed_in) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let (page, region) = def
         .pages
@@ -101,9 +105,7 @@ async fn region_rows(
         .find_map(|p| p.all_regions().find(|r| r.id == region_id).map(|r| (p, r)))
         .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` not found")))?;
     if page.authorization.is_some() || region.authorization.is_some() {
-        return Err(ApiError::AuthenticationRequired(
-            "this region requires a signed-in user with an authorized role".to_owned(),
-        ));
+        return Err(role_required(signed_in, "region"));
     }
     if !matches!(
         region.kind,
@@ -204,7 +206,23 @@ fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::Repor
     Ok(req)
 }
 
-async fn load(state: &AppState, slug: &str) -> ApiResult<VersionRecord> {
+/// 401 for anonymous callers (sign in first), 403 for signed-in ones (no role yet).
+fn role_required(signed_in: bool, what: &str) -> ApiError {
+    if signed_in {
+        ApiError::Forbidden(format!("this {what} requires an authorized role"))
+    } else {
+        ApiError::AuthenticationRequired(format!(
+            "this {what} requires a signed-in user with an authorized role"
+        ))
+    }
+}
+
+/// The published version, plus whether the caller is signed in.
+async fn load(
+    state: &AppState,
+    slug: &str,
+    headers: &HeaderMap,
+) -> ApiResult<(VersionRecord, bool)> {
     let ws = store::default_workspace(state.pool()).await?;
     let record = store::published_definition(state.pool(), ws, slug)
         .await?
@@ -216,12 +234,13 @@ async fn load(state: &AppState, slug: &str) -> ApiResult<VersionRecord> {
         .as_ref()
         .and_then(|s| s.authentication)
         .unwrap_or(true);
-    if requires_auth {
+    let signed_in = super::auth::signed_in(state, headers).await?.is_some();
+    if requires_auth && !signed_in {
         return Err(ApiError::AuthenticationRequired(format!(
-            "application `{slug}` requires authentication, which is not available until the security milestone (E07)"
+            "sign in to open application `{slug}`"
         )));
     }
-    Ok(record)
+    Ok((record, signed_in))
 }
 
 /// Application-level data the runtime shell needs. Navigation entries pointing at

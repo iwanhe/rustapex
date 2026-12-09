@@ -25,6 +25,17 @@ pub enum ApiError {
     AuthenticationRequired(String),
     #[error("{0}")]
     DatasourceUnavailable(String),
+    /// Signed in, but not allowed (403).
+    #[error("{0}")]
+    Forbidden(String),
+    /// Missing or wrong CSRF token, or a cross-origin state-changing request (403).
+    #[error("{0}")]
+    CsrfFailed(String),
+    /// Generic sign-in failure: never says whether the user exists or is disabled.
+    #[error("invalid username or password")]
+    InvalidCredentials,
+    #[error("too many requests; try again in {retry_after} seconds")]
+    TooManyRequests { retry_after: u64 },
     #[error("internal server error")]
     Internal(#[source] anyhow::Error),
 }
@@ -47,6 +58,10 @@ impl ApiError {
             Self::DatasourceUnavailable(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "datasource_unavailable")
             }
+            Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::CsrfFailed(_) => (StatusCode::FORBIDDEN, "csrf_failed"),
+            Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -87,6 +102,13 @@ impl IntoResponse for ApiError {
             }),
         )
             .into_response();
+        if let Self::TooManyRequests { retry_after } = &self
+            && let Ok(v) = axum::http::HeaderValue::from_str(&retry_after.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, v);
+        }
         if status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,

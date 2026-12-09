@@ -74,6 +74,18 @@ struct ServerArgs {
         hide = true
     )]
     bootstrap_admin_password: Option<String>,
+    /// Proxies whose X-Forwarded-For is trusted (comma-separated IPs/CIDRs, e.g. the web app).
+    #[arg(long, env = "RUSTAPEX_TRUSTED_PROXIES", default_value = "")]
+    trusted_proxies: String,
+    /// Extra origins allowed to send state-changing requests (comma-separated).
+    #[arg(long, env = "RUSTAPEX_ALLOWED_ORIGINS", default_value = "")]
+    allowed_origins: String,
+    /// Sustained requests per second per client IP (0 disables the limit).
+    #[arg(long, env = "RUSTAPEX_RATE_LIMIT_PER_SECOND", default_value_t = 50)]
+    rate_limit_per_second: u32,
+    /// Burst size per client IP.
+    #[arg(long, env = "RUSTAPEX_RATE_LIMIT_BURST", default_value_t = 100)]
+    rate_limit_burst: u32,
 }
 
 #[derive(Debug, Subcommand)]
@@ -255,6 +267,25 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     args.bootstrap_admin_username,
                     args.bootstrap_admin_password,
                 )?,
+                security: rustapex_server::security::SecurityConfig {
+                    trusted_proxies: rustapex_server::security::TrustedProxies::parse(
+                        &args.trusted_proxies,
+                    )
+                    .map_err(anyhow::Error::msg)
+                    .context("RUSTAPEX_TRUSTED_PROXIES")?,
+                    allowed_origins: args
+                        .allowed_origins
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|o| !o.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                    rate_limit: rustapex_server::security::RateLimitConfig {
+                        per_second: args.rate_limit_per_second,
+                        burst: args.rate_limit_burst,
+                    },
+                    ..Default::default()
+                },
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -398,7 +429,7 @@ async fn user(cmd: UserCommand) -> anyhow::Result<ExitCode> {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("user not found"))?;
             let n = SessionStore::new(pool, SessionConfig::default())
-                .revoke_user(u.id, "admin")
+                .revoke_user(u.id, "admin", &actor)
                 .await?;
             println!("✔ ended {n} session(s) of {}", u.username);
         }

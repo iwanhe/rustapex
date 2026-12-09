@@ -6,7 +6,8 @@
 //! |---|---|---|
 //! | Probes | `/health`, `/ready` | public |
 //! | Platform API | `/api/v1/applications` | admin bearer token (until E07 brings login/RBAC) |
-//! | Runtime API | `/api/v1/runtime` | public for published apps with `authentication: false` |
+//! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session for `authentication: true` |
+//! | Auth API | `/api/v1/auth` | sign-in, session, sign-out (E07) |
 
 mod auth;
 mod catalog;
@@ -15,14 +16,15 @@ mod data_audit;
 mod datasources;
 mod error;
 mod routes;
+pub mod security;
 mod state;
 mod store;
 
 use std::net::SocketAddr;
 
 use anyhow::Context as _;
-use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
+use axum::{Router, middleware};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -53,6 +55,22 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/auth", routes::auth::router())
         .fallback(routes::not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::csrf::protect,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::audit::access_denied,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::throttle::rate_limit,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::client::context,
+        ))
         .with_state(state)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .layer(security_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
@@ -121,6 +139,7 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
 
     let state = AppState::builder(pool)
         .admin_token(config.admin_token.clone())
+        .security(config.security.clone())
         .build();
     match state
         .sessions()

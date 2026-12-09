@@ -262,11 +262,43 @@ async fn logout_rotation_and_revocation_end_sessions(pool: PgPool) {
     // Admin-forced sign-out, password reset and disabling all end every session.
     let (a, _) = sessions.create(user.id, &client()).await.unwrap();
     let (b, _) = sessions.create(user.id, &client()).await.unwrap();
-    assert_eq!(sessions.revoke_user(user.id, "admin").await.unwrap(), 2);
+    assert_eq!(
+        sessions
+            .revoke_user(user.id, "admin", "test")
+            .await
+            .unwrap(),
+        2
+    );
     assert_eq!(
         sessions.validate(&a).await.unwrap(),
         Err(SessionRejection::Revoked)
     );
+    // E07-011: forced sign-out is audited; revoking nothing writes nothing.
+    let revoked: Vec<(String, String, serde_json::Value)> = sqlx::query_as(
+        "select actor, object_id, new_data from audit_logs where action = 'session_revoked'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(
+        (revoked[0].0.as_str(), revoked[0].1.as_str()),
+        ("test", "rina")
+    );
+    assert_eq!(revoked[0].2["sessions"], 2);
+    assert_eq!(
+        sessions
+            .revoke_user(user.id, "admin", "test")
+            .await
+            .unwrap(),
+        0
+    );
+    let count: i64 =
+        sqlx::query_scalar("select count(*) from audit_logs where action = 'session_revoked'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
     assert_eq!(
         sessions.validate(&b).await.unwrap(),
         Err(SessionRejection::Revoked)

@@ -131,6 +131,21 @@ jobs:
           # E07: no session cookie -> 401; logout is idempotent.
           test "$(status http://127.0.0.1:8080/api/v1/auth/session)" = 401
           test "$(status -X POST http://127.0.0.1:8080/api/v1/auth/logout)" = 204
+          # E07-003/007: sign in, use the session, CSRF required for logout, old cookie dead after.
+          test "$(status -X POST -H 'content-type: application/json' -d '{"username":"admin","password":"wrong-password-here"}' http://127.0.0.1:8080/api/v1/auth/login)" = 401
+          # (Cookie handled by hand: curl may refuse __Host- cookies over plain http.)
+          login=$(curl -fsS -D headers.txt -H 'content-type: application/json' \
+            -d "{\"username\":\"admin\",\"password\":\"$RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD\"}" http://127.0.0.1:8080/api/v1/auth/login)
+          csrf=$(jq -r .csrf_token <<<"$login")
+          cookie=$(grep -i '^set-cookie: __Host-rustapex_session=' headers.txt | sed -E 's/^[^:]+: ([^;]+);.*/\1/')
+          test -n "$cookie" && test -n "$csrf"
+          test "$(status -H "Cookie: $cookie" http://127.0.0.1:8080/api/v1/auth/session)" = 200
+          test "$(status -H "Cookie: $cookie" -X POST http://127.0.0.1:8080/api/v1/auth/logout)" = 403
+          test "$(status -H "Cookie: $cookie" -X POST -H 'Origin: https://evil.example' -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 403
+          test "$(status -H "Cookie: $cookie" -X POST -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 204
+          test "$(status -H "Cookie: $cookie" http://127.0.0.1:8080/api/v1/auth/session)" = 401
+          # The web sign-in page renders.
+          expect 'Sign in' http://127.0.0.1:3000/login
           # Bootstrap created the first user once; the password never reaches the logs.
           logs=$(docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color server)
           grep -qF "created the initial platform user" <<<"$logs" || { echo "::error::bootstrap user not created"; exit 1; }
