@@ -64,11 +64,7 @@ struct ServerArgs {
     #[arg(long, env = "RUSTAPEX_LOG_FORMAT", value_enum, default_value_t = LogFormatArg::Pretty)]
     log_format: LogFormatArg,
     /// Username of the initial user, created on first start only (when no users exist).
-    #[arg(
-        long,
-        env = "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME",
-        requires = "bootstrap_admin_password"
-    )]
+    #[arg(long, env = "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME")]
     bootstrap_admin_username: Option<String>,
     /// Password of the initial user (from a secret; never pass it on the command line).
     #[arg(
@@ -255,16 +251,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 migrate: args.migrate,
                 admin_token,
                 log_format,
-                bootstrap_admin: match (
+                bootstrap_admin: bootstrap_admin(
                     args.bootstrap_admin_username,
                     args.bootstrap_admin_password,
-                ) {
-                    (Some(username), Some(password)) => Some(rustapex_server::BootstrapAdmin {
-                        username,
-                        password: rustapex_auth::Password::new(password),
-                    }),
-                    _ => None,
-                },
+                )?,
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -289,6 +279,28 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 }
 
 /// Reads one line from stdin as a password (without the trailing newline).
+/// Builds the bootstrap-user settings. Unset and empty values (as produced by
+/// `${VAR:-}` in compose files) both mean "not configured". A password without a
+/// username is a configuration error; a username without a password is ignored,
+/// so copying `.env.example` unchanged keeps working.
+fn bootstrap_admin(
+    username: Option<String>,
+    password: Option<String>,
+) -> anyhow::Result<Option<rustapex_server::BootstrapAdmin>> {
+    let username = username.filter(|u| !u.trim().is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    match (username, password) {
+        (Some(username), Some(password)) => Ok(Some(rustapex_server::BootstrapAdmin {
+            username,
+            password: rustapex_auth::Password::new(password),
+        })),
+        (None, Some(_)) => bail!(
+            "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD is set but RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME is empty"
+        ),
+        _ => Ok(None),
+    }
+}
+
 fn read_password() -> anyhow::Result<rustapex_auth::Password> {
     let mut line = String::new();
     std::io::stdin()
@@ -564,5 +576,38 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             println!("✔ {slug} now serves r{}", res["version"]["revision"]);
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bootstrap_admin;
+
+    fn s(v: &str) -> Option<String> {
+        Some(v.to_owned())
+    }
+
+    #[test]
+    fn bootstrap_unset_or_empty_is_not_configured() {
+        assert!(bootstrap_admin(None, None).unwrap().is_none());
+        assert!(bootstrap_admin(s(""), s("")).unwrap().is_none());
+        // `.env.example` ships a username with an empty password.
+        assert!(bootstrap_admin(s("admin"), s("")).unwrap().is_none());
+        assert!(bootstrap_admin(s("admin"), None).unwrap().is_none());
+    }
+
+    #[test]
+    fn bootstrap_password_without_username_is_rejected() {
+        let err = bootstrap_admin(s(" "), s("a-long-enough-password")).unwrap_err();
+        assert!(!err.to_string().contains("a-long-enough-password"));
+        assert!(bootstrap_admin(None, s("x")).is_err());
+    }
+
+    #[test]
+    fn bootstrap_configured() {
+        let b = bootstrap_admin(s("admin"), s("a-long-enough-password"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.username, "admin");
     }
 }
