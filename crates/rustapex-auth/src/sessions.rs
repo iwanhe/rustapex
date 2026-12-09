@@ -66,6 +66,30 @@ impl SessionToken {
     fn hash(&self) -> String {
         hex::encode(Sha256::digest(self.0.as_bytes()))
     }
+
+    /// The CSRF token bound to this session (E07-007).
+    ///
+    /// Derived one-way from the session token, so it needs no storage, changes whenever the
+    /// session rotates, and reveals nothing about the session token. Clients read it from
+    /// the sign-in or session response and send it back in `X-CSRF-Token`.
+    #[must_use]
+    pub fn csrf_token(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(b"rustapex-csrf-v1\0");
+        h.update(self.0.as_bytes());
+        hex::encode(h.finalize())
+    }
+
+    /// Constant-time check of a presented CSRF token.
+    #[must_use]
+    pub fn verify_csrf(&self, presented: &str) -> bool {
+        let expected = self.csrf_token();
+        let (a, b) = (expected.as_bytes(), presented.trim().as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    }
 }
 
 impl fmt::Debug for SessionToken {
@@ -220,6 +244,17 @@ impl SessionStore {
         Ok(Some(created))
     }
 
+    /// The user a token belongs to, whatever the session's state (for audit attribution).
+    /// Has no side effects: unlike [`Self::validate`] it never extends the session.
+    pub async fn user_of(&self, token: &SessionToken) -> Result<Option<Uuid>, AuthError> {
+        Ok(
+            sqlx::query_scalar("select user_id from sessions where token_hash = $1")
+                .bind(token.hash())
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     /// Ends one session (logout). Returns `false` if it was already gone.
     pub async fn revoke(&self, token: &SessionToken, reason: &str) -> Result<bool, AuthError> {
         let done = sqlx::query(
@@ -233,9 +268,15 @@ impl SessionStore {
     }
 
     /// Ends every session of a user (admin-forced sign-out). Returns how many were ended.
-    pub async fn revoke_user(&self, user_id: Uuid, reason: &str) -> Result<u64, AuthError> {
+    /// Audited as `session_revoked` when at least one session ended.
+    pub async fn revoke_user(
+        &self,
+        user_id: Uuid,
+        reason: &str,
+        actor: &str,
+    ) -> Result<u64, AuthError> {
         let mut tx = self.pool.begin().await?;
-        let n = revoke_user_in(&mut tx, user_id, reason).await?;
+        let n = revoke_user_in(&mut tx, user_id, reason, actor).await?;
         tx.commit().await?;
         Ok(n)
     }
@@ -298,13 +339,28 @@ pub(crate) async fn revoke_user_in(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     reason: &str,
+    actor: &str,
 ) -> Result<u64, AuthError> {
     let done = sqlx::query("update sessions set revoked_at = now(), revoked_reason = $2 where user_id = $1 and revoked_at is null")
         .bind(user_id)
         .bind(reason)
         .execute(&mut **tx)
         .await?;
-    Ok(done.rows_affected())
+    let n = done.rows_affected();
+    if n > 0 {
+        sqlx::query(
+            "insert into audit_logs (id, actor, action, object_type, object_id, new_data)
+             select $1, $2, 'session_revoked', 'platform_user', username, $3
+               from platform_users where id = $4",
+        )
+        .bind(rustapex_core::new_id())
+        .bind(actor)
+        .bind(serde_json::json!({ "reason": reason, "sessions": n }))
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(n)
 }
 
 /// `Set-Cookie` value establishing a session.

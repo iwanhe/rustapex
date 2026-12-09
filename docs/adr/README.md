@@ -15,5 +15,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0008](0008-sql-safety.md) | SQL safety: static platform SQL, bound parameters, no concatenation | Accepted |
 | [0009](0009-interim-admin-authentication.md) | Interim admin authentication until E07 | Accepted (temporary) |
 | [0010](0010-audit-before-commit.md) | Application data changes are audited before they are committed | Accepted |
+| [0011](0011-sign-in-csrf-rate-limiting.md) | Sign-in through the web app, derived CSRF tokens, per-instance rate limits | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

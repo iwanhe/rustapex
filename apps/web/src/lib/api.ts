@@ -1,5 +1,8 @@
 import "server-only";
 
+import { cookies, headers } from "next/headers";
+
+import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-shared";
 import type { Page } from "./metadata.generated";
 import type { AppShell, ApplicationSummary, RuntimePageEntry, VersionInfo } from "./types";
 
@@ -22,8 +25,40 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: { admin?: boolean } = {}): Promise<T> {
-  const headers: Record<string, string> = { accept: "application/json" };
+/**
+ * Headers that carry the browser's identity to the Rust server: the session cookie (only
+ * ours, never other cookies), the client address chain and the user agent. The server
+ * believes `X-Forwarded-For` only from proxies listed in `RUSTAPEX_TRUSTED_PROXIES`.
+ */
+async function forwardedHeaders(withSession: boolean): Promise<Record<string, string>> {
+  const incoming = await headers();
+  const out: Record<string, string> = {};
+  const forwardedFor = incoming.get("x-forwarded-for");
+  if (forwardedFor) out["x-forwarded-for"] = forwardedFor;
+  const userAgent = incoming.get("user-agent");
+  if (userAgent) out["user-agent"] = userAgent;
+  if (withSession) {
+    const token = (await cookies()).get(SESSION_COOKIE)?.value;
+    if (token && /^[0-9a-f]{64}$/.test(token)) out.cookie = `${SESSION_COOKIE}=${token}`;
+  }
+  return out;
+}
+
+interface RequestInit2 {
+  admin?: boolean;
+  /** Forward the browser's session cookie (runtime and auth calls). */
+  session?: boolean;
+  method?: "GET" | "POST";
+  body?: unknown;
+  extraHeaders?: Record<string, string>;
+}
+
+async function send(path: string, init: RequestInit2 = {}): Promise<Response> {
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    ...(await forwardedHeaders(init.session ?? false)),
+    ...init.extraHeaders,
+  };
   if (init.admin) {
     const token = process.env.RUSTAPEX_ADMIN_TOKEN;
     if (!token) {
@@ -31,16 +66,30 @@ async function request<T>(path: string, init: { admin?: boolean } = {}): Promise
     }
     headers.authorization = `Bearer ${token}`;
   }
+  if (init.body !== undefined) headers["content-type"] = "application/json";
 
-  let res: Response;
   try {
-    res = await fetch(`${baseUrl()}${path}`, { headers, cache: "no-store" });
+    return await fetch(`${baseUrl()}${path}`, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      cache: "no-store",
+      redirect: "manual",
+    });
   } catch {
     throw new ApiError(502, "server_unreachable", `RustAPEX server is not reachable at ${baseUrl()}`);
   }
+}
+
+async function failure(res: Response): Promise<ApiError> {
+  const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  return new ApiError(res.status, body?.error?.code ?? "error", body?.error?.message ?? res.statusText);
+}
+
+async function request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
+  const res = await send(path, init);
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-    throw new ApiError(res.status, body?.error?.code ?? "error", body?.error?.message ?? res.statusText);
+    throw await failure(res);
   }
   return (await res.json()) as T;
 }
@@ -65,12 +114,66 @@ export async function getApplication(
 export async function getAppShell(
   slug: string,
 ): Promise<{ application: AppShell; pages: RuntimePageEntry[]; revision: number }> {
-  return request(`/api/v1/runtime/apps/${enc(slug)}`);
+  return request(`/api/v1/runtime/apps/${enc(slug)}`, { session: true });
 }
 
 export async function getRuntimePage(
   slug: string,
   path: string,
 ): Promise<{ application: AppShell; page: Page; revision: number; checksum: string }> {
-  return request(`/api/v1/runtime/apps/${enc(slug)}/page?path=${enc(path)}`);
+  return request(`/api/v1/runtime/apps/${enc(slug)}/page?path=${enc(path)}`, { session: true });
+}
+
+// --- sign-in (E07-003) -----------------------------------------------------------------
+
+export interface SignedInUser {
+  username: string;
+  display_name: string | null;
+}
+
+export interface CurrentSession {
+  user: SignedInUser;
+  csrf_token: string;
+}
+
+/** The signed-in user, or `null` when there is no valid session. */
+export async function getSession(): Promise<CurrentSession | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  try {
+    return await request<CurrentSession>("/api/v1/auth/session", { session: true });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
+  }
+}
+
+export type LoginResult =
+  | { ok: true; cookie: SessionCookie }
+  | { ok: false; code: "invalid" | "throttled" | "unavailable"; retryAfter?: string };
+
+/** Signs in against the Rust server. Never forwards an existing session (fixation). */
+export async function login(username: string, password: string): Promise<LoginResult> {
+  let res: Response;
+  try {
+    res = await send("/api/v1/auth/login", { method: "POST", body: { username, password } });
+  } catch {
+    return { ok: false, code: "unavailable" };
+  }
+  if (res.status === 429) {
+    return { ok: false, code: "throttled", retryAfter: res.headers.get("retry-after") ?? undefined };
+  }
+  if (res.status === 401) return { ok: false, code: "invalid" };
+  const cookie = res.ok ? parseSessionCookie(res.headers.getSetCookie()) : null;
+  return cookie ? { ok: true, cookie } : { ok: false, code: "unavailable" };
+}
+
+/** Ends the session server-side (with its CSRF token). */
+export async function logout(csrfToken: string): Promise<void> {
+  const res = await send("/api/v1/auth/logout", {
+    method: "POST",
+    session: true,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  if (!res.ok) throw await failure(res);
 }

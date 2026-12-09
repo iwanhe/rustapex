@@ -45,12 +45,15 @@ async fn call(
     uri: &str,
     token: Option<&SessionToken>,
 ) -> (StatusCode, Vec<String>, Value) {
-    let mut req = Request::builder().method(method).uri(uri);
+    let mut req = Request::builder().method(method.clone()).uri(uri);
     if let Some(t) = token {
         req = req.header(
             header::COOKIE,
             format!("theme=dark; {SESSION_COOKIE}={}", t.expose()),
         );
+        if method != Method::GET {
+            req = req.header("x-csrf-token", t.csrf_token());
+        }
     }
     let res = app
         .clone()

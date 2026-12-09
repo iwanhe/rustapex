@@ -42,8 +42,24 @@ All notable changes to this project are documented here. The format follows
   at start-up.
 - Migration `20261209000001_users_sessions`.
 
+- Sign-in: `POST /api/v1/auth/login` (generic `401 invalid_credentials` for every failure, replaces
+  any existing session) and a web `/login` page; protected runtime pages redirect there and back
+  (E07-003, #20). The runtime shows the signed-in user and a sign-out button.
+- CSRF protection: session-bound `X-CSRF-Token` for state-changing requests with a session cookie,
+  Origin / `Sec-Fetch-Site` check for all state-changing requests (E07-007, #24).
+- Sign-in throttling per username and per client IP with exponential back-off, global per-IP rate
+  limit, `429` + `Retry-After`; `RUSTAPEX_TRUSTED_PROXIES`, `RUSTAPEX_ALLOWED_ORIGINS`,
+  `RUSTAPEX_RATE_LIMIT_PER_SECOND`, `RUSTAPEX_RATE_LIMIT_BURST` (E07-008, #27). ADR-0011.
+- Security event audit: `login`, `login_failed`, `logout`, `access_denied`, `session_revoked`, with
+  IP, user agent and correlation id (E07-011, #26).
+
 ### Changed
 
+- Applications with `security.authentication: true` are now served to signed-in users (previously
+  always 401). Role-guarded pages answer 403 to signed-in users until RBAC (E07-005).
+- `SessionStore::revoke_user` takes the acting user (recorded in the `session_revoked` event).
+- Compose pins the web container to `172.31.250.10` on a fixed `172.31.250.0/24` network so the
+  server can trust exactly that proxy.
 - Publishing requires the draft that was verified (checksum match); a draft edited during
   verification is refused with 409.
 

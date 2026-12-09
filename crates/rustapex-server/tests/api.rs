@@ -161,8 +161,27 @@ async fn platform_api_requires_admin_token(pool: PgPool) {
         StatusCode::SERVICE_UNAVAILABLE
     );
 
-    // Nothing was written and nothing was audited by rejected calls.
-    assert!(audit_actions(&pool).await.is_empty());
+    // Rejected calls write nothing but an `access_denied` security event each (AC-08);
+    // the disabled API (503) is a configuration state, not a denial.
+    assert_eq!(
+        audit_actions(&pool).await,
+        ["access_denied", "access_denied"]
+    );
+    let (actor, object, ip_set, correlation): (String, String, bool, Option<String>) = sqlx::query_as(
+        "select actor, object_id, ip_address is not null, correlation_id from audit_logs order by created_at limit 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (actor.as_str(), object.as_str()),
+        ("anonymous", "/api/v1/applications")
+    );
+    assert!(!ip_set, "no peer address in in-process tests");
+    assert!(
+        correlation.is_some(),
+        "request id recorded as correlation id"
+    );
 }
 
 // --- application lifecycle --------------------------------------------------------------

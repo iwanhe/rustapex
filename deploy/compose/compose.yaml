@@ -40,6 +40,8 @@ services:
       # One-time initial user (optional; ignored once any user exists).
       RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME: ${RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME:-}
       RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD: ${RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Only the web app may tell the server who the browser is (X-Forwarded-For).
+      RUSTAPEX_TRUSTED_PROXIES: 172.31.250.10
       # Application datasource secrets (optional; empty = not configured).
       RUSTAPEX_DB_PRIMARY: ${RUSTAPEX_DB_PRIMARY:-}
     ports:
@@ -71,11 +73,21 @@ services:
       RUSTAPEX_API_URL: http://server:8080
       RUSTAPEX_ADMIN_TOKEN: ${RUSTAPEX_ADMIN_TOKEN}
       RUSTAPEX_BUILDER_PASSWORD: ${RUSTAPEX_BUILDER_PASSWORD:-}
+    networks:
+      default:
+        # Fixed address so the server can trust exactly this container as a proxy.
+        ipv4_address: 172.31.250.10
     ports:
       - "127.0.0.1:${RUSTAPEX_WEB_PORT:-3000}:3000"
     depends_on:
       server:
         condition: service_healthy
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
 
 volumes:
   pgdata:
