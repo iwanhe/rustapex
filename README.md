@@ -68,6 +68,7 @@ rustapex app export <slug> [-o file]        export published (or latest draft) m
 rustapex app publish <slug>                 publish the current draft
 rustapex app rollback <slug> --revision n   make an earlier revision live again
 rustapex app list                           list applications
+rustapex user create|list|disable|enable|reset-password|sign-out   platform users
 rustapex schema                             print the metadata JSON Schema
 rustapex doctor                             check /health and /ready of a running server
 ```

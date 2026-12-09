@@ -1,0 +1,31 @@
+[package]
+name = "rustapex-auth"
+description = "RustAPEX authentication: platform users, Argon2id password hashing and server-side sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+argon2.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+rustapex-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+argon2.workspace = true
+rustapex-db-postgres.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

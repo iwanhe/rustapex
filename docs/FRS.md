@@ -118,7 +118,9 @@ Authentication MVP: local username/password, Argon2id hashing, session managemen
 Authorization: RBAC at application, page, component and API level; row-level policies (P1).
 Default roles: ADMIN, DEVELOPER, APP_USER, APPROVER, AUDITOR.
 
-**Status:** interim admin token for the platform API and Basic auth for the Builder ✅
+**Status:** platform users, Argon2id hashing and server-side sessions ✅ (E07-001/002/004: `rustapex user …`,
+one-time bootstrap admin, `GET /api/v1/auth/session`, `POST /api/v1/auth/logout`); sign-in, CSRF and RBAC
+next. Interim admin token for the platform API and Basic auth for the Builder ✅
 ([ADR-0009](adr/0009-interim-admin-authentication.md)); anonymous runtime only for applications
 declaring `authentication: false`, with role-guarded objects stripped server-side ✅; users,
 sessions and RBAC ☐ (E07).

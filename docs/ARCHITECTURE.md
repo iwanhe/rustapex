@@ -46,6 +46,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
 | `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
+| `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
 | `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime API, probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |

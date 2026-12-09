@@ -26,6 +26,19 @@ RUSTAPEX_BUILDER_PASSWORD=dev npm run dev                            # terminal 
 
 Open <http://localhost:3000/apps/hello> and <http://localhost:3000/builder> (`admin` / `dev`).
 
+## Platform users
+
+```bash
+echo 'a-long-password' | cargo run -q -p rustapex-cli -- user create budi --email budi@example.com --password-stdin
+cargo run -q -p rustapex-cli -- user list
+cargo run -q -p rustapex-cli -- user disable budi          # also ends all of budi's sessions
+echo 'a-new-long-password' | cargo run -q -p rustapex-cli -- user reset-password budi --password-stdin
+cargo run -q -p rustapex-cli -- user sign-out budi         # forced sign-out
+```
+
+Passwords are only read from stdin (never as arguments, which end up in shell history and process
+lists). Policy: at least 12 characters, at most 1024 bytes, not blank, must not contain the username.
+
 ## Tests
 
 ```bash

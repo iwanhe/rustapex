@@ -37,6 +37,9 @@ services:
     command: ["server", "--migrate"]
     environment:
       <<: *server-env
+      # One-time initial user (optional; ignored once any user exists).
+      RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME: ${RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME:-}
+      RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD: ${RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD:-}
       # Application datasource secrets (optional; empty = not configured).
       RUSTAPEX_DB_PRIMARY: ${RUSTAPEX_DB_PRIMARY:-}
     ports:

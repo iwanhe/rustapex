@@ -32,6 +32,7 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_MIGRATE` | `false` | Apply migrations at start-up (`--migrate`). |
 | `RUSTAPEX_ADMIN_TOKEN` | unset | Platform API bearer token (≥ 32 chars). Unset disables the platform API. |
 | `RUSTAPEX_LOG_FORMAT` | `pretty` (`json` in the image) | Log format. |
+| `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` / `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | unset | Initial user created on first start when no users exist; ignored afterwards. Password from a secret, never logged. |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
 ### Application datasources
