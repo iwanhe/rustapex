@@ -12,6 +12,15 @@ pub struct ServerConfig {
     /// Bearer token for the platform API. `None` disables the platform API.
     pub admin_token: Option<AdminToken>,
     pub log_format: LogFormat,
+    /// Initial user created on first start when no users exist yet (one-time).
+    pub bootstrap_admin: Option<BootstrapAdmin>,
+}
+
+/// Credentials for the one-time initial user. The password is redacted in `Debug`.
+#[derive(Debug, Clone)]
+pub struct BootstrapAdmin {
+    pub username: String,
+    pub password: rustapex_auth::Password,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

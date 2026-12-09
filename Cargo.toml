@@ -13,6 +13,7 @@ authors = ["RustAPEX contributors"]
 
 [workspace.dependencies]
 # Internal crates
+rustapex-auth = { path = "crates/rustapex-auth", version = "0.0.1" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.0.1" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.0.1" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.0.1" }
@@ -22,9 +23,11 @@ rustapex-server = { path = "crates/rustapex-server", version = "0.0.1" }
 
 # External crates
 anyhow = "1"
+argon2 = "0.6"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 http-body-util = "0.1"
@@ -60,3 +63,10 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Password hashing is deliberately expensive; optimise it even in debug builds so tests stay fast.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

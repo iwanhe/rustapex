@@ -110,8 +110,8 @@ erDiagram
 
 | Table | Epic | Key columns |
 |---|---|---|
-| `platform_users` | E07 | id, username, email, password_hash (Argon2id), status, created_at |
-| `sessions` | E07 | id (hashed), user_id, expires_at, rotated_at, ip, user_agent |
+| `platform_users` | ✅ E07-001 | id, username (unique on `lower()`), email, display_name, password_hash (Argon2id PHC), status, failed_logins, last_login_at, password_changed_at |
+| `sessions` | ✅ E07-004 | id, token_hash (SHA-256, unique), user_id, idle_expires_at, absolute_expires_at, revoked_at/reason, ip, user_agent |
 | `application_roles` | E07 | id, application_id, name, description |
 | `user_application_roles` | E07 | user_id, application_id, role_id |
 | `workflow_instances` | E09 | id, application_id, workflow_id, business_key, status, current_step, payload, created_by, created_at |

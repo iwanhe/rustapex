@@ -98,6 +98,8 @@ jobs:
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
             echo "RUSTAPEX_ADMIN_TOKEN=$(openssl rand -hex 32)"
             echo "RUSTAPEX_BUILDER_PASSWORD=$(openssl rand -hex 16)"
+            echo "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin"
+            echo "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)"
           } > .env
       - name: Build and start the stack
         run: docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build --wait --wait-timeout 300 postgres server web
@@ -126,6 +128,13 @@ jobs:
           expect "Hello from RustAPEX" http://127.0.0.1:3000/apps/hello
           test "$(status http://127.0.0.1:3000/builder)" = 401
           expect "Hello RustAPEX" -u "admin:$RUSTAPEX_BUILDER_PASSWORD" http://127.0.0.1:3000/builder
+          # E07: no session cookie -> 401; logout is idempotent.
+          test "$(status http://127.0.0.1:8080/api/v1/auth/session)" = 401
+          test "$(status -X POST http://127.0.0.1:8080/api/v1/auth/logout)" = 204
+          # Bootstrap created the first user once; the password never reaches the logs.
+          logs=$(docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color server)
+          grep -qF "created the initial platform user" <<<"$logs" || { echo "::error::bootstrap user not created"; exit 1; }
+          if grep -qF -- "$RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD" <<<"$logs"; then echo "::error::bootstrap password leaked to logs"; exit 1; fi
       - name: Logs
         if: always()
         run: docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color

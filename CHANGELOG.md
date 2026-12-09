@@ -31,13 +31,30 @@ All notable changes to this project are documented here. The format follows
   `page_size` (≤ 1000), `sort`, `filter=column:op:value`, `total` (E05-007).
 - `PlatformAuditSink`: application data changes recorded in `audit_logs` with old/new values (ADR-0010).
 
+- `rustapex-auth` crate: platform users (unique case-insensitively), Argon2id password hashing with
+  OWASP parameters, rehash on login, password policy, timing-equalised unknown-user checks
+  (E07-001, E07-002, #18, #19).
+- Server-side sessions: 256-bit tokens stored as SHA-256, idle and absolute expiry, rotation,
+  revocation on logout / password reset / disable / forced sign-out; `__Host-` cookie helpers;
+  `GET /api/v1/auth/session`, `POST /api/v1/auth/logout` (E07-004, #21).
+- CLI `rustapex user create|list|disable|enable|reset-password|sign-out` (passwords via stdin only);
+  one-time initial user via `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME`/`_PASSWORD`; expired sessions purged
+  at start-up.
+- Migration `20261209000001_users_sessions`.
+
 ### Changed
 
 - Publishing requires the draft that was verified (checksum match); a draft edited during
   verification is refused with 409.
 
+### Fixed
+
+- `rustapex-db-postgres` now rebuilds when a migration is added (`build.rs` `rerun-if-changed`),
+  so stale builds can no longer miss new migrations.
+
 ### Security
 
+- serde 1.0.229 was yanked; updated to 1.0.230.
 - Data changes are audited before commit; if the audit record cannot be written the change is
   rolled back (ADR-0010).
 - serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and a map-key advisory).
