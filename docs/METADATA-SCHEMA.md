@@ -35,7 +35,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.0"          # required, quoted
+schema_version: "1.1"          # required, quoted; "1.0" is still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -110,8 +110,59 @@ source:
   page_size: 25
 ```
 
-SQL text sources (`type: sql` with an explicit dialect) and the cross-database `query_builder`
-arrive in schema **1.1** together with SQL validation and allowlisting.
+A **query source** (schema **1.1**, report and interactive report regions only) reads from a
+query instead of a table ([ADR-0015](adr/0015-query-sources.md)). The query is either SQL text in
+an explicit dialect or the cross-database `query_builder`:
+
+```yaml
+source:
+  datasource: primary
+  query:
+    type: sql
+    dialect: postgres          # must match the datasource type
+    statement: >
+      SELECT r.id, r.request_number, r.amount
+        FROM purchase_requests r
+       WHERE r.department = :P10_DEPARTMENT
+  primary_key: id              # optional; required for a row_link
+  order_by: [{ column: amount, direction: desc }]
+  page_size: 25
+```
+
+```yaml
+source:
+  datasource: primary
+  query:
+    type: query_builder
+    source: { schema: public, table: purchase_requests }   # schema optional
+    select: [id, request_number, department, amount]
+    filters:
+      - { column: department, operator: equals, bind: P10_DEPARTMENT }
+      - { column: amount, operator: greater_than_or_equal, value: 1000000 }
+      - { column: cancelled_at, operator: is_null }
+```
+
+SQL text is checked when the document is validated:
+
+- exactly one statement, and it must be a query (`SELECT`/`VALUES`/`WITH … SELECT`); DDL, DML,
+  data-modifying CTEs, `SELECT … INTO` and row locks (`FOR UPDATE`) are refused;
+- system catalogues and functions with side effects or access to server state are refused
+  (`pg_*`, `information_schema`, `lo_*`, `dblink*`, `set_config`, `current_setting`, `nextval`,
+  `setval`, `currval`, `lastval`, `txid_current`, `query_to_xml`, `cursor_to_xml`, …);
+- bind variables are written `:P{page}_{ITEM}` and must name an item on the same page
+  (case-insensitive); positional parameters such as `$1` are refused. An unknown bind is a
+  semantic issue at `…/source/query/statement`.
+
+Query builder filters take either `bind` (an item on the page) or a constant `value`
+(string, number or boolean), except `is_null`/`is_not_null`, which take neither. Operators:
+`equals`, `not_equals`, `greater_than`, `greater_than_or_equal`, `less_than`,
+`less_than_or_equal`, `contains` (case-insensitive substring), `is_null`, `is_not_null`. A
+builder's `primary_key` and `order_by` columns must be in its `select` list. Identifiers are
+quoted and every operand is a bind parameter, never SQL text.
+
+Query sources can be validated and saved as drafts. **Publishing an application with a query
+source is refused** (semantic issue at `…/source/query`) until the runtime executes them; the
+report rows endpoint answers 404 for such a region.
 
 `row_link` (report and interactive report regions only) links every row to a page that has a form
 region with a source; the row's primary key opens the record there as `?key=`
@@ -212,7 +263,9 @@ alert, execute_query. Steps that act on something must have a `target`.
    more than one form region with a source per page; row links on regions that are not reports or
    whose page has no form region with a source; validation parameters that are missing, not
    a number or date, `min > max`, or a pattern that does not compile; format masks that are not
-   supported or do not fit the item type.
+   supported or do not fit the item type; query sources in a 1.0 document, on regions that are
+   not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
+   query; unknown bind variables; query builder filters with a missing or superfluous operand.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
@@ -248,5 +301,8 @@ schema_version: "1.1"
 migration: { from: "1.0", to: "1.1" }
 ```
 
-Additive, optional fields can ship in a minor version. TypeScript types for the web app are
+Additive, optional fields can ship in a minor version. Schema **1.1** is such a version: it adds
+query sources, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
+migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources require
+`schema_version: "1.1"`. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

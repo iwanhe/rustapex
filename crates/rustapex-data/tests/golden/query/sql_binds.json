@@ -1,0 +1,6 @@
+{ "page": { "id": "requests", "page_number": 10, "name": "Requests", "path": "/requests",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" },
+      { "name": "search", "type": "text" } ] } ] },
+  "query": { "type": "sql", "dialect": "postgres",
+             "statement": "select r.id, r.amount -- amount in IDR\n  from purchase_requests r\n where r.department = :P10_DEPARTMENT\n   and r.amount >= :p10_min_amount\n    or r.department = :P10_DEPARTMENT\n order by r.amount desc" } }

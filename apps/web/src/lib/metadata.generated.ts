@@ -89,15 +89,35 @@ export type Validation = {
   max?: number;
   message?: PlainText;
 };
+/**
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "order_by".
+ */
+export type OrderBy = {
+  column: ColumnName;
+  direction?: "asc" | "desc";
+}[];
+/**
+ * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "bind_name".
+ */
+export type BindName = string;
+/**
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "query".
+ */
+export type Query = SqlQuery | QueryBuilder;
 
 /**
- * Metadata schema v1.0. An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.1 (1.0 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources; every 1.0 document is also a valid 1.1 document.
    */
-  schema_version: "1.0";
+  schema_version: "1.0" | "1.1";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -195,7 +215,10 @@ export interface Region {
   text?: PlainText;
   variant?: "info" | "success" | "warning" | "danger";
   column?: number;
-  source?: TableSource;
+  /**
+   * Where the region's rows come from: a table (forms and reports) or a query (reports only, schema 1.1).
+   */
+  source?: TableSource | QuerySource;
   authorization?: Authorization;
   /**
    * Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).
@@ -210,24 +233,6 @@ export interface Region {
    * Child regions (only meaningful for containers).
    */
   regions?: Region[];
-}
-/**
- * Declarative table source. SQL text sources arrive in a later schema version together with SQL validation and allowlisting.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "table_source".
- */
-export interface TableSource {
-  datasource: Identifier;
-  schema?: ColumnName;
-  table: ColumnName;
-  primary_key?: ColumnName;
-  columns?: ColumnName[];
-  order_by?: {
-    column: ColumnName;
-    direction?: "asc" | "desc";
-  }[];
-  page_size?: number;
 }
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -312,4 +317,88 @@ export interface DynamicAction {
       value?: string | number | boolean | null;
     }[]
   ];
+}
+/**
+ * Declarative table source.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "table_source".
+ */
+export interface TableSource {
+  datasource: Identifier;
+  schema?: ColumnName;
+  table: ColumnName;
+  primary_key?: ColumnName;
+  columns?: ColumnName[];
+  order_by?: OrderBy;
+  page_size?: number;
+}
+/**
+ * Read-only query source for report regions (schema 1.1). Values reach the query only as bind variables.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "query_source".
+ */
+export interface QuerySource {
+  datasource: Identifier;
+  query: Query;
+  /**
+   * Database column or table name (unquoted identifier).
+   */
+  primary_key?: string;
+  order_by?: OrderBy;
+  page_size?: number;
+}
+/**
+ * One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "sql_query".
+ */
+export interface SqlQuery {
+  type: "sql";
+  dialect: "postgres";
+  statement: string;
+}
+/**
+ * Portable declarative query, rendered by each database adapter in its own dialect.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "query_builder".
+ */
+export interface QueryBuilder {
+  type: "query_builder";
+  source: {
+    schema?: ColumnName;
+    table: ColumnName;
+  };
+  /**
+   * @minItems 1
+   */
+  select: [ColumnName, ...ColumnName[]];
+  /**
+   * Conditions combined with AND.
+   */
+  filters?: QueryFilter[];
+}
+/**
+ * `column operator operand`. The operand is a page item (`bind`) or a constant (`value`); both are always bound, never written into the SQL text. `is_null` and `is_not_null` take no operand.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "query_filter".
+ */
+export interface QueryFilter {
+  column: ColumnName;
+  operator:
+    | "equals"
+    | "not_equals"
+    | "greater_than"
+    | "greater_than_or_equal"
+    | "less_than"
+    | "less_than_or_equal"
+    | "contains"
+    | "is_null"
+    | "is_not_null";
+  bind?: BindName;
+  value?: string | number | boolean;
 }

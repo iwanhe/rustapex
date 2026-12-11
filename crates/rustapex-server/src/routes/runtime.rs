@@ -142,9 +142,14 @@ async fn region_rows(
             "region `{region_id}` is not a report"
         )));
     }
+    if region.query_source().is_some() {
+        // Publish refuses query sources until the runtime executes them (ADR-0015).
+        return Err(ApiError::NotFound(format!(
+            "region `{region_id}` reads from a query source, which the runtime does not serve yet"
+        )));
+    }
     let source = region
-        .source
-        .as_ref()
+        .table_source()
         .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` has no source")))?;
     let ds = def.datasources.get(&source.datasource).ok_or_else(|| {
         ApiError::NotFound(format!("datasource `{}` not found", source.datasource))

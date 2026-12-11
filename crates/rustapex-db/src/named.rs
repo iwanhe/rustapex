@@ -94,6 +94,12 @@ impl NamedQuery {
         &self.names
     }
 
+    /// The bind name of each placeholder occurrence, in order (uppercase). Positional
+    /// parameter `n` of [`render`](Self::render) takes the value of the `n`-th name.
+    pub fn occurrences(&self) -> impl Iterator<Item = &str> {
+        self.slots.iter().map(|&slot| self.names[slot].as_str())
+    }
+
     /// SQL text with the dialect's positional placeholders, one per occurrence.
     #[must_use]
     pub fn render(&self, dialect: Dialect) -> String {
