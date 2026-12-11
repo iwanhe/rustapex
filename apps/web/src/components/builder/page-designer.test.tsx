@@ -73,7 +73,8 @@ describe("PageDesigner", () => {
   it("shows the tree with the selection marked and its move and remove controls (E08-006)", () => {
     designer({ kind: "item", id: "amount" });
     const tree = screen.getByRole("navigation", { name: "Component tree" });
-    const selected = within(tree).getByRole("link", { name: /Amount/ });
+    // The label and the detail are separate words for screen readers.
+    const selected = within(tree).getByRole("link", { name: /^Amount P\d+_AMOUNT · Number$/ });
     expect(selected.getAttribute("aria-current")).toBe("true");
     expect(selected.getAttribute("href")).toBe("/builder/apps/demo/pages/request_form?sel=item%3Aamount");
     expect(within(tree).getByRole("link", { name: /Description/ }).getAttribute("aria-current")).toBeNull();

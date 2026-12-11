@@ -292,8 +292,8 @@ function TreeItem({ node, ...props }: TreeProps & { node: TreeNode }) {
         aria-current={isSelected ? "true" : undefined}
         className={`block rounded px-2 py-1 text-sm ${isSelected ? "bg-orange-50 font-medium text-orange-900 ring-1 ring-orange-300" : "hover:bg-slate-100"}`}
       >
-        {node.label}
-        <span className="ml-1 text-xs font-normal text-slate-500">{node.detail}</span>
+        {node.label}{" "}
+        <span className="text-xs font-normal text-slate-500">{node.detail}</span>
       </Link>
       {isSelected && canWrite && (
         <div className="ml-2 mt-1 flex flex-wrap items-center gap-1">
