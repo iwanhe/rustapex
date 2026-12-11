@@ -9,7 +9,9 @@ import type { AppShell, ApplicationSummary, RuntimePageEntry, VersionInfo } from
 /**
  * Server-side client for the RustAPEX Rust server.
  *
- * Runs only on the Next.js server: the admin token never reaches the browser.
+ * Runs only on the Next.js server. Every call acts as the signed-in browser user: the
+ * session cookie is forwarded and the Rust server applies that user's platform role
+ * (Builder) or application roles (runtime). The web app holds no credentials of its own.
  */
 
 const baseUrl = () => (process.env.RUSTAPEX_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
@@ -45,8 +47,7 @@ async function forwardedHeaders(withSession: boolean): Promise<Record<string, st
 }
 
 interface RequestInit2 {
-  admin?: boolean;
-  /** Forward the browser's session cookie (runtime and auth calls). */
+  /** Forward the browser's session cookie (Builder, runtime and auth calls). */
   session?: boolean;
   method?: "GET" | "POST";
   body?: unknown;
@@ -59,13 +60,6 @@ async function send(path: string, init: RequestInit2 = {}): Promise<Response> {
     ...(await forwardedHeaders(init.session ?? false)),
     ...init.extraHeaders,
   };
-  if (init.admin) {
-    const token = process.env.RUSTAPEX_ADMIN_TOKEN;
-    if (!token) {
-      throw new ApiError(503, "admin_token_missing", "RUSTAPEX_ADMIN_TOKEN is not configured for the web app");
-    }
-    headers.authorization = `Bearer ${token}`;
-  }
   if (init.body !== undefined) headers["content-type"] = "application/json";
 
   try {
@@ -96,17 +90,17 @@ async function request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
 
 const enc = encodeURIComponent;
 
-// --- platform API (builder) ----------------------------------------------------------
+// --- platform API (builder): needs a platform role ------------------------------------
 
 export async function listApplications(): Promise<ApplicationSummary[]> {
-  const body = await request<{ applications: ApplicationSummary[] }>("/api/v1/applications", { admin: true });
+  const body = await request<{ applications: ApplicationSummary[] }>("/api/v1/applications", { session: true });
   return body.applications;
 }
 
 export async function getApplication(
   slug: string,
 ): Promise<{ application: ApplicationSummary; versions: VersionInfo[] }> {
-  return request(`/api/v1/applications/${enc(slug)}`, { admin: true });
+  return request(`/api/v1/applications/${enc(slug)}`, { session: true });
 }
 
 // --- runtime API ---------------------------------------------------------------------
@@ -131,9 +125,13 @@ export interface SignedInUser {
   display_name: string | null;
 }
 
+export type PlatformRole = "ADMIN" | "DEVELOPER" | "AUDITOR";
+
 export interface CurrentSession {
   user: SignedInUser;
   csrf_token: string;
+  /** Platform roles (Builder access); empty for runtime-only users. */
+  platform_roles: PlatformRole[];
 }
 
 /** The signed-in user, or `null` when there is no valid session. */

@@ -8,8 +8,8 @@
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ HTML / RSC
 ┌───────────────────── Next.js web app (apps/web) ─────────────────┐
-│  Server Components fetch from the Rust server; the admin token   │
-│  lives only on this server. Allowlisted component registry.      │
+│  Server Components fetch from the Rust server, forwarding the    │
+│  user's session cookie. Allowlisted component registry.          │
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ JSON over HTTP
 ┌──────────────── Rust server (crates/rustapex-server) ────────────┐

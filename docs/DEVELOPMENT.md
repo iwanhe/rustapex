@@ -13,7 +13,9 @@
 
 ```bash
 export DATABASE_URL=postgres://postgres:postgres@localhost:5432/rustapex
-export RUSTAPEX_ADMIN_TOKEN=$(openssl rand -hex 32)
+export RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD=dev-password-123
+export RUSTAPEX_BOOTSTRAP_API_TOKEN=rpx_$(openssl rand -hex 32)
+export RUSTAPEX_TOKEN=$RUSTAPEX_BOOTSTRAP_API_TOKEN    # used by `rustapex app …`
 createdb -h localhost -U postgres rustapex
 
 cargo run -p rustapex-cli -- server --migrate                       # terminal 1
@@ -21,10 +23,11 @@ cargo run -p rustapex-cli -- app import examples/hello-world/app.yaml --publish
 cargo run -p rustapex-cli -- app import examples/purchase-request/app.yaml
 
 npm install
-RUSTAPEX_BUILDER_PASSWORD=dev npm run dev                            # terminal 2
+npm run dev                                                          # terminal 2
 ```
 
-Open <http://localhost:3000/apps/hello> and <http://localhost:3000/builder> (`admin` / `dev`).
+Open <http://localhost:3000/apps/hello> and <http://localhost:3000/builder> (sign in as `admin` /
+`dev-password-123`; the bootstrap user holds the ADMIN platform role).
 
 ## Platform users
 
@@ -34,6 +37,18 @@ cargo run -q -p rustapex-cli -- user list
 cargo run -q -p rustapex-cli -- user disable budi          # also ends all of budi's sessions
 echo 'a-new-long-password' | cargo run -q -p rustapex-cli -- user reset-password budi --password-stdin
 cargo run -q -p rustapex-cli -- user sign-out budi         # forced sign-out
+cargo run -q -p rustapex-cli -- user grant budi DEVELOPER   # platform roles: ADMIN, DEVELOPER, AUDITOR
+cargo run -q -p rustapex-cli -- user revoke budi DEVELOPER
+
+# Personal API tokens (secret printed once; scopes apps:read, apps:write, roles:manage)
+cargo run -q -p rustapex-cli -- token create budi --name laptop --scope apps:read --scope apps:write
+cargo run -q -p rustapex-cli -- token list budi
+cargo run -q -p rustapex-cli -- token revoke <token-id>
+
+# Application roles (through the API; needs roles:manage, i.e. an ADMIN token)
+cargo run -q -p rustapex-cli -- app roles purchase-request
+cargo run -q -p rustapex-cli -- app assign purchase-request APPROVER budi
+cargo run -q -p rustapex-cli -- app unassign purchase-request APPROVER budi
 ```
 
 Passwords are only read from stdin (never as arguments, which end up in shell history and process
@@ -54,6 +69,7 @@ npm run lint
 | Suite | Location | Covers |
 |---|---|---|
 | Metadata | `crates/rustapex-metadata/src/tests.rs` | examples valid, schema rejections (unknown types, scripts/HTML, inline URLs, injection-shaped identifiers), semantic checks, checksum stability |
+| RBAC | `crates/rustapex-server/tests/rbac.rs` | role matrix for pages/regions/items/buttons, assignment changes, roles per published version, platform roles, last administrator, bootstrap, token scopes/expiry/revocation, Builder session + CSRF |
 | API | `crates/rustapex-server/tests/api.rs` | probes, token auth, full lifecycle with draft isolation and rollback, export round trip, idempotent import, DB-enforced immutability, append-only audit, runtime auth and server-side filtering |
 | Renderer | `apps/web/src/components/renderer/*.test.tsx` | registry allowlist, HTML escaping, items/LOV/report/buttons/layout |
 | Compose | `.github/workflows/ci.yml` (`compose` job) | full stack start-up, seed idempotency, runtime and builder reachable |
@@ -66,7 +82,7 @@ TypeScript types with `npm run gen:types`.
 ## Useful API calls
 
 ```bash
-H="Authorization: Bearer $RUSTAPEX_ADMIN_TOKEN"
+H="Authorization: Bearer $RUSTAPEX_TOKEN"
 curl -s localhost:8080/ready | jq
 curl -s -H "$H" localhost:8080/api/v1/applications | jq
 curl -s -H "$H" -H 'content-type: application/yaml' --data-binary @examples/hello-world/app.yaml \
@@ -77,7 +93,7 @@ curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources 
 curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables | jq
 curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables/purchase_requests | jq
 curl -s localhost:8080/api/v1/runtime/apps/hello | jq
-# report rows (public apps only until E07): page, page_size, sort (-col = desc), filter=col:op:value, total
+# report rows (anonymous for public apps; signed-in apps need the session cookie): page, page_size, sort (-col = desc), filter=col:op:value, total
 curl -s 'localhost:8080/api/v1/runtime/apps/reports/regions/requests/rows?sort=-amount&filter=department:eq:IT&total=true' | jq
 curl -s 'localhost:8080/api/v1/runtime/apps/hello/page?path=/about' | jq
 ```

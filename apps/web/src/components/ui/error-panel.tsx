@@ -2,9 +2,9 @@ import { ApiError } from "@/lib/api";
 
 const hints: Record<string, string> = {
   server_unreachable: "Start the server with `rustapex server --migrate` or `docker compose up`.",
-  admin_token_missing: "Set RUSTAPEX_ADMIN_TOKEN for the web app (same value as the server).",
-  unauthorized: "The web app's RUSTAPEX_ADMIN_TOKEN does not match the server.",
-  admin_api_disabled: "Set RUSTAPEX_ADMIN_TOKEN on the server to enable the platform API.",
+  forbidden:
+    "Your account has no role that allows this. Ask an administrator: the Builder needs a platform role (ADMIN, DEVELOPER or AUDITOR), an application page needs one of its roles.",
+  unauthorized: "Your session has ended. Sign in again.",
 };
 
 export function ErrorPanel({ error }: { error: unknown }) {

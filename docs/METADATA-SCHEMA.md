@@ -65,7 +65,7 @@ datasources:
 ```
 
 `connection_secret` **must start with `RUSTAPEX_DB_`**. The prefix separates secrets an
-application may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_ADMIN_TOKEN`), so metadata
+application may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`), so metadata
 can never point an application at the platform database. Applications that name the same secret
 share one connection pool.
 

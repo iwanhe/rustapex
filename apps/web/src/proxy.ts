@@ -1,55 +1,29 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { SESSION_COOKIE } from "./lib/auth-shared";
+
 /**
- * Interim protection for the Builder (ADR-0009).
+ * Sign-in gate for the Builder (E07-010, ADR-0012).
  *
- * Until epic E07 delivers sign-in and RBAC, the Builder is gated by HTTP Basic auth with
- * user `admin` and the password in `RUSTAPEX_BUILDER_PASSWORD`. Without that variable the
- * Builder is disabled. The runtime (`/apps/...`) is not affected.
+ * The Builder is for signed-in users with a platform role. This proxy only checks that a
+ * session cookie is present and sends everyone else to `/login?next=…`; the Rust server
+ * decides on every API call whether the session is valid and which platform role it has
+ * (401 → sign in again, 403 → the account needs a role). The runtime (`/apps/...`) is not
+ * gated here: each application declares whether it needs sign-in.
  */
 export function proxy(request: NextRequest) {
-  const password = process.env.RUSTAPEX_BUILDER_PASSWORD;
-  if (!password) {
-    return new NextResponse("Builder is disabled: set RUSTAPEX_BUILDER_PASSWORD to enable it.\n", {
-      status: 503,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
-  if (isAuthorized(request.headers.get("authorization"), password)) {
-    return NextResponse.next();
-  }
-  return new NextResponse("Authentication required.\n", {
-    status: 401,
-    headers: {
-      "www-authenticate": 'Basic realm="RustAPEX Builder", charset="UTF-8"',
-      "content-type": "text/plain; charset=utf-8",
-    },
-  });
+  const target = signInRedirect(
+    request.nextUrl.pathname,
+    request.nextUrl.search,
+    request.cookies.get(SESSION_COOKIE)?.value,
+  );
+  return target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next();
 }
 
-export function isAuthorized(header: string | null, password: string): boolean {
-  if (!header?.startsWith("Basic ")) return false;
-  let decoded: string;
-  try {
-    decoded = atob(header.slice(6).trim());
-  } catch {
-    return false;
-  }
-  const separator = decoded.indexOf(":");
-  if (separator < 0) return false;
-  const user = decoded.slice(0, separator);
-  const pass = decoded.slice(separator + 1);
-  return constantTimeEqual(user, "admin") && constantTimeEqual(pass, password);
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  const x = new TextEncoder().encode(a);
-  const y = new TextEncoder().encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  }
-  return diff === 0;
+/** Where to send a Builder request without a well-formed session cookie, or `null` to let it through. */
+export function signInRedirect(pathname: string, search: string, sessionCookie: string | undefined): string | null {
+  if (sessionCookie && /^[0-9a-f]{64}$/.test(sessionCookie)) return null;
+  return `/login?${new URLSearchParams({ next: `${pathname}${search}` }).toString()}`;
 }
 
 export const config = {

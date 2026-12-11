@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { Suspense } from "react";
+
+import { UserMenu } from "./user-menu";
 
 export const metadata = { title: "Builder" };
 
@@ -11,7 +14,12 @@ export default function BuilderLayout({ children }: LayoutProps<"/builder">) {
             <span className="rounded bg-orange-600 px-1.5 py-0.5 text-xs font-bold text-white">RA</span>
             RustAPEX Builder
           </Link>
-          <span className="text-xs text-slate-500">WP-00 · read-only preview</span>
+          <div className="flex items-center gap-4">
+            <span className="text-xs text-slate-500">read-only preview</span>
+            <Suspense fallback={null}>
+              <UserMenu />
+            </Suspense>
+          </div>
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">{children}</main>

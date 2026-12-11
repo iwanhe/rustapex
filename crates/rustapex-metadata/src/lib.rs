@@ -26,7 +26,7 @@ pub use model::ApplicationDefinition;
 pub const SCHEMA_VERSION: &str = "1.0";
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
-/// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_ADMIN_TOKEN`, …).
+/// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
 pub const DATASOURCE_SECRET_PREFIX: &str = "RUSTAPEX_DB_";
 
 /// Raw text of the embedded JSON Schema for metadata v1.
