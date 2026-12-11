@@ -11,6 +11,9 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// An `If-Match` precondition did not hold: the resource changed since the caller read it.
+    #[error("{0}")]
+    PreconditionFailed(String),
     #[error("{0}")]
     BadRequest(String),
     #[error("metadata validation failed")]
@@ -56,6 +59,7 @@ impl ApiError {
         match self {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            Self::PreconditionFailed(_) => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_metadata"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),

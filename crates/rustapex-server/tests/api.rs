@@ -77,6 +77,26 @@ impl TestApp {
         self.send(req).await
     }
 
+    /// [`Self::admin`] with an `If-Match` header.
+    async fn admin_if_match(
+        &self,
+        method: Method,
+        uri: &str,
+        content_type: &str,
+        body: &str,
+        if_match: &str,
+    ) -> Reply {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::IF_MATCH, if_match)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        self.send(req).await
+    }
+
     async fn admin_get(&self, uri: &str) -> Reply {
         self.admin(Method::GET, uri, "application/json", "").await
     }
@@ -181,6 +201,104 @@ async fn platform_api_requires_credentials(pool: PgPool) {
 }
 
 // --- application lifecycle --------------------------------------------------------------
+
+// --- If-Match on draft save and publish (E08-010) -------------------------------------------
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn draft_save_and_publish_honour_if_match(pool: PgPool) {
+    let app = TestApp::new(pool.clone()).await;
+    let created = app.create_yaml(HELLO).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+    let r1 = created.json()["version"]["checksum"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let uri = "/api/v1/applications/hello/draft";
+    let first = HELLO.replace("name: Hello RustAPEX", "name: Hello One");
+    let second = HELLO.replace("name: Hello RustAPEX", "name: Hello Two");
+
+    // A save based on what the caller read succeeds (quoted entity tag) …
+    let saved = app
+        .admin_if_match(
+            Method::PUT,
+            uri,
+            "application/yaml",
+            &first,
+            &format!("\"{r1}\""),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    let after = saved.json()["version"]["checksum"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(after, r1);
+
+    // … a second save from the same stale read is refused and changes nothing.
+    let audit_before = audit_actions(&pool).await.len();
+    let stale = app
+        .admin_if_match(Method::PUT, uri, "application/yaml", &second, &r1)
+        .await;
+    assert_eq!(
+        stale.status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        stale.text
+    );
+    assert_eq!(stale.json()["error"]["code"], "precondition_failed");
+    let detail = app.admin_get("/api/v1/applications/hello").await.json();
+    assert_eq!(detail["application"]["name"], "Hello One");
+    assert_eq!(audit_actions(&pool).await.len(), audit_before);
+
+    // Even an identical document is refused when the precondition fails.
+    let same = app
+        .admin_if_match(Method::PUT, uri, "application/yaml", &first, &r1)
+        .await;
+    assert_eq!(same.status, StatusCode::PRECONDITION_FAILED);
+
+    // Malformed or weak tags are a bad request; `*` means no precondition.
+    for bad in ["W/\"abc\"", "abc", "\"a\", \"b\""] {
+        let res = app
+            .admin_if_match(Method::PUT, uri, "application/yaml", &second, bad)
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{bad}: {}", res.text);
+    }
+    let any = app
+        .admin_if_match(Method::PUT, uri, "application/yaml", &second, "*")
+        .await;
+    assert_eq!(any.status, StatusCode::OK, "{}", any.text);
+    let current = any.json()["version"]["checksum"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Publish with a stale checksum is refused; nothing goes live.
+    let publish = "/api/v1/applications/hello/publish";
+    let refused = app
+        .admin_if_match(Method::POST, publish, "application/json", "", &after)
+        .await;
+    assert_eq!(refused.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(
+        app.get("/api/v1/runtime/apps/hello").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let published = app
+        .admin_if_match(Method::POST, publish, "application/json", "", &current)
+        .await;
+    assert_eq!(published.status, StatusCode::OK, "{}", published.text);
+
+    // With no draft open, a save is checked against the live version.
+    let third = HELLO.replace("name: Hello RustAPEX", "name: Hello Three");
+    let stale_live = app
+        .admin_if_match(Method::PUT, uri, "application/yaml", &third, &r1)
+        .await;
+    assert_eq!(stale_live.status, StatusCode::PRECONDITION_FAILED);
+    let fresh = app
+        .admin_if_match(Method::PUT, uri, "application/yaml", &third, &current)
+        .await;
+    assert_eq!(fresh.status, StatusCode::CREATED, "{}", fresh.text);
+    assert_eq!(fresh.json()["version"]["revision"], 2);
+}
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn full_lifecycle_create_publish_draft_isolation_rollback(pool: PgPool) {

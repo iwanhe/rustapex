@@ -242,11 +242,16 @@ pub enum DraftOutcome {
 }
 
 /// Replaces the current draft, or opens a new draft revision if none exists.
+///
+/// `expected` is the checksum the caller last read (`If-Match`): the open draft's, or the
+/// live version's when there is no draft. When it no longer matches, nothing is written and
+/// the save is refused with 412, so two Builder users never silently overwrite each other.
 pub async fn save_draft(
     pool: &PgPool,
     workspace: Uuid,
     slug: &str,
     v: &ValidatedDefinition,
+    expected: Option<&str>,
     ctx: &AuditContext,
 ) -> ApiResult<DraftOutcome> {
     let app = &v.definition.application;
@@ -275,6 +280,16 @@ pub async fn save_draft(
     .bind(app_id)
     .fetch_optional(&mut *tx)
     .await?;
+    if let Some(expected) = expected {
+        let current = baseline.as_ref().map(|(_, checksum, _)| checksum.as_str());
+        if current != Some(expected) {
+            let revision = baseline.as_ref().map_or(0, |(revision, _, _)| *revision);
+            return Err(ApiError::PreconditionFailed(format!(
+                "application `{slug}` changed since it was loaded (now revision {revision}); \
+                 reload it and apply the change again"
+            )));
+        }
+    }
     if let Some((revision, checksum, _)) = &baseline
         && *checksum == v.checksum
     {
