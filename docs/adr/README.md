@@ -17,5 +17,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0010](0010-audit-before-commit.md) | Application data changes are audited before they are committed | Accepted |
 | [0011](0011-sign-in-csrf-rate-limiting.md) | Sign-in through the web app, derived CSRF tokens, per-instance rate limits | Accepted |
 | [0012](0012-rbac-and-personal-api-tokens.md) | Roles, object authorization and personal API tokens | Accepted |
+| [0013](0013-page-submit-pipeline.md) | Server-side page state, validation and the page submit pipeline | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

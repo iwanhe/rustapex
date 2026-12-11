@@ -44,11 +44,11 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 |---|---|---|---|
 | Container | Layout container | P0 | ✅ |
 | Region | Component grouping / static text | P0 | ✅ |
-| Form | Data entry | P0 | ◐ structure rendered, data in Phase 1 |
+| Form | Data entry | P0 | ✅ bound to a record (`?key=`), editable, validated, saved (E04-007/011/012, [ADR-0013](adr/0013-page-submit-pipeline.md)) |
 | Table / Report | Data display | P0 | ◐ structure rendered, data in Phase 1 |
 | Interactive Report | Search/filter/sort | P0 | ◐ structure rendered |
 | Breadcrumb | Navigation | P0 | ✅ |
-| Button | Action | P0 | ◐ navigate works; save/submit in Phase 1 |
+| Button | Action | P0 | ✅ navigate, save, submit, delete, cancel; authorized server-side on submit (E04-011). `save` and `submit` behave the same until workflow (Phase 3) |
 | Alert | Notification | P0 | ✅ |
 | Editable Grid | Inline editing | P1 | ☐ |
 | Chart, KPI, Tabs, Cards, Modal, File Upload | | P1 | ☐ |
@@ -66,7 +66,7 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 | Select | P0 | ✅ | | JSON | P2 | ☐ |
 | Hidden | P0 | ✅ | | | | |
 | Display only | P0 | ✅ | | | | |
-| LOV | P0 | ◐ static; table LOV data in Phase 1 | | | | |
+| LOV | P0 | ◐ static; table LOV data later in Phase 1 | | | | |
 
 Item properties: name, label, type, source, default, required, read-only, hidden, format mask,
 validation, LOV, value binding, authorization, CSS class, help text. Items are addressed in
@@ -79,12 +79,12 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 | FR-DATA-001 | Data source definition | P0 | ✅ metadata (secret reference only) |
 | FR-DATA-002 | Database connection | P0 | ✅ lazy pools per `RUSTAPEX_DB_*` secret, test-connection API (E05-011) |
 | FR-DATA-003 | Table/column discovery | P0 | ✅ tables, views, columns, PKs via platform API (E05-005) |
-| FR-DATA-004 | CRUD | P0 | ◐ engine (`rustapex-data` `FormAccess`) with audit; runtime write endpoints arrive with the submit pipeline (E04-011) |
+| FR-DATA-004 | CRUD | P0 | ✅ `FormAccess` with audit; runtime create/update/delete through `POST …/page/submit` (E04-011) |
 | FR-DATA-005 | SQL query source | P0 | ☐ schema 1.1 with SQL validation |
 | FR-DATA-006 | Bind variables | P0 | ◐ typed binds + `:NAME` variables in the adapter (E05-004); runtime use in E05-006/007 |
-| FR-DATA-007 | Transaction management | P0 | ◐ adapter transactions with statement timeout (E05-008); used by the submit pipeline in E04-011 |
+| FR-DATA-007 | Transaction management | P0 | ✅ adapter transactions with statement timeout (E05-008); each submit change is one transaction, audited before commit |
 | FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ✅ `ReportAccess` + `GET …/regions/{id}/rows` (allowlisted columns, bound values) |
-| FR-DATA-011 | Data validation | P0 | ◐ declared in metadata |
+| FR-DATA-011 | Data validation | P0 | ✅ required, min/max length, greater/less than, range, pattern (linear-time), email; enforced on submit (422 per item) and repeated in the browser (E04-012) |
 | FR-DATA-012 | Optimistic locking | P1 | ☐ |
 | FR-DATA-013/014 | CSV / Excel export | P1 | ☐ |
 | FR-DATA-015 | Multiple database connections | P1 | ☐ |
@@ -125,8 +125,9 @@ rate limit and security-event audit ✅ (E07-003/007/008/011). RBAC ✅ (E07-005
 [ADR-0012](adr/0012-rbac-and-personal-api-tokens.md)): platform roles ADMIN, DEVELOPER, AUDITOR on
 the platform API and Builder; application roles (APP_USER, APPROVER, … as declared in metadata)
 assigned per user and enforced on pages, regions, items and buttons; personal API tokens replace the
-interim admin token, and the Builder uses sign-in instead of Basic auth. Button-level checks on
-submit/processes arrive with E04-011; row-level policies (P1) ☐.
+interim admin token, and the Builder uses sign-in instead of Basic auth. Buttons, items and their
+regions are checked again on page submit (E04-011, [ADR-0013](adr/0013-page-submit-pipeline.md)):
+changing an item the user may not change is refused and audited; row-level policies (P1) ☐.
 
 ## 9. Workflow (FR-WF)
 
@@ -174,7 +175,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning (P0); release pipeline, SBOM (P1) | ✅ P0 done |
 | E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
 | E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done |
-| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ |
+| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012) |
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ render only |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
@@ -188,7 +189,7 @@ Performance targets must be measured with benchmarks, not claimed.
 |---|---|---|
 | AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) |
 | AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
-| AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ☐ Phase 1 |
+| AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ✅ runtime forms (E04-007/011/012) |
 | AC-04 | Report with pagination, sorting, filtering, authorization | ☐ Phase 1 |
 | AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ✅ redirect, session, logout (E07-003/004); role-based access (E07-005/006) |
 | AC-06 | Export/import: readable, version-controllable, equivalent on import, IDs consistent, validated first | ✅ (checksum-equal round trip) |

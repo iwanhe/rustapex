@@ -5,11 +5,13 @@
 //! GET /api/v1/runtime/apps/{slug}/page?path=/x    one page definition
 //! GET /api/v1/runtime/apps/{slug}/regions/{region}/rows
 //!     ?page=1&page_size=25&sort=-request_date,amount&filter=department:eq:IT&total=true
+//! GET  /api/v1/runtime/apps/{slug}/page/state?path=/x[&key=42]   (see `form`)
+//! POST /api/v1/runtime/apps/{slug}/page/submit                   (see `form`)
 //! ```
 //!
 //! `rows` serves report regions (read-only, E05-007). Sorting and filtering are limited to the
-//! region's `source.columns`. Writes arrive with the submit pipeline (E04-011), behind sign-in
-//! and CSRF protection.
+//! region's `source.columns`. Writes go through the page submit pipeline in `form` (E04-011,
+//! ADR-0013), behind sign-in and CSRF protection.
 //!
 //! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
 //! (the default) need a signed-in session (E07-003); without one the answer is
