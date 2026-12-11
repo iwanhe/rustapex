@@ -15,6 +15,7 @@ pub struct PlatformAuditSink {
     workspace_id: Uuid,
     application_id: Uuid,
     actor: String,
+    actor_id: Option<Uuid>,
     correlation_id: Option<String>,
     ip_address: Option<String>,
 }
@@ -32,9 +33,17 @@ impl PlatformAuditSink {
             workspace_id,
             application_id,
             actor: actor.into(),
+            actor_id: None,
             correlation_id: None,
             ip_address: None,
         }
+    }
+
+    /// The signed-in user behind the change (recorded as `actor_id`).
+    #[must_use]
+    pub fn with_actor_id(mut self, actor_id: Uuid) -> Self {
+        self.actor_id = Some(actor_id);
+        self
     }
 
     #[must_use]
@@ -63,14 +72,15 @@ impl AuditSink for PlatformAuditSink {
         };
         sqlx::query(
             "insert into audit_logs
-                (id, workspace_id, application_id, actor, action, object_type, object_id,
-                 old_data, new_data, ip_address, correlation_id)
-             values ($1, $2, $3, $4, $5, 'record', $6, $7, $8, $9::inet, $10)",
+                (id, workspace_id, application_id, actor, actor_id, action, object_type,
+                 object_id, old_data, new_data, ip_address, correlation_id)
+             values ($1, $2, $3, $4, $5, $6, 'record', $7, $8, $9, $10::inet, $11)",
         )
         .bind(rustapex_core::new_id())
         .bind(self.workspace_id)
         .bind(self.application_id)
         .bind(&self.actor)
+        .bind(self.actor_id)
         .bind(action)
         .bind(format!("{}:{}", change.table, change.record_id))
         .bind(&change.old)

@@ -1,5 +1,6 @@
 pub mod applications;
 pub mod auth;
+pub mod form;
 pub mod health;
 pub mod roles;
 pub mod runtime;

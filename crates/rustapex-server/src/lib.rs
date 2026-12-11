@@ -15,6 +15,7 @@ mod config;
 mod data_audit;
 mod datasources;
 mod error;
+mod page_state;
 mod routes;
 pub mod security;
 mod state;
