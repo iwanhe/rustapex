@@ -57,8 +57,8 @@ the Playwright browser tests in CI. Carried forward:
 
 - dynamic actions (#49), approval workflow (#42–#48), row-level access (#55) and per-column report
   filters (#50) are Phase 3; `save` and `submit` stay identical until the workflow engine exists;
-- optimistic locking, cascading and SQL-query LOVs and runtime execution of query sources
-  (ADR-0015) have their own follow-up issues.
+- optimistic locking (#121), cascading LOVs (#122), runtime execution of query sources (#123,
+  ADR-0015) and SQL-query LOVs (#124) are follow-up issues in Phase 3.
 
 ## Phase 2 — Visual Builder MVP `0.3.0`
 
