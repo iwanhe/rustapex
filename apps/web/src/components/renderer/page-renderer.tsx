@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
@@ -30,6 +30,17 @@ export interface RenderContext {
   form?: FormBinding;
   /** Rows of the page's report regions, by region id (E06-009). */
   reports?: Record<string, ReportView>;
+  /** Page Designer only (E08-005); the runtime never sets it. */
+  designer?: DesignerHooks;
+}
+
+/**
+ * Designer chrome around the runtime's own output (E08-005): the canvas wraps every region,
+ * item and button it renders, and changes nothing inside, so the canvas shows exactly what the
+ * runtime shows.
+ */
+export interface DesignerHooks {
+  frame(ref: { kind: "region" | "item" | "button"; id: string }, label: string, node: ReactNode): ReactNode;
 }
 
 /** One report region's rows and URL state, loaded by the page before rendering. */
@@ -83,7 +94,8 @@ export function PageRenderer({ ctx }: { ctx: RenderContext }) {
 
 export function RegionRenderer({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const Component = componentRegistry[region.type] ?? UnsupportedRegion;
-  return <Component region={region} ctx={ctx} />;
+  const node = <Component region={region} ctx={ctx} />;
+  return ctx.designer ? ctx.designer.frame({ kind: "region", id: region.id }, region.title ?? humanize(region.id), node) : node;
 }
 
 function columnCount(page: Page): number {
@@ -217,9 +229,16 @@ function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   return (
     <Panel region={region}>
       <form aria-label={region.title ?? region.id} className="grid gap-4 sm:grid-cols-2">
-        {items.map((item) => (
-          <ItemField key={item.name} item={item} qualified={qualifiedName(ctx.page, item)} />
-        ))}
+        {items.map((item) => {
+          const field = <ItemField item={item} qualified={qualifiedName(ctx.page, item)} />;
+          return (
+            <Fragment key={item.name}>
+              {ctx.designer
+                ? ctx.designer.frame({ kind: "item", id: item.name }, item.label ?? humanize(item.name), field)
+                : field}
+            </Fragment>
+          );
+        })}
       </form>
       <Buttons region={region} ctx={ctx} />
     </Panel>
@@ -470,29 +489,37 @@ function Buttons({ region, ctx }: { region: Region; ctx: RenderContext }) {
   return (
     <div className="mt-4 flex flex-wrap gap-2">
       {buttons.map((button) => {
-        const label = button.label ?? humanize(button.name);
-        const className = `inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium ${buttonStyles[button.style ?? "secondary"]}`;
-        const targetPath = button.action === "navigate" && button.target_page ? ctx.pagePaths[button.target_page] : undefined;
-        if (targetPath !== undefined) {
-          return (
-            <Link key={button.name} href={runtimeHref(ctx.appSlug, targetPath)} className={className} data-button={button.name}>
-              {label}
-            </Link>
-          );
-        }
+        const node = <ButtonControl button={button} ctx={ctx} />;
         return (
-          <button
-            key={button.name}
-            type="button"
-            disabled
-            title="Only the buttons of a form with a data source run actions."
-            className={`${className} cursor-not-allowed opacity-50`}
-            data-button={button.name}
-          >
-            {label}
-          </button>
+          <Fragment key={button.name}>
+            {ctx.designer ? ctx.designer.frame({ kind: "button", id: button.name }, button.label ?? humanize(button.name), node) : node}
+          </Fragment>
         );
       })}
     </div>
+  );
+}
+
+function ButtonControl({ button, ctx }: { button: Button; ctx: RenderContext }) {
+  const label = button.label ?? humanize(button.name);
+  const className = `inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium ${buttonStyles[button.style ?? "secondary"]}`;
+  const targetPath = button.action === "navigate" && button.target_page ? ctx.pagePaths[button.target_page] : undefined;
+  if (targetPath !== undefined) {
+    return (
+      <Link href={runtimeHref(ctx.appSlug, targetPath)} className={className} data-button={button.name}>
+        {label}
+      </Link>
+    );
+  }
+  return (
+    <button
+      type="button"
+      disabled
+      title="Only the buttons of a form with a data source run actions."
+      className={`${className} cursor-not-allowed opacity-50`}
+      data-button={button.name}
+    >
+      {label}
+    </button>
   );
 }
