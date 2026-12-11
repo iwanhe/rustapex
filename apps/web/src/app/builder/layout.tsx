@@ -15,7 +15,6 @@ export default function BuilderLayout({ children }: LayoutProps<"/builder">) {
             RustAPEX Builder
           </Link>
           <div className="flex items-center gap-4">
-            <span className="text-xs text-slate-500">read-only preview</span>
             <Suspense fallback={null}>
               <UserMenu />
             </Suspense>

@@ -18,11 +18,16 @@ export default function BuilderHome() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Applications</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Metadata-defined applications in the default workspace. Create and update them with{" "}
-            <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">rustapex app import</code>; the visual Page
-            Designer arrives in Phase 2.
+            Metadata-defined applications in the default workspace. Create one here, or import a definition with{" "}
+            <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">rustapex app import</code>.
           </p>
         </div>
+        <Link
+          href="/builder/new"
+          className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+        >
+          New application
+        </Link>
       </div>
       <Suspense fallback={<p className="text-sm text-slate-500">Loading applications…</p>}>
         <ApplicationTable />
@@ -44,7 +49,7 @@ async function ApplicationTable() {
   if (apps.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
-        No applications yet. Import the sample:{" "}
+        No applications yet. Create one with <strong>New application</strong>, or import the sample:{" "}
         <code className="rounded bg-slate-100 px-1 py-0.5 text-xs">
           rustapex app import examples/hello-world/app.yaml --publish
         </code>

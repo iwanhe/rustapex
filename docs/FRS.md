@@ -180,7 +180,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
-| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
+| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); palette, canvas, tree, inspector, drag/drop, preview ☐ |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
 | E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅, `init` E10-001); package, promotion, rollback (P1, rollback ✅) | ◐ P0 done |
 
@@ -188,7 +188,7 @@ Performance targets must be measured with benchmarks, not claimed.
 
 | ID | Scenario | WP-00 coverage |
 |---|---|---|
-| AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) |
+| AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) and the Builder (E08-002, Playwright `05-builder`) |
 | AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
 | AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ✅ runtime forms (E04-007/011/012); Purchase Request demo in the browser (E04-014, E01-009) |
 | AC-04 | Report with pagination, sorting, filtering, authorization | ✅ runtime reports (E06-009); no rows for unauthorized viewers; Purchase Request demo in the browser |
