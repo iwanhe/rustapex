@@ -31,6 +31,7 @@ import {
   type NavigationType,
   type PageType,
 } from "@/lib/builder/definition";
+import { addComponent, formatRef, moveComponent, parseRef, removeComponent, type ComponentKind, type DesignEdit } from "@/lib/builder/design";
 import { editableRevision, type ActionState, type NewApplicationState } from "@/lib/builder/state";
 
 /**
@@ -122,7 +123,7 @@ export async function createApplicationAction(_prev: NewApplicationState, form: 
 
 // --- draft edits (E08-003) -------------------------------------------------------------
 
-type Operation = (definition: Definition, form: FormData) => Edit;
+type Operation = (definition: Definition, form: FormData) => Edit | DesignEdit;
 
 const pageInput = (form: FormData) => ({
   name: text(form, "name", 200),
@@ -138,6 +139,11 @@ const navItem = (form: FormData) => {
 
 const index = (form: FormData) => Number(text(form, "index", 6));
 
+// Page Designer (E08-004 … E08-006): the component is named by a reference such as `item:amount`.
+const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
+const component = (form: FormData) => parseRef(text(form, "ref", 80));
+const stale = { ok: false, message: "That component no longer exists. Reload the page." } as const;
+
 const OPERATIONS: Record<string, Operation> = {
   add_page: (d, f) => addPage(d, pageInput(f), f.get("add_to_navigation") === "on"),
   update_page: (d, f) => updatePage(d, text(f, "page_id", 63), pageInput(f)),
@@ -150,6 +156,26 @@ const OPERATIONS: Record<string, Operation> = {
   move_nav_up: (d, f) => moveNavigationItem(d, index(f), -1),
   move_nav_down: (d, f) => moveNavigationItem(d, index(f), 1),
   set_nav_type: (d, f) => setNavigationType(d, text(f, "nav_type", 20) as NavigationType),
+  add_component: (d, f) =>
+    addComponent(d, text(f, "page_id", 63), {
+      kind: text(f, "kind", 20) as ComponentKind,
+      type: text(f, "type", 40),
+      selection: parseRef(text(f, "sel", 80)),
+      datasource: text(f, "datasource", 63) || undefined,
+      table: text(f, "table", 63) || undefined,
+    }),
+  move_component_up: (d, f) => {
+    const ref = component(f);
+    return ref ? moveComponent(d, text(f, "page_id", 63), ref, -1) : stale;
+  },
+  move_component_down: (d, f) => {
+    const ref = component(f);
+    return ref ? moveComponent(d, text(f, "page_id", 63), ref, 1) : stale;
+  },
+  remove_component: (d, f) => {
+    const ref = component(f);
+    return ref ? removeComponent(d, text(f, "page_id", 63), ref) : stale;
+  },
 };
 
 /**
@@ -158,7 +184,9 @@ const OPERATIONS: Record<string, Operation> = {
  * The server validates the saved document; its issues come back to the form.
  */
 export async function editDraftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
-  const result = await applyEdit(form);
+  const { redirectTo, ...result } = await applyEdit(form);
+  // A component added in the Page Designer is selected: its page reloads with `?sel=`.
+  if (redirectTo) redirect(redirectTo);
   if (result.status !== "error") return result;
   // React resets a form after its action; give the fields back so a refused edit can be corrected.
   const values: Record<string, string> = {};
@@ -169,9 +197,24 @@ export async function editDraftAction(_prev: ActionState, form: FormData): Promi
   return { ...result, values };
 }
 
-const ECHOED_FIELDS = ["op", "page_id", "index", "name", "page_number", "path", "type", "label", "page", "icon", "nav_type"];
+const ECHOED_FIELDS = [
+  "op",
+  "page_id",
+  "index",
+  "name",
+  "page_number",
+  "path",
+  "type",
+  "label",
+  "page",
+  "icon",
+  "nav_type",
+  "kind",
+  "datasource",
+  "table",
+];
 
-async function applyEdit(form: FormData): Promise<ActionState> {
+async function applyEdit(form: FormData): Promise<ActionState & { redirectTo?: string }> {
   const slug = text(form, "slug", 63);
   const base = text(form, "base", 64);
   const operation = OPERATIONS[text(form, "op", 30)];
@@ -190,6 +233,17 @@ async function applyEdit(form: FormData): Promise<ActionState> {
     if (!edit.ok) return { status: "error", message: edit.message, issues: [] };
     const saved = await saveDraft(slug, token, edit.definition, base);
     revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
+    const pageId = text(form, "page_id", 63);
+    if (IDENTIFIER.test(pageId)) revalidatePath(`/builder/apps/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageId)}`);
+    if ("select" in edit && edit.select && text(form, "op", 30) === "add_component" && IDENTIFIER.test(pageId)) {
+      const sel = encodeURIComponent(formatRef(edit.select));
+      return {
+        status: "ok",
+        message: edit.message,
+        issues: [],
+        redirectTo: `/builder/apps/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageId)}?sel=${sel}&added=1`,
+      };
+    }
     return {
       status: "ok",
       message: saved.unchanged ? "Nothing changed." : `${edit.message} Saved to draft r${saved.version.revision}.`,

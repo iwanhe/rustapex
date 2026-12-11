@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 
 import { editDraftAction } from "@/app/builder/actions";
@@ -104,6 +105,7 @@ export function PageManager({ slug, base, pages, homePage, nextNumber, canWrite,
                 action={action}
                 hidden={hidden}
                 retry={retry}
+                designHref={`/builder/apps/${encodeURIComponent(slug)}/pages/${encodeURIComponent(page.id)}`}
               />
             ))}
           </tbody>
@@ -187,8 +189,10 @@ function PageRowView({
   action,
   hidden,
   retry,
+  designHref,
 }: {
   page: PageRow;
+  designHref: string;
   isHome: boolean;
   canWrite: boolean;
   pending: boolean;
@@ -205,7 +209,9 @@ function PageRowView({
       <tr>
         <td className="px-3 py-2 font-medium">{page.page_number}</td>
         <td className="px-3 py-2">
-          {page.name}
+          <Link href={designHref} className="font-medium text-slate-900 underline-offset-2 hover:underline" title="Open in the Page Designer">
+            {page.name}
+          </Link>
           {isHome && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">home</span>}
           {!page.inNavigation && <span className="ml-2 text-xs text-slate-400">not in menu</span>}
         </td>

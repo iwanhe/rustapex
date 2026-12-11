@@ -7,8 +7,11 @@ same validation as the CLI.
 > Status: the Builder creates applications (E08-002), manages pages and the menu (E08-003) and
 > publishes, rolls back and shows the version history and the YAML of the draft (E08-010). Every
 > change is saved to the draft at once, validated by the server and guarded by `If-Match`
-> (ADR-0017). The palette, canvas, tree, inspector and preview described here are still to come
-> (epic E08, milestone 0.3.0).
+> (ADR-0017). The Page Designer (`/builder/apps/{slug}/pages/{id}`) has the palette, generated
+> from the schema's enums, the canvas, which is the runtime renderer with selection outlines, and
+> the component tree with selection, move up/down and remove (ADR-0018). Selection is in the URL
+> (`?sel=kind:id`), so all of it works without JavaScript. The inspector, drag/drop, drop zones,
+> viewports and preview are still to come (epic E08, milestone 0.3.0).
 
 ## Layout
 

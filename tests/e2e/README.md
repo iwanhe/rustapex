@@ -17,7 +17,7 @@ DEMO_PASSWORD='choose-a-long-password' npx playwright test
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DEMO_PASSWORD` | (required) | password of the demo users `andi`, `rina`, `fajar` |
-| `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | (required for `05-builder`) | password of the bootstrap administrator, from `.env` |
+| `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | (required for `05-builder` and `06-page-designer`) | password of the bootstrap administrator, from `.env` |
 | `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` | `admin` | its user name |
 | `E2E_BASE_URL` | `http://localhost:3000` | the web app (keep `localhost`: the session cookie is `Secure`) |
 | `E2E_API_URL` | `http://127.0.0.1:8080/api/v1` | the server API, for direct calls |
@@ -34,3 +34,4 @@ screenshots as the `playwright-report` artifact.
 | `03-request-lifecycle` | create with validation errors, update, delete (with confirmation) |
 | `04-roles` | `APPROVER` and `FINANCE`: no create/edit links, 403 page, 403 from the API |
 | `05-builder` | Builder as `admin`: create an application, duplicate slug refused, add/duplicate/delete pages, publish, edit and publish again, roll back, Metadata tab |
+| `06-page-designer` | Page Designer on a draft of the demo: select in the tree and on the canvas, add a text item from the palette (refused with nothing selected), reload, move it, removal of a used item refused, remove it |

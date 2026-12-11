@@ -9,7 +9,7 @@
     "lint": "eslint --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "gen:types": "json2ts -i ../../schema/metadata/v1/application.schema.json -o src/lib/metadata.generated.ts --additionalProperties false --unreachableDefinitions --bannerComment \"/* Generated from schema/metadata/v1/application.schema.json by npm run gen:types. Do not edit. */\""
+    "gen:types": "json2ts -i ../../schema/metadata/v1/application.schema.json -o src/lib/metadata.generated.ts --additionalProperties false --unreachableDefinitions --bannerComment \"/* Generated from schema/metadata/v1/application.schema.json by npm run gen:types. Do not edit. */\" && node scripts/gen-schema-enums.mjs"
   },
   "dependencies": {
     "next": "16.5.1",
