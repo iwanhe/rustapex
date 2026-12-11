@@ -2,6 +2,7 @@ pub mod applications;
 pub mod auth;
 pub mod form;
 pub mod health;
+mod lov;
 pub mod roles;
 pub mod runtime;
 pub mod tokens;

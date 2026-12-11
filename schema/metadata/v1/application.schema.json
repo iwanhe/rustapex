@@ -204,6 +204,16 @@
         "column": { "type": "integer", "minimum": 1, "maximum": 3 },
         "source": { "$ref": "#/$defs/table_source" },
         "authorization": { "$ref": "#/$defs/authorization" },
+        "row_link": {
+          "description": "Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["page"],
+          "properties": {
+            "page": { "$ref": "#/$defs/identifier" },
+            "label": { "$ref": "#/$defs/label" }
+          }
+        },
         "items": {
           "type": "array",
           "items": { "$ref": "#/$defs/item" }

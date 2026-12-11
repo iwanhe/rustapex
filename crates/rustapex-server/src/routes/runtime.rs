@@ -3,14 +3,20 @@
 //! ```text
 //! GET /api/v1/runtime/apps/{slug}                 application shell (navigation, page index)
 //! GET /api/v1/runtime/apps/{slug}/page?path=/x    one page definition
+//! GET /api/v1/runtime/apps/{slug}/access?path=/x         may the viewer open the page? (204)
 //! GET /api/v1/runtime/apps/{slug}/regions/{region}/rows
-//!     ?page=1&page_size=25&sort=-request_date,amount&filter=department:eq:IT&total=true
+//!     ?page=1&page_size=25&sort=-request_date,amount&filter=department:eq:IT&q=text&total=true
+//! GET /api/v1/runtime/apps/{slug}/page/lov?path=/x&item=P1_DEPT[&search=..][&limit=50] (see `form`)
 //! GET  /api/v1/runtime/apps/{slug}/page/state?path=/x[&key=42]   (see `form`)
 //! POST /api/v1/runtime/apps/{slug}/page/submit                   (see `form`)
 //! ```
 //!
-//! `rows` serves report regions (read-only, E05-007). Sorting and filtering are limited to the
-//! region's `source.columns`. Writes go through the page submit pipeline in `form` (E04-011,
+//! `access` is the cheap check the web app runs before it starts streaming a page, so unknown
+//! applications and pages answer a real 404 and protected ones 401/403 (E04-009).
+//!
+//! `rows` serves report regions (read-only, E05-007, E06-009). Sorting, filtering and the
+//! simple search (`q`, any returned column contains the text) are limited to the region's
+//! `source.columns`. A region with a `row_link` also gets each row's primary key (`keys`). Writes go through the page submit pipeline in `form` (E04-011,
 //! ADR-0013), behind sign-in and CSRF protection.
 //!
 //! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
@@ -28,7 +34,7 @@
 use std::collections::HashSet;
 
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::{Json, Router};
 use rustapex_metadata::ApplicationDefinition;
@@ -44,9 +50,11 @@ use crate::store::{self, VersionRecord};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/apps/{slug}", get(app_shell))
+        .route("/apps/{slug}/access", get(access))
         .route("/apps/{slug}/page", get(page))
         .route("/apps/{slug}/regions/{region}/rows", get(region_rows))
         .merge(super::form::router())
+        .merge(super::lov::router())
 }
 
 async fn app_shell(
@@ -94,8 +102,22 @@ async fn page(
     })))
 }
 
+/// `204 No Content` when the viewer may open the page at `path` (the home page when empty);
+/// otherwise the same 401/403/404 answer as `GET …/page`.
+async fn access(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    let (record, viewer) = load(&state, &slug, &headers).await?;
+    open_page(&record.definition, q.path.as_deref(), &viewer)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Paged rows of a report region. Query: `page`, `page_size`, `sort` (comma list, `-` for
-/// descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte), `total`.
+/// descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte), `q` (search),
+/// `total`.
 async fn region_rows(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,
@@ -128,7 +150,8 @@ async fn region_rows(
         ApiError::NotFound(format!("datasource `{}` not found", source.datasource))
     })?;
 
-    let request = report_request(&params)?;
+    let mut request = report_request(&params)?;
+    request.include_keys = region.row_link.is_some();
     let table = state
         .datasources()
         .describe(ds, source.schema.as_deref(), &source.table)
@@ -152,6 +175,7 @@ async fn region_rows(
         "page_size": result.page_size,
         "has_more": result.has_more,
         "total": result.total,
+        "keys": result.keys,
         "revision": record.info.revision,
     })))
 }
@@ -175,6 +199,7 @@ fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::Repor
                 );
             }
             "total" => req.include_total = matches!(value.as_str(), "true" | "1"),
+            "q" => req.search = Some(value.clone()),
             "sort" => {
                 for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                     let (column, descending) = match part.strip_prefix('-') {

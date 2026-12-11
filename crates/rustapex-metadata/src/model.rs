@@ -217,6 +217,9 @@ pub struct Region {
     pub source: Option<TableSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization: Option<Authorization>,
+    /// Report regions: links each row to a form page that opens the row's record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_link: Option<RowLink>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -244,6 +247,18 @@ impl RegionType {
     pub fn requires_source(self) -> bool {
         matches!(self, Self::Form | Self::Report | Self::InteractiveReport)
     }
+}
+
+/// A link from every report row to a page with a form region; the row's primary key is
+/// passed as the record key (`?key=`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowLink {
+    /// Target page id.
+    pub page: String,
+    /// Accessible text of the link (default: "Edit").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
