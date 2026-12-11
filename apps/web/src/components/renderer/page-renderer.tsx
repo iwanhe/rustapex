@@ -2,6 +2,11 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
+import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
+
+import { EditableForm, type FormBinding } from "./form-region";
+
+export { runtimeHref };
 
 /**
  * Metadata-driven page renderer.
@@ -18,13 +23,11 @@ export interface RenderContext {
   /** All pages known to the shell, for resolving `navigate` targets by page id. */
   pagePaths: Record<string, string>;
   page: Page;
+  /** Page state of the page's form region, when the page is bound (E04-007). */
+  form?: FormBinding;
 }
 
 type RegionComponent = (props: { region: Region; ctx: RenderContext }) => ReactNode;
-
-export function runtimeHref(appSlug: string, path: string): string {
-  return `/apps/${encodeURIComponent(appSlug)}${path === "/" ? "" : path}`;
-}
 
 export const componentRegistry: Record<Region["type"], RegionComponent> = {
   container: ContainerRegion,
@@ -180,6 +183,21 @@ function BreadcrumbRegion({ region, ctx }: { region: Region; ctx: RenderContext 
 }
 
 function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  if (ctx.form && ctx.form.regionId === region.id) {
+    return (
+      <Panel region={region}>
+        <EditableForm
+          // A new binding (another record, or a new record) starts a fresh form.
+          key={ctx.form.instance}
+          region={region}
+          page={ctx.page}
+          appSlug={ctx.appSlug}
+          pagePaths={ctx.pagePaths}
+          binding={ctx.form}
+        />
+      </Panel>
+    );
+  }
   const items = (region.items ?? []).filter((item) => !item.hidden && item.type !== "hidden");
   return (
     <Panel region={region}>
@@ -241,10 +259,6 @@ function PendingDataNotice() {
 }
 
 // --- items & buttons -------------------------------------------------------------------
-
-function qualifiedName(page: Page, item: Item): string {
-  return `P${page.page_number}_${item.name.toUpperCase()}`;
-}
 
 function ItemField({ item, qualified }: { item: Item; qualified: string }) {
   const label = item.label ?? humanize(item.name);
@@ -343,9 +357,4 @@ function Buttons({ region, ctx }: { region: Region; ctx: RenderContext }) {
       })}
     </div>
   );
-}
-
-function humanize(identifier: string): string {
-  const text = identifier.replace(/_/g, " ").toLowerCase();
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

@@ -17,6 +17,7 @@
 │  ├─ Probes        /health  /ready                                │
 │  ├─ Platform API  /api/v1/applications   /api/v1/metadata        │
 │  └─ Runtime API   /api/v1/runtime/apps/{slug}[/page?path=]       │
+│                   …/page/state  …/page/submit  (ADR-0013)        │
 ├───────────────────────────────────────────────────────────────────┤
 │  Metadata engine (rustapex-metadata): parse → JSON Schema →       │
 │  semantic checks → canonical document + SHA-256                   │
@@ -47,7 +48,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
 | `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
-| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type | ✅ |
+| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
@@ -121,14 +122,24 @@ region source + items + catalogue ──► FormAccess   fetch / create / update
 - Report pages use offset paging with the primary key appended to `ORDER BY` for a stable order;
   `contains` filters escape LIKE wildcards; totals are opt-in.
 
-## Save process (Phase 1 target)
+## Save process ([ADR-0013](adr/0013-page-submit-pipeline.md))
 
 ```text
-submit → validate session → authorize → validate input ─invalid→ return errors
-                                              │ valid
-                                              ▼
-                       begin transaction → DML (typed binds) → audit → commit → success
+GET  …/page/state?path=&key=  → bind page to record (or new record), store canonical values in
+                                page_session_state (per session, application, page)
+POST …/page/submit {path, button, items}
+  → session (401) → CSRF (403) → authorize page, button, regions (403, audited)
+  → bind items: unknown 400, not changeable 403 (audited) → parse masks → validate
+      ─invalid→ 422 validation_failed {items: [{item, validation, message}]}, nothing written
+      │ valid
+      ▼
+    begin transaction → DML on changed writable columns (typed binds) → audit → commit
+  → {operation, key, items, redirect}
 ```
+
+The browser repeats the validations from `validation_rules` for instant feedback; the server's
+result is authoritative. The web form calls a Server Action that forwards the session cookie and
+the session's CSRF token.
 
 ## Dynamic SQL policy
 

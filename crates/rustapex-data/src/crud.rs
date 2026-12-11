@@ -124,6 +124,15 @@ impl FormAccess {
         self.writable.keys().map(String::as_str)
     }
 
+    /// The primary key of `record` as text (the form's record key); `None` when it is null.
+    #[must_use]
+    pub fn key_text(&self, record: &Record) -> Option<String> {
+        match record.get(&self.pk.name)? {
+            Value::Null => None,
+            v => Some(record_id(Some(v))),
+        }
+    }
+
     /// Coerces a primary key from text (e.g. a URL segment) using the column's type.
     pub fn primary_key(&self, raw: &str) -> Result<Value, DataError> {
         crate::coerce_str(&self.pk.name, &self.pk.data_type, raw)

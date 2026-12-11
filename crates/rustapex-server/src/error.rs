@@ -34,8 +34,21 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("too many requests; try again in {retry_after} seconds")]
     TooManyRequests { retry_after: u64 },
+    /// Submitted page items failed validation (422); nothing was written.
+    #[error("some items are not valid")]
+    ValidationFailed(Vec<ItemError>),
     #[error("internal server error")]
     Internal(#[source] anyhow::Error),
+}
+
+/// One item that failed validation, as sent to the client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ItemError {
+    /// Qualified item name, e.g. `P10_AMOUNT`.
+    pub item: String,
+    /// The failing validation's id, or `invalid_value`.
+    pub validation: String,
+    pub message: String,
 }
 
 impl ApiError {
@@ -59,6 +72,7 @@ impl ApiError {
             Self::CsrfFailed(_) => (StatusCode::FORBIDDEN, "csrf_failed"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
+            Self::ValidationFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -75,6 +89,8 @@ struct ErrorBody<'a> {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     issues: Option<&'a [Issue]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<&'a [ItemError]>,
 }
 
 impl IntoResponse for ApiError {
@@ -88,6 +104,10 @@ impl IntoResponse for ApiError {
             Self::Invalid(issues) => Some(issues.as_slice()),
             _ => None,
         };
+        let items = match &self {
+            Self::ValidationFailed(items) => Some(items.as_slice()),
+            _ => None,
+        };
         let mut response = (
             status,
             Json(Body {
@@ -95,6 +115,7 @@ impl IntoResponse for ApiError {
                     code,
                     message: self.to_string(),
                     issues,
+                    items,
                 },
             }),
         )
@@ -136,6 +157,9 @@ impl From<rustapex_data::DataError> for ApiError {
         match value {
             E::NotAllowed(_) | E::InvalidValue { .. } => Self::BadRequest(value.to_string()),
             E::NotFound => Self::NotFound(value.to_string()),
+            E::Database(rustapex_db::DatabaseError::Constraint { kind, .. }) => Self::Conflict(
+                format!("the change was refused by a {kind} constraint in the database"),
+            ),
             E::Database(
                 rustapex_db::DatabaseError::Unavailable(_) | rustapex_db::DatabaseError::Timeout,
             ) => {

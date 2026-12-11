@@ -94,8 +94,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Generate secrets
         run: |
+          pg_password=$(openssl rand -hex 24)
           {
-            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$pg_password"
+            # Application datasource for the form smoke test (same database, demo table).
+            echo "RUSTAPEX_DB_PRIMARY=postgres://rustapex:$pg_password@postgres:5432/rustapex"
             echo "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin"
             echo "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)"
             echo "RUSTAPEX_BOOTSTRAP_API_TOKEN=rpx_$(openssl rand -hex 32)"
@@ -174,6 +177,30 @@ jobs:
           actors=$(dc exec -T postgres psql -U rustapex -d rustapex -tAc \
             "select string_agg(action || ':' || actor || ':' || (actor_id is not null)::text, ' ' order by created_at) from audit_logs where action in ('role_assign','role_unassign','api_token_create')")
           test "$actors" = "api_token_create:bootstrap:false api_token_create:admin:true role_assign:admin:true role_unassign:admin:true" || { echo "::error::unexpected audit: $actors"; exit 1; }
+          # E04-007/011/012: bind a form, validate, submit with CSRF, audited with the user.
+          dc exec -T postgres psql -U rustapex -d rustapex -v ON_ERROR_STOP=1 -c \
+            "create table smoke_notes (id bigint generated always as identity primary key, title varchar(50) not null, amount numeric(12,2))"
+          form_app='{"schema_version":"1.0","application":{"id":"app_form_demo","name":"Form demo","slug":"form-demo","version":"0.1.0","settings":{"locale":"id-ID"},"security":{"authentication":true}},"datasources":{"primary":{"type":"postgres","connection_secret":"RUSTAPEX_DB_PRIMARY"}},"pages":[{"id":"note","page_number":1,"name":"Note","path":"/","regions":[{"id":"note_form","type":"form","title":"Note","source":{"datasource":"primary","table":"smoke_notes","primary_key":"id"},"items":[{"name":"title","type":"text","source":"title","required":true},{"name":"amount","type":"number","source":"amount","format_mask":"999G999D00"}],"buttons":[{"name":"SAVE","action":"save"}]}],"validations":[{"id":"amount_positive","type":"greater_than","item":"amount","value":0}]}]}'
+          test "$(status "${bearer[@]}" -H 'content-type: application/json' -d "$form_app" $api/applications)" = 201
+          test "$(status "${bearer[@]}" -X POST $api/applications/form-demo/publish)" = 200
+          expect '"validation_rules"' -H "Cookie: $cookie" "$api/runtime/apps/form-demo/page/state?path=/"
+          submit=$api/runtime/apps/form-demo/page/submit
+          bad='{"path":"/","button":"SAVE","items":{"P1_TITLE":"","P1_AMOUNT":"-1,00"}}'
+          good='{"path":"/","button":"SAVE","items":{"P1_TITLE":"Smoke","P1_AMOUNT":"1.234,50"}}'
+          test "$(status -H "Cookie: $cookie" -H 'content-type: application/json' -d "$good" "$submit")" = 403  # no CSRF token
+          invalid=$(curl -sS -H "Cookie: $cookie" -H "x-csrf-token: $csrf" -H 'content-type: application/json' -d "$bad" "$submit")
+          test "$(jq -r '.error.code + ":" + ([.error.items[].item] | sort | join(","))' <<<"$invalid")" = "validation_failed:P1_AMOUNT,P1_TITLE" \
+            || { echo "::error::unexpected validation answer: $invalid"; exit 1; }
+          result=$(curl -fsS -H "Cookie: $cookie" -H "x-csrf-token: $csrf" -H 'content-type: application/json' -d "$good" "$submit")
+          test "$(jq -r .operation <<<"$result")" = create || { echo "::error::unexpected submit result: $result"; exit 1; }
+          test "$(jq -r .items.P1_AMOUNT <<<"$result")" = "1.234,50"
+          stored=$(dc exec -T postgres psql -U rustapex -d rustapex -tAc "select title || ':' || amount from smoke_notes")
+          test "$stored" = "Smoke:1234.50" || { echo "::error::unexpected row: $stored"; exit 1; }
+          record_audit=$(dc exec -T postgres psql -U rustapex -d rustapex -tAc \
+            "select string_agg(action || ':' || actor || ':' || (actor_id is not null)::text, ' ') from audit_logs where object_type = 'record'")
+          test "$record_audit" = "create:admin:true" || { echo "::error::unexpected record audit: $record_audit"; exit 1; }
+          # The runtime UI renders the form bound to the new record.
+          expect 'Smoke' -H "Cookie: $cookie" "http://127.0.0.1:3000/apps/form-demo?key=$(jq -r .key <<<"$result")"
           test "$(status -H "Cookie: $cookie" -X POST http://127.0.0.1:8080/api/v1/auth/logout)" = 403
           test "$(status -H "Cookie: $cookie" -X POST -H 'Origin: https://evil.example' -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 403
           test "$(status -H "Cookie: $cookie" -X POST -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 204

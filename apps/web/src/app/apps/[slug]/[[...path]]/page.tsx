@@ -4,35 +4,82 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { PageRenderer, runtimeHref } from "@/components/renderer/page-renderer";
+import type { FormBinding } from "@/components/renderer/form-region";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import { signOut } from "@/app/login/actions";
-import { ApiError, getAppShell, getRuntimePage, getSession } from "@/lib/api";
+import { ApiError, getAppShell, getPageState, getRuntimePage, getSession } from "@/lib/api";
+import type { Page, Region } from "@/lib/metadata.generated";
+
+import { submitPageAction } from "./actions";
 
 /**
  * Runtime UI: renders any published application page from its metadata.
  * `/apps/{slug}` opens the home page; `/apps/{slug}/a/b` opens the page with path `/a/b`.
+ * A page with a form is bound to a record with `?key=…` (E04-007), or to a new record.
  */
-export default function RuntimePage({ params }: PageProps<"/apps/[slug]/[[...path]]">) {
+export default function RuntimePage({ params, searchParams }: PageProps<"/apps/[slug]/[[...path]]">) {
   return (
     <Suspense fallback={<p className="p-8 text-sm text-slate-500">Loading application…</p>}>
-      <Runtime params={params} />
+      <Runtime params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Runtime({ params }: { params: Promise<{ slug: string; path?: string[] }> }) {
+/** The page's form region with a table source (the server allows at most one). */
+function boundForm(regions: Region[] | undefined): Region | undefined {
+  for (const region of regions ?? []) {
+    if (region.type === "form" && region.source) return region;
+    const nested = boundForm(region.regions);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+/** Binds the page's form (if any) to the record `key`, or to a new record (E04-007). */
+async function bindForm(
+  slug: string,
+  page: Page,
+  locale: string | null,
+  key: string | undefined,
+): Promise<FormBinding | undefined> {
+  const region = boundForm(page.regions);
+  if (!region) return undefined;
+  const state = await getPageState(slug, page.path, key);
+  return {
+    regionId: region.id,
+    // Every server render is a new binding, so the form starts from the server's values.
+    instance: crypto.randomUUID(),
+    key: state.key,
+    items: state.items,
+    rules: state.validation_rules,
+    locale,
+    submit: submitPageAction,
+  };
+}
+
+async function Runtime({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string; path?: string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   // Always render per request: metadata changes on publish, and errors must not be prerendered.
   await connection();
   const { slug, path } = await params;
   const pagePath = path && path.length > 0 ? `/${path.map(decodeURIComponent).join("/")}` : "";
+  const rawKey = (await searchParams).key;
+  const recordKey = typeof rawKey === "string" && rawKey !== "" ? rawKey : undefined;
 
   let shell, current, session;
+  let form: FormBinding | undefined;
   try {
     [shell, current, session] = await Promise.all([
       getAppShell(slug),
       getRuntimePage(slug, pagePath),
       getSession(),
     ]);
+    form = await bindForm(slug, current.page, current.application.settings?.locale ?? null, recordKey);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     if (error instanceof ApiError && error.code === "authentication_required") {
@@ -101,7 +148,7 @@ async function Runtime({ params }: { params: Promise<{ slug: string; path?: stri
         )}
         <main className="flex-1 p-6 lg:p-8">
           <PageRenderer
-            ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page }}
+            ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form }}
           />
         </main>
       </div>

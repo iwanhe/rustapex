@@ -75,6 +75,24 @@ All notable changes to this project are documented here. The format follows
 - Audit rows carry `actor_id`; events `platform_role_grant`, `platform_role_revoke`, `role_assign`,
   `role_unassign`, `roles_sync`, `api_token_create`, `api_token_revoke`.
 
+- Validation engine (E04-012, #12): `required`, `min_length`, `max_length`, `greater_than`,
+  `less_than`, `range`, `pattern` (whole-value match, linear-time `regex`, ≤ 500 characters) and
+  `email`, with exact decimal and date comparison, one error per item and default messages in
+  English and Indonesian (`settings.locale`). The same rules are served to the browser
+  (`validation_rules`) for instant feedback.
+- Format masks for numbers (`999G999D00`, locale separators) and dates (`DD-MON-YYYY`): values are
+  formatted for display and parsed strictly on submit.
+- Item binding (E04-007, #10): `GET /api/v1/runtime/apps/{slug}/page/state?path=&key=` binds a page to
+  a record or to a new record (defaults) and keeps the canonical values server-side per session,
+  application and page. Migration `20261212000001_page_session_state`.
+- Page submit pipeline (E04-011, #11): `POST /api/v1/runtime/apps/{slug}/page/submit` with
+  `{path, button, items}`: button, page and region authorization, refusal of changes to hidden,
+  read-only, display-only or unauthorized items (403, audited), validation (`422 validation_failed`
+  with per-item errors), create / update of changed columns / delete / cancel, audit with the user,
+  redirect to the button's `target_page`. ADR-0013.
+- Runtime forms with a table source are editable in the web app (`?key=` opens a record), validate
+  in the browser and submit through a Server Action with the session's CSRF token.
+
 ### Changed
 
 - Applications with `security.authentication: true` are now served to signed-in users (previously
@@ -87,6 +105,12 @@ All notable changes to this project are documented here. The format follows
   server can trust exactly that proxy.
 - Publishing requires the draft that was verified (checksum match); a draft edited during
   verification is refused with 409.
+- **Breaking:** publish and validate refuse validation parameters that are missing or of the wrong
+  kind (`min > max`, non-numeric limits, patterns that do not compile or use backreferences /
+  look-around), unsupported format masks or masks that do not fit the item type, duplicate button
+  names on a page (previously per region) and more than one form region with a source per page.
+- `pattern` validations match the whole value (previously undefined).
+- A database constraint violation during a data change answers 409 instead of 500.
 
 ### Removed
 

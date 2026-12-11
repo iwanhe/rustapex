@@ -5,11 +5,13 @@
 //! GET /api/v1/runtime/apps/{slug}/page?path=/x    one page definition
 //! GET /api/v1/runtime/apps/{slug}/regions/{region}/rows
 //!     ?page=1&page_size=25&sort=-request_date,amount&filter=department:eq:IT&total=true
+//! GET  /api/v1/runtime/apps/{slug}/page/state?path=/x[&key=42]   (see `form`)
+//! POST /api/v1/runtime/apps/{slug}/page/submit                   (see `form`)
 //! ```
 //!
 //! `rows` serves report regions (read-only, E05-007). Sorting and filtering are limited to the
-//! region's `source.columns`. Writes arrive with the submit pipeline (E04-011), behind sign-in
-//! and CSRF protection.
+//! region's `source.columns`. Writes go through the page submit pipeline in `form` (E04-011,
+//! ADR-0013), behind sign-in and CSRF protection.
 //!
 //! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
 //! (the default) need a signed-in session (E07-003); without one the answer is
@@ -44,6 +46,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{slug}", get(app_shell))
         .route("/apps/{slug}/page", get(page))
         .route("/apps/{slug}/regions/{region}/rows", get(region_rows))
+        .merge(super::form::router())
 }
 
 async fn app_shell(
@@ -82,14 +85,7 @@ async fn page(
 ) -> ApiResult<Json<Value>> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
-    let page = match q.path.as_deref() {
-        None | Some("") => def.home_page(),
-        Some(path) => def.page_by_path(path),
-    }
-    .ok_or_else(|| ApiError::NotFound("page not found".to_owned()))?;
-    if !viewer.may(page.authorization.as_ref()) {
-        return Err(viewer.denied("page"));
-    }
+    let page = open_page(def, q.path.as_deref(), &viewer)?;
     Ok(Json(json!({
         "application": shell(def, &viewer),
         "page": visible_page(page, &viewer),
@@ -215,20 +211,49 @@ fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::Repor
     Ok(req)
 }
 
+/// The page at `path` (the home page when empty), if the viewer may open it.
+pub(super) fn open_page<'a>(
+    def: &'a ApplicationDefinition,
+    path: Option<&str>,
+    viewer: &Viewer,
+) -> ApiResult<&'a Page> {
+    let page = match path {
+        None | Some("") => def.home_page(),
+        Some(path) => def.page_by_path(path),
+    }
+    .ok_or_else(|| ApiError::NotFound("page not found".to_owned()))?;
+    if !viewer.may(page.authorization.as_ref()) {
+        return Err(viewer.denied("page"));
+    }
+    Ok(page)
+}
+
 /// Who is looking at the application: signed in or not, and their roles in it.
 #[derive(Debug, Default)]
-struct Viewer {
-    signed_in: bool,
-    roles: HashSet<String>,
+pub(super) struct Viewer {
+    pub signed_in: bool,
+    pub roles: HashSet<String>,
+    /// Set for signed-in viewers.
+    pub identity: Option<Identity>,
+}
+
+/// The signed-in user, their session and the application, for state and audit.
+#[derive(Debug, Clone)]
+pub(super) struct Identity {
+    pub user_id: uuid::Uuid,
+    pub username: String,
+    pub session_id: uuid::Uuid,
+    pub workspace_id: uuid::Uuid,
+    pub application_id: uuid::Uuid,
 }
 
 impl Viewer {
-    fn may(&self, authorization: Option<&Authorization>) -> bool {
+    pub(super) fn may(&self, authorization: Option<&Authorization>) -> bool {
         allows(&self.roles, authorization)
     }
 
     /// 401 for anonymous viewers (signing in may help), 403 for signed-in ones.
-    fn denied(&self, what: &str) -> ApiError {
+    pub(super) fn denied(&self, what: &str) -> ApiError {
         if self.signed_in {
             ApiError::Forbidden(format!("you do not have a role that allows this {what}"))
         } else {
@@ -240,7 +265,7 @@ impl Viewer {
 }
 
 /// The published version and the viewer (with their roles in this application).
-async fn load(
+pub(super) async fn load(
     state: &AppState,
     slug: &str,
     headers: &HeaderMap,
@@ -256,10 +281,8 @@ async fn load(
         .as_ref()
         .and_then(|s| s.authentication)
         .unwrap_or(true);
-    let user = super::auth::signed_in(state, headers)
-        .await?
-        .map(|(u, _, _)| u);
-    let Some(user) = user else {
+    let signed_in = super::auth::signed_in(state, headers).await?;
+    let Some((user, session, _)) = signed_in else {
         if requires_auth {
             return Err(ApiError::AuthenticationRequired(format!(
                 "sign in to open application `{slug}`"
@@ -278,6 +301,13 @@ async fn load(
         Viewer {
             signed_in: true,
             roles,
+            identity: Some(Identity {
+                user_id: user.id,
+                username: user.username,
+                session_id: session.id,
+                workspace_id: ws,
+                application_id: app_id,
+            }),
         },
     ))
 }
@@ -333,7 +363,7 @@ fn visible_regions(regions: Vec<Region>, viewer: &Viewer) -> Vec<Region> {
 }
 
 /// Whether region `id` and every region enclosing it are allowed for the viewer.
-fn region_visible(page: &Page, id: &str, viewer: &Viewer) -> bool {
+pub(super) fn region_visible(page: &Page, id: &str, viewer: &Viewer) -> bool {
     fn walk(regions: &[Region], id: &str, viewer: &Viewer) -> Option<bool> {
         regions.iter().find_map(|r| {
             let allowed = viewer.may(r.authorization.as_ref());

@@ -3,7 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{ActionStepType, ApplicationDefinition, ButtonAction, Lov, Page, Region};
+use crate::mask::FormatMask;
+use crate::model::{
+    ActionStepType, ApplicationDefinition, ButtonAction, Item, ItemType, Lov, Page, Region,
+    RegionType, Validation, ValidationType,
+};
 use crate::{Issue, IssueKind};
 
 pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
@@ -179,13 +183,43 @@ impl Checker<'_> {
             self.region(region, base);
         }
 
+        // Buttons are submitted by name (E04-011), so a name must identify one button.
+        let mut button_names = HashSet::new();
+        for region in page.all_regions() {
+            for button in &region.buttons {
+                if !button_names.insert(button.name.as_str()) {
+                    self.push(
+                        format!("{base}/regions[{}]/buttons[{}]", region.id, button.name),
+                        format!("duplicate button name `{}` on page", button.name),
+                    );
+                }
+            }
+        }
+
+        // One record per page: the page submit pipeline edits the record of one form region.
+        let forms: Vec<&Region> = page
+            .all_regions()
+            .filter(|r| r.kind == RegionType::Form && r.source.is_some())
+            .collect();
+        for extra in forms.iter().skip(1) {
+            self.push(
+                format!("{base}/regions[{}]", extra.id),
+                format!(
+                    "a page has at most one form region with a source (`{}` is the first)",
+                    forms[0].id
+                ),
+            );
+        }
+
         for (i, validation) in page.validations.iter().enumerate() {
+            let vpath = format!("{base}/validations/{i}");
             if !item_names.contains(validation.item.as_str()) {
                 self.push(
-                    format!("{base}/validations/{i}/item"),
+                    format!("{vpath}/item"),
                     format!("unknown item `{}`", validation.item),
                 );
             }
+            self.validation(validation, &vpath);
         }
 
         for (ai, action) in page.actions.iter().enumerate() {
@@ -279,6 +313,7 @@ impl Checker<'_> {
         }
 
         for item in &region.items {
+            self.format_mask(item, &format!("{rbase}/items[{}]/format_mask", item.name));
             if let Some(Lov::Table { datasource, .. }) = &item.lov
                 && !self.def.datasources.contains_key(datasource)
             {
@@ -289,6 +324,137 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+impl Checker<'_> {
+    /// Parameters each validation type needs at runtime (E04-012).
+    fn validation(&mut self, v: &Validation, vpath: &str) {
+        let value = v.value.as_ref();
+        match v.kind {
+            ValidationType::MinLength | ValidationType::MaxLength => {
+                if value.and_then(length_param).is_none() {
+                    self.push(
+                        format!("{vpath}/value"),
+                        "length validations need a whole number of characters (0 or more)",
+                    );
+                }
+            }
+            ValidationType::GreaterThan | ValidationType::LessThan => {
+                if value.and_then(comparable_param).is_none() {
+                    self.push(
+                        format!("{vpath}/value"),
+                        "comparison validations need a number or a date (YYYY-MM-DD)",
+                    );
+                }
+            }
+            ValidationType::Range => {
+                if let (Some(min), Some(max)) = (v.min, v.max)
+                    && min > max
+                {
+                    self.push(
+                        format!("{vpath}/min"),
+                        "`min` must not be greater than `max`",
+                    );
+                }
+            }
+            ValidationType::Pattern => match value {
+                Some(serde_json::Value::String(p)) => {
+                    if let Err(e) = crate::pattern::compile(p) {
+                        self.push(format!("{vpath}/value"), e);
+                    }
+                }
+                _ => self.push(
+                    format!("{vpath}/value"),
+                    "pattern validations need a regular expression as text",
+                ),
+            },
+            ValidationType::Required | ValidationType::Email => {}
+        }
+    }
+
+    /// Format masks must be supported and fit the item type (E04-007).
+    fn format_mask(&mut self, item: &Item, path: &str) {
+        let Some(text) = &item.format_mask else {
+            return;
+        };
+        let mask = match FormatMask::parse(text) {
+            Ok(m) => m,
+            Err(e) => {
+                self.push(path, e.to_string());
+                return;
+            }
+        };
+        let fits = matches!(
+            (&mask, item.kind),
+            (_, ItemType::DisplayOnly | ItemType::Hidden)
+                | (FormatMask::Number(_), ItemType::Number)
+                | (FormatMask::Date(_), ItemType::Date)
+        );
+        if !fits {
+            self.push(
+                path,
+                format!("a {mask} cannot be used on a `{:?}` item", item.kind),
+            );
+        }
+    }
+}
+
+/// A length parameter: a non-negative whole number (number or digit string).
+#[must_use]
+pub fn length_param(value: &serde_json::Value) -> Option<usize> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().and_then(|n| usize::try_from(n).ok()),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A comparable value of `greater_than`, `less_than` and `range` validations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Comparable {
+    Number(rust_decimal::Decimal),
+    Date(time::Date),
+}
+
+impl Comparable {
+    /// Reads a decimal number (plain or scientific) or a `YYYY-MM-DD` date from text.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Ok(d) = text.parse::<rust_decimal::Decimal>() {
+            return Some(Self::Number(d));
+        }
+        if let Ok(d) = rust_decimal::Decimal::from_scientific(text) {
+            return Some(Self::Number(d));
+        }
+        let date_format = time::macros::format_description!("[year]-[month]-[day]");
+        time::Date::parse(text, date_format).ok().map(Self::Date)
+    }
+
+    /// Reads a JSON number or string.
+    #[must_use]
+    pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        match value {
+            serde_json::Value::Number(n) => Self::parse(&n.to_string()),
+            serde_json::Value::String(s) => Self::parse(s),
+            _ => None,
+        }
+    }
+
+    /// The same kind of value (both numbers or both dates) can be compared.
+    #[must_use]
+    pub fn same_kind(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Number(_), Self::Number(_)) | (Self::Date(_), Self::Date(_))
+        )
+    }
+}
+
+/// A comparison parameter: a decimal number or a `YYYY-MM-DD` date.
+#[must_use]
+pub fn comparable_param(value: &serde_json::Value) -> Option<Comparable> {
+    Comparable::from_json(value)
 }
 
 fn collect_unknown(

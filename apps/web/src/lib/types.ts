@@ -1,5 +1,7 @@
 /** Response shapes of the RustAPEX platform and runtime APIs. */
 
+import type { ClientRule } from "./validation";
+
 export type ApplicationStatus = "draft" | "published" | "archived";
 export type VersionStatus = "draft" | "published" | "superseded";
 
@@ -45,6 +47,7 @@ export interface AppShell {
   version: string;
   description: string | null;
   home_path: string | null;
+  settings?: { theme?: string; timezone?: string; locale?: string } | null;
   navigation: { type: "side_menu" | "top_menu" | "none" | null; items: NavigationEntry[] } | null;
 }
 
@@ -54,3 +57,31 @@ export interface RuntimePageEntry {
   path: string;
   page_number: number;
 }
+
+/** Item values by qualified name (`P10_AMOUNT`), formatted for display. */
+export type ItemValues = Record<string, string | number | boolean | null>;
+
+/** `GET …/page/state`: the page bound to a record (`key`) or to a new record. */
+export interface PageState {
+  key: string | null;
+  items: ItemValues;
+  validation_rules: ClientRule[];
+  revision: number;
+}
+
+export interface ItemError {
+  item: string;
+  validation: string;
+  message: string;
+}
+
+/** Outcome of a page submit, as returned by the server action to the form. */
+export type SubmitOutcome =
+  | {
+      ok: true;
+      operation: "create" | "update" | "delete" | "cancel" | "none";
+      key: string | null;
+      items: ItemValues | null;
+      redirect: string | null;
+    }
+  | { ok: false; errors: ItemError[]; message: string };

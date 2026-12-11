@@ -4,7 +4,15 @@ import { cookies, headers } from "next/headers";
 
 import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-shared";
 import type { Page } from "./metadata.generated";
-import type { AppShell, ApplicationSummary, RuntimePageEntry, VersionInfo } from "./types";
+import type {
+  AppShell,
+  ApplicationSummary,
+  ItemError,
+  PageState,
+  RuntimePageEntry,
+  SubmitOutcome,
+  VersionInfo,
+} from "./types";
 
 /**
  * Server-side client for the RustAPEX Rust server.
@@ -76,9 +84,17 @@ async function send(path: string, init: RequestInit2 = {}): Promise<Response> {
 }
 
 async function failure(res: Response): Promise<ApiError> {
-  const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  return failureFrom(res, (await res.json().catch(() => null)) as ErrorBody | null);
+}
+
+interface ErrorBody {
+  error?: { code?: string; message?: string; items?: ItemError[] };
+}
+
+function failureFrom(res: Response, body: ErrorBody | null): ApiError {
   return new ApiError(res.status, body?.error?.code ?? "error", body?.error?.message ?? res.statusText);
 }
+
 
 async function request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
   const res = await send(path, init);
@@ -116,6 +132,45 @@ export async function getRuntimePage(
   path: string,
 ): Promise<{ application: AppShell; page: Page; revision: number; checksum: string }> {
   return request(`/api/v1/runtime/apps/${enc(slug)}/page?path=${enc(path)}`, { session: true });
+}
+
+/**
+ * Binds a page to a record (`key`) or to a new record and reads its item values (E04-007).
+ * The server keeps the binding in the session; the browser never sends the key back.
+ */
+export async function getPageState(slug: string, path: string, key?: string): Promise<PageState> {
+  const query = new URLSearchParams({ path });
+  if (key) query.set("key", key);
+  return request(`/api/v1/runtime/apps/${enc(slug)}/page/state?${query.toString()}`, { session: true });
+}
+
+/**
+ * Submits a page with a button (E04-011). Validation failures come back as item errors;
+ * any other failure throws an {@link ApiError}.
+ */
+export async function submitPage(
+  slug: string,
+  csrfToken: string,
+  body: { path: string; button: string; items: Record<string, unknown> },
+): Promise<SubmitOutcome> {
+  const res = await send(`/api/v1/runtime/apps/${enc(slug)}/page/submit`, {
+    method: "POST",
+    session: true,
+    body,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  const json = (await res.json().catch(() => null)) as (ErrorBody & Record<string, unknown>) | null;
+  if (res.status === 422 && json?.error?.code === "validation_failed") {
+    return { ok: false, errors: json.error.items ?? [], message: json.error.message ?? "Some items are not valid." };
+  }
+  if (!res.ok || json === null) throw failureFrom(res, json);
+  return {
+    ok: true,
+    operation: json.operation as Extract<SubmitOutcome, { ok: true }>["operation"],
+    key: (json.key as string | null) ?? null,
+    items: (json.items as Extract<SubmitOutcome, { ok: true }>["items"]) ?? null,
+    redirect: (json.redirect as string | null) ?? null,
+  };
 }
 
 // --- sign-in (E07-003) -----------------------------------------------------------------

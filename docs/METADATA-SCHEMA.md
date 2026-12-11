@@ -123,16 +123,28 @@ arrive in schema **1.1** together with SQL validation and allowlisting.
 | `source` | column name |
 | `default` | string, number, boolean or null |
 | `required`, `read_only`, `hidden` | booleans |
-| `format_mask` | e.g. `999G999G990` |
+| `format_mask` | number (`999G999D00`, `9,990.00`, `FM` prefix) or date (`DD-MON-YYYY`, `DD/MM/YYYY HH24:MI`) mask; see below |
 | `css_class` | letters, digits, `_`, `-`, spaces only |
 | `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}` |
 | `authorization` | roles |
 
 ### Buttons
 
-`name` (`UPPER_SNAKE`, unique per region), `label`, `action` (save, submit, delete, cancel,
-navigate), `target_page` (required for `navigate`), `style` (primary, secondary, danger),
-`authorization`.
+`name` (`UPPER_SNAKE`, unique **per page**), `label`, `action` (save, submit, delete, cancel,
+navigate), `target_page` (required for `navigate`; for the other actions the page to open after a
+successful submit), `style` (primary, secondary, danger), `authorization`. Buttons other than
+`navigate` act on the page's form region with a source; a page has at most one such region.
+
+### Format masks
+
+Masks apply at the edge only: values are stored and validated canonically (`1234567.50`,
+`2026-12-11`), formatted for display and parsed strictly on submit.
+
+- Numbers: `9` digit, `0` digit shown as leading zero, `G` group and `D` decimal separator from the
+  application `settings.locale` (`id-ID` → `1.234.567,50`, `en-US` → `1,234,567.50`), literal `,`
+  and `.`, optional `FM` prefix. Only on `number`, `display_only` and `hidden` items.
+- Dates: `YYYY`, `MM`, `MON`, `DD`, `HH24`, `MI`, `SS` separated by `-`, `/`, `.`, `:`, `,` or
+  spaces. Only on `date`, `display_only` and `hidden` items.
 
 ### Validations
 
@@ -144,7 +156,18 @@ validations:
 ```
 
 Types: required, min_length, max_length, greater_than, less_than, range, pattern, email. `item`
-must exist on the page.
+must exist on the page. Validations run on the server on every submit and again in the browser for
+instant feedback ([ADR-0013](adr/0013-page-submit-pipeline.md)):
+
+- Only `required` fires on an empty value (null, missing or blank text; `false` for checkboxes);
+  the other rules skip empty values.
+- `min_length`/`max_length`: `value` is a whole number of Unicode characters.
+- `greater_than`/`less_than` (strict) and `range` (`min`, `max`, inclusive): numbers compare as
+  exact decimals, dates (`YYYY-MM-DD`) as dates; `min` must not be greater than `max`.
+- `pattern`: `value` is a regular expression that must match the **whole** value. It uses the
+  linear-time Rust `regex` syntax (no backreferences or look-around), at most 500 characters.
+- `email`: a pragmatic `local@domain.tld` check.
+- `message` is optional; the default message follows `settings.locale` (English, Indonesian).
 
 ### Dynamic actions
 
@@ -167,8 +190,11 @@ alert, execute_query. Steps that act on something must have a `target`.
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
 2. **Schema** — every structural error is reported with its JSON pointer.
 3. **Semantic** — duplicate page ids/numbers/paths, duplicate region ids (application-wide), duplicate
-   item names (per page) and button names (per region); unknown pages, datasources, items, regions
-   and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers.
+   item names and button names (per page); unknown pages, datasources, items, regions
+   and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers;
+   more than one form region with a source per page; validation parameters that are missing, not
+   a number or date, `min > max`, or a pattern that does not compile; format masks that are not
+   supported or do not fit the item type.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
