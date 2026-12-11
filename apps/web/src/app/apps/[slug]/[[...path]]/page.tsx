@@ -1,21 +1,26 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
-import { PageRenderer, runtimeHref } from "@/components/renderer/page-renderer";
+import { PageRenderer, runtimeHref, type ReportView } from "@/components/renderer/page-renderer";
 import type { FormBinding } from "@/components/renderer/form-region";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import { signOut } from "@/app/login/actions";
-import { ApiError, getAppShell, getPageState, getRuntimePage, getSession } from "@/lib/api";
+import { ApiError, getAppShell, getPageState, getRegionRows, getRuntimePage, getSession } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
+import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
 
-import { submitPageAction } from "./actions";
+import { searchLovAction, submitPageAction } from "./actions";
 
 /**
  * Runtime UI: renders any published application page from its metadata.
  * `/apps/{slug}` opens the home page; `/apps/{slug}/a/b` opens the page with path `/a/b`.
  * A page with a form is bound to a record with `?key=…` (E04-007), or to a new record.
+ * Report regions load their rows here, with page, sort and search from the URL (E06-009).
+ * Missing apps and pages, sign-in and access are answered with real status codes by the
+ * proxy before this page streams (E04-009); the checks here cover the rest.
  */
 export default function RuntimePage({ params, searchParams }: PageProps<"/apps/[slug]/[[...path]]">) {
   return (
@@ -52,9 +57,40 @@ async function bindForm(
     key: state.key,
     items: state.items,
     rules: state.validation_rules,
+    lovs: state.lovs ?? {},
     locale,
     submit: submitPageAction,
+    searchLov: searchLovAction,
   };
+}
+
+/** Report regions with a table source, nested ones included. */
+function reportRegions(regions: Region[] | undefined): Region[] {
+  return (regions ?? []).flatMap((region) => [
+    ...((region.type === "report" || region.type === "interactive_report") && region.source ? [region] : []),
+    ...reportRegions(region.regions),
+  ]);
+}
+
+/** Loads each report's rows; a report that fails shows its own message, not the whole page. */
+async function loadReports(slug: string, page: Page, search: SearchParams): Promise<Record<string, ReportView>> {
+  const params = plainParams(search);
+  const views = await Promise.all(
+    reportRegions(page.regions).map(async (region): Promise<[string, ReportView]> => {
+      const query = reportQuery(region.id, search);
+      try {
+        return [region.id, { query, params, rows: await getRegionRows(slug, region.id, query) }];
+      } catch (error) {
+        // Sign-in and access failures stop the page; anything else stays in the region.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
+        const message =
+          error instanceof ApiError && error.status === 400 ? error.message : "The rows could not be loaded.";
+        if (!(error instanceof ApiError && error.status === 400)) console.error("report rows failed", region.id, error);
+        return [region.id, { query, params, error: message }];
+      }
+    }),
+  );
+  return Object.fromEntries(views);
 }
 
 async function Runtime({
@@ -68,18 +104,23 @@ async function Runtime({
   await connection();
   const { slug, path } = await params;
   const pagePath = path && path.length > 0 ? `/${path.map(decodeURIComponent).join("/")}` : "";
-  const rawKey = (await searchParams).key;
+  const search = await searchParams;
+  const rawKey = search.key;
   const recordKey = typeof rawKey === "string" && rawKey !== "" ? rawKey : undefined;
 
   let shell, current, session;
   let form: FormBinding | undefined;
+  let reports: Record<string, ReportView> | undefined;
   try {
     [shell, current, session] = await Promise.all([
       getAppShell(slug),
       getRuntimePage(slug, pagePath),
       getSession(),
     ]);
-    form = await bindForm(slug, current.page, current.application.settings?.locale ?? null, recordKey);
+    [form, reports] = await Promise.all([
+      bindForm(slug, current.page, current.application.settings?.locale ?? null, recordKey),
+      loadReports(slug, current.page, search),
+    ]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     if (error instanceof ApiError && error.code === "authentication_required") {
@@ -87,9 +128,10 @@ async function Runtime({
       const here = `/apps/${encodeURIComponent(slug)}${pagePath.split("/").map(encodeURIComponent).join("/")}`;
       redirect(`/login?${new URLSearchParams({ next: here }).toString()}`);
     }
+    if (!(error instanceof ApiError)) console.error("runtime page failed", error);
     return (
       <div className="p-8">
-        <ErrorPanel error={error} />
+        <ErrorPanel error={error} requestId={(await headers()).get("x-request-id")} />
       </div>
     );
   }
@@ -148,7 +190,7 @@ async function Runtime({
         )}
         <main className="flex-1 p-6 lg:p-8">
           <PageRenderer
-            ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form }}
+            ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports }}
           />
         </main>
       </div>

@@ -92,6 +92,22 @@ All notable changes to this project are documented here. The format follows
   redirect to the button's `target_page`. ADR-0013.
 - Runtime forms with a table source are editable in the web app (`?key=` opens a record), validate
   in the browser and submit through a Server Action with the session's CSRF token.
+- Report regions with data (E06-009, #16): rows with paging, column sorting and a search across the
+  returned columns, state in the page URL (`{region}_page`, `{region}_sort`, `{region}_q`); report
+  rows API takes `q` and returns row `keys` for regions with a `row_link`. ADR-0014.
+- Metadata: `row_link: {page, label}` on report regions opens a row's record in a form page
+  (`?key=`); publish checks the target page has a form region with a source.
+- Table LOVs (E06-012, #17): `rustapex_data::LovAccess` (bounded, ordered by label, literal search),
+  `lovs` in the page state (with the current value's label), `GET …/page/lov?path&item&search&limit`
+  for long lists, a search box on long select/LOV items, and submit refuses values that are not in
+  the item's table or static list (`422`, validation `lov`).
+- Forms (E06-008, #15): delete is offered only for an existing record; required items carry
+  `aria-required`.
+- Runtime status codes (E04-009, #13): the web app's proxy checks every runtime document with
+  `GET /api/v1/runtime/apps/{slug}/access?path=` before it streams and answers 404, 401 (with a
+  sign-in link), 403, 500 and 503 with real status codes and a status page showing the request id.
+  Runtime responses carry `x-request-id`, shared with the Rust server's logs; in-page error panels
+  show it too.
 
 ### Changed
 
@@ -111,6 +127,10 @@ All notable changes to this project are documented here. The format follows
   names on a page (previously per region) and more than one form region with a source per page.
 - `pattern` validations match the whole value (previously undefined).
 - A database constraint violation during a data change answers 409 instead of 500.
+- **Breaking:** submitting a select or LOV item with a value that is not in its list is refused
+  (`422`, validation `lov`); previously any value the column accepted was saved.
+- Runtime documents for a missing app or page now answer 404, and protected apps 401 for anonymous
+  visitors (previously 200 with an in-page message or a redirect from inside the stream).
 
 ### Removed
 

@@ -113,6 +113,23 @@ source:
 SQL text sources (`type: sql` with an explicit dialect) and the cross-database `query_builder`
 arrive in schema **1.1** together with SQL validation and allowlisting.
 
+`row_link` (report and interactive report regions only) links every row to a page that has a form
+region with a source; the row's primary key opens the record there as `?key=`
+([ADR-0014](adr/0014-runtime-data-regions-lov-status-pages.md)):
+
+```yaml
+- id: request_report
+  type: interactive_report
+  source: { datasource: primary, table: purchase_requests, primary_key: id, columns: [request_number, amount] }
+  row_link:
+    page: request_form   # page id; must have a form region with a source
+    label: Open          # optional, default "Edit"
+```
+
+At runtime a report shows its rows with paging, column sorting (source columns only) and a search
+across the returned columns; the state lives in the page URL as `{region}_page`, `{region}_sort`
+and `{region}_q`.
+
 ### Items
 
 | Field | Notes |
@@ -125,7 +142,7 @@ arrive in schema **1.1** together with SQL validation and allowlisting.
 | `required`, `read_only`, `hidden` | booleans |
 | `format_mask` | number (`999G999D00`, `9,990.00`, `FM` prefix) or date (`DD-MON-YYYY`, `DD/MM/YYYY HH24:MI`) mask; see below |
 | `css_class` | letters, digits, `_`, `-`, spaces only |
-| `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}` |
+| `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}`. Table lists are loaded in pages of up to 100 entries ordered by label, with a server search for longer lists; a submitted value must be in the list (validation `lov`, ADR-0014) |
 | `authorization` | roles |
 
 ### Buttons
@@ -192,7 +209,8 @@ alert, execute_query. Steps that act on something must have a `target`.
 3. **Semantic** — duplicate page ids/numbers/paths, duplicate region ids (application-wide), duplicate
    item names and button names (per page); unknown pages, datasources, items, regions
    and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers;
-   more than one form region with a source per page; validation parameters that are missing, not
+   more than one form region with a source per page; row links on regions that are not reports or
+   whose page has no form region with a source; validation parameters that are missing, not
    a number or date, `min > max`, or a pattern that does not compile; format masks that are not
    supported or do not fit the item type.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same

@@ -109,6 +109,120 @@ describe("PageRenderer", () => {
     expect(screen.getByRole("columnheader", { name: "Amount" })).toBeDefined();
   });
 
+  it("renders report rows with sorting, paging, search and row links", () => {
+    const report: Region = {
+      id: "orders",
+      type: "interactive_report",
+      title: "Orders",
+      source: { datasource: "primary", table: "orders", columns: ["order_number", "customer", "paid"] },
+      row_link: { page: "edit" },
+    };
+    const p = page([report]);
+    render(
+      <PageRenderer
+        ctx={{
+          ...ctxFor(p),
+          pagePaths: { home: "/", edit: "/orders/edit" },
+          reports: {
+            orders: {
+              query: { page: 2, sort: "-customer", q: "bu" },
+              params: { orders_page: "2", orders_sort: "-customer", orders_q: "bu" },
+              rows: {
+                columns: ["order_number", "customer", "paid"],
+                rows: [
+                  ["SO-003", "Budi", true],
+                  ["SO-004", null, false],
+                ],
+                keys: ["3", "4"],
+                page: 2,
+                page_size: 2,
+                has_more: true,
+                total: 5,
+              },
+            },
+          },
+        }}
+      />,
+    );
+    const cells = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+    expect(cells).toEqual([
+      ["SO-003", "Budi", "Yes", "Edit"],
+      ["SO-004", "—", "No", "Edit"],
+    ]);
+    expect(screen.getByRole("link", { name: "Edit SO-003" }).getAttribute("href")).toBe("/apps/demo/orders/edit?key=3");
+    const customer = screen.getByRole("columnheader", { name: /Customer/ });
+    expect(customer.getAttribute("aria-sort")).toBe("descending");
+    expect(within(customer).getByRole("link").getAttribute("href")).toBe(
+      "/apps/demo?orders_sort=customer&orders_q=bu",
+    );
+    expect(screen.getByText("Rows 3–4 of 5")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Previous" }).getAttribute("href")).toBe(
+      "/apps/demo?orders_sort=-customer&orders_q=bu",
+    );
+    expect(screen.getByRole("link", { name: "Next" }).getAttribute("href")).toBe(
+      "/apps/demo?orders_page=3&orders_sort=-customer&orders_q=bu",
+    );
+    const search = screen.getByRole("searchbox", { name: "Search Orders" }) as HTMLInputElement;
+    expect(search.name).toBe("orders_q");
+    expect(search.defaultValue).toBe("bu");
+  });
+
+  it("explains an empty search and a report that could not load", () => {
+    const report: Region = {
+      id: "orders",
+      type: "report",
+      source: { datasource: "primary", table: "orders", columns: ["order_number"] },
+    };
+    render(
+      <PageRenderer
+        ctx={{
+          ...ctxFor(page([report])),
+          reports: {
+            orders: {
+              query: { q: "<b>zzz</b>" },
+              params: {},
+              rows: { columns: ["order_number"], rows: [], page: 1, page_size: 25, has_more: false, total: 0 },
+            },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("No rows match “<b>zzz</b>”.")).toBeDefined();
+    expect(screen.queryByRole("navigation", { name: /pages/ })).toBeNull();
+    cleanup();
+
+    render(
+      <PageRenderer
+        ctx={{ ...ctxFor(page([report])), reports: { orders: { query: {}, params: {}, error: "The datasource is unavailable." } } }}
+      />,
+    );
+    expect(screen.getByRole("alert").textContent).toBe("The datasource is unavailable.");
+  });
+
+  it("gives no row link when the target page is not in the app", () => {
+    const report: Region = {
+      id: "orders",
+      type: "report",
+      source: { datasource: "primary", table: "orders", columns: ["order_number"] },
+      row_link: { page: "missing" },
+    };
+    render(
+      <PageRenderer
+        ctx={{
+          ...ctxFor(page([report])),
+          reports: {
+            orders: {
+              query: {},
+              params: {},
+              rows: { columns: ["order_number"], rows: [["SO-1"]], keys: ["1"], page: 1, page_size: 25, has_more: false },
+            },
+          },
+        }}
+      />,
+    );
+    expect(screen.queryByRole("link", { name: /Edit/ })).toBeNull();
+  });
+
   it("links navigate buttons to the target page and disables pending actions", () => {
     const p = page([
       {

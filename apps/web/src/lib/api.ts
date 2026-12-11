@@ -8,7 +8,9 @@ import type {
   AppShell,
   ApplicationSummary,
   ItemError,
+  LovPage,
   PageState,
+  ReportRows,
   RuntimePageEntry,
   SubmitOutcome,
   VersionInfo,
@@ -29,6 +31,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The server's `x-request-id` for the failed call, for support. */
+    readonly requestId: string | null = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -47,6 +51,9 @@ async function forwardedHeaders(withSession: boolean): Promise<Record<string, st
   if (forwardedFor) out["x-forwarded-for"] = forwardedFor;
   const userAgent = incoming.get("user-agent");
   if (userAgent) out["user-agent"] = userAgent;
+  // Set by the proxy for runtime pages, so server logs and the error page share one id.
+  const requestId = incoming.get("x-request-id");
+  if (requestId && /^[0-9a-f-]{36}$/.test(requestId)) out["x-request-id"] = requestId;
   if (withSession) {
     const token = (await cookies()).get(SESSION_COOKIE)?.value;
     if (token && /^[0-9a-f]{64}$/.test(token)) out.cookie = `${SESSION_COOKIE}=${token}`;
@@ -79,7 +86,12 @@ async function send(path: string, init: RequestInit2 = {}): Promise<Response> {
       redirect: "manual",
     });
   } catch {
-    throw new ApiError(502, "server_unreachable", `RustAPEX server is not reachable at ${baseUrl()}`);
+    throw new ApiError(
+      502,
+      "server_unreachable",
+      `RustAPEX server is not reachable at ${baseUrl()}`,
+      headers["x-request-id"] ?? null,
+    );
   }
 }
 
@@ -92,9 +104,13 @@ interface ErrorBody {
 }
 
 function failureFrom(res: Response, body: ErrorBody | null): ApiError {
-  return new ApiError(res.status, body?.error?.code ?? "error", body?.error?.message ?? res.statusText);
+  return new ApiError(
+    res.status,
+    body?.error?.code ?? "error",
+    body?.error?.message ?? res.statusText,
+    res.headers.get("x-request-id"),
+  );
 }
-
 
 async function request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
   const res = await send(path, init);
@@ -142,6 +158,31 @@ export async function getPageState(slug: string, path: string, key?: string): Pr
   const query = new URLSearchParams({ path });
   if (key) query.set("key", key);
   return request(`/api/v1/runtime/apps/${enc(slug)}/page/state?${query.toString()}`, { session: true });
+}
+
+/** Report view parameters from the page URL (E06-009). */
+export interface ReportQuery {
+  page?: number;
+  sort?: string;
+  q?: string;
+}
+
+/** One page of a report region's rows, with the total row count. */
+export async function getRegionRows(slug: string, regionId: string, query: ReportQuery): Promise<ReportRows> {
+  const params = new URLSearchParams({ total: "true" });
+  if (query.page && query.page > 1) params.set("page", String(query.page));
+  if (query.sort) params.set("sort", query.sort);
+  if (query.q) params.set("q", query.q);
+  return request(`/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/rows?${params.toString()}`, {
+    session: true,
+  });
+}
+
+/** Searches the list of values of a page item (`P2_DEPARTMENT_ID`) by label (E06-012). */
+export async function getLov(slug: string, path: string, item: string, search: string): Promise<LovPage> {
+  const params = new URLSearchParams({ path, item });
+  if (search) params.set("search", search);
+  return request(`/api/v1/runtime/apps/${enc(slug)}/page/lov?${params.toString()}`, { session: true });
 }
 
 /**

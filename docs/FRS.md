@@ -44,9 +44,9 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 |---|---|---|---|
 | Container | Layout container | P0 | ✅ |
 | Region | Component grouping / static text | P0 | ✅ |
-| Form | Data entry | P0 | ✅ bound to a record (`?key=`), editable, validated, saved (E04-007/011/012, [ADR-0013](adr/0013-page-submit-pipeline.md)) |
-| Table / Report | Data display | P0 | ◐ structure rendered, data in Phase 1 |
-| Interactive Report | Search/filter/sort | P0 | ◐ structure rendered |
+| Form | Data entry | P0 | ✅ bound to a record (`?key=`), editable, validated, created/updated/deleted (E04-007/011/012, E06-008, [ADR-0013](adr/0013-page-submit-pipeline.md)) |
+| Table / Report | Data display | P0 | ✅ rows with paging, sorting, search and row links to a form page (E06-009, [ADR-0014](adr/0014-runtime-data-regions-lov-status-pages.md)) |
+| Interactive Report | Search/filter/sort | P0 | ◐ as Report (search across columns, sort, paging); per-column filters, saved views later |
 | Breadcrumb | Navigation | P0 | ✅ |
 | Button | Action | P0 | ✅ navigate, save, submit, delete, cancel; authorized server-side on submit (E04-011). `save` and `submit` behave the same until workflow (Phase 3) |
 | Alert | Notification | P0 | ✅ |
@@ -66,7 +66,7 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 | Select | P0 | ✅ | | JSON | P2 | ☐ |
 | Hidden | P0 | ✅ | | | | |
 | Display only | P0 | ✅ | | | | |
-| LOV | P0 | ◐ static; table LOV data later in Phase 1 | | | | |
+| LOV | P0 | ✅ static and table lists, server search for long lists, submitted values checked (E06-012) | | | | |
 
 Item properties: name, label, type, source, default, required, read-only, hidden, format mask,
 validation, LOV, value binding, authorization, CSS class, help text. Items are addressed in
@@ -110,7 +110,8 @@ actions:
 
 Types: required, min/max length, greater/less than, range, pattern, email (schema 1.0); unique,
 SQL-based, custom server-side, cross-field and business rules follow. **Status:** declared and
-reference-checked ✅, executed ☐ (Phase 1).
+reference-checked ✅, enforced on submit ✅ and repeated in the browser ✅ (E04-012); list membership
+for select/LOV items ✅ (E06-012).
 
 ## 8. Authentication & authorization (FR-SEC)
 
@@ -175,9 +176,9 @@ Performance targets must be measured with benchmarks, not claimed.
 | E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning (P0); release pipeline, SBOM (P1) | ✅ P0 done |
 | E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
 | E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done |
-| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012) |
+| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012); status pages 401/403/404/5xx with request id ✅ (E04-009) |
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
-| E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ render only |
+| E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
 | E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
@@ -190,7 +191,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) |
 | AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
 | AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ✅ runtime forms (E04-007/011/012) |
-| AC-04 | Report with pagination, sorting, filtering, authorization | ☐ Phase 1 |
+| AC-04 | Report with pagination, sorting, filtering, authorization | ✅ runtime reports (E06-009); no rows for unauthorized viewers |
 | AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ✅ redirect, session, logout (E07-003/004); role-based access (E07-005/006) |
 | AC-06 | Export/import: readable, version-controllable, equivalent on import, IDs consistent, validated first | ✅ (checksum-equal round trip) |
 | AC-07 | Publish: immutable published version, runtime uses it, drafts do not affect runtime, rollback | ✅ (DB-enforced immutability) |

@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition, type ReactNode, type SelectHTMLAttributes } from "react";
 
 import { isNumberMask, parseMaskedNumber } from "@/lib/format-mask";
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
-import type { ItemValues, SubmitOutcome } from "@/lib/types";
+import type { ItemValues, LovEntry, LovPage, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
 import { validate, type ClientRule, type ItemValue } from "@/lib/validation";
 
 /** The page state a form region is bound to (from `GET …/page/state`). */
@@ -19,9 +19,13 @@ export interface FormBinding {
   key: string | null;
   items: ItemValues;
   rules: ClientRule[];
+  /** First entries of each table-LOV item, by qualified name (E06-012). */
+  lovs: Record<string, LovPage>;
   locale: string | null;
   /** Server Action that submits the page. */
   submit: (slug: string, path: string, button: string, items: ItemValues) => Promise<SubmitOutcome>;
+  /** Server Action that searches an item's list of values by label. */
+  searchLov: (slug: string, path: string, item: string, search: string) => Promise<LovSearchOutcome>;
 }
 
 interface Props {
@@ -165,12 +169,21 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
               value={values[name] ?? null}
               error={errors[name]}
               disabled={pending}
+              lov={binding.lovs[name]}
+              onSearch={(search) => binding.searchLov(appSlug, page.path, name, search)}
               onChange={(v) => setValue(name, v)}
             />
           );
         })}
       </div>
-      <FormButtons region={region} appSlug={appSlug} pagePaths={pagePaths} pending={pending} onRun={run} />
+      <FormButtons
+        region={region}
+        appSlug={appSlug}
+        pagePaths={pagePaths}
+        pending={pending}
+        bound={binding.key !== null}
+        onRun={run}
+      />
     </form>
   );
 }
@@ -181,6 +194,8 @@ function Field({
   value,
   error,
   disabled,
+  lov,
+  onSearch,
   onChange,
 }: {
   item: Item;
@@ -188,6 +203,9 @@ function Field({
   value: ItemValue;
   error?: string;
   disabled: boolean;
+  /** Table-LOV entries from the page state; static lists come from the metadata. */
+  lov?: LovPage;
+  onSearch: (search: string) => Promise<LovSearchOutcome>;
   onChange: (value: ItemValue) => void;
 }) {
   const label = item.label ?? humanize(item.name);
@@ -200,6 +218,7 @@ function Field({
     // `readOnly` has no effect on selects and checkboxes.
     disabled: disabled || (readOnly && ["checkbox", "select", "lov"].includes(item.type)),
     "aria-invalid": error ? true : undefined,
+    "aria-required": item.required && !readOnly ? true : undefined,
     "aria-describedby": describedBy || undefined,
     className: `w-full rounded-md border px-3 py-2 text-sm ${
       error ? "border-rose-400" : "border-slate-300"
@@ -226,18 +245,20 @@ function Field({
       break;
     case "select":
     case "lov": {
-      const options = item.lov && "static" in item.lov ? item.lov.static : [];
-      const known = options.some((o) => String(o.value) === text);
+      const initial: LovPage =
+        item.lov && "static" in item.lov
+          ? { entries: item.lov.static, has_more: false }
+          : (lov ?? { entries: [], has_more: false });
       control = (
-        <select {...common} value={text} onChange={(e) => onChange(e.target.value)}>
-          <option value="">—</option>
-          {!known && text !== "" && <option value={text}>{text}</option>}
-          {options.map((entry) => (
-            <option key={String(entry.value)} value={String(entry.value)}>
-              {entry.label}
-            </option>
-          ))}
-        </select>
+        <ListControl
+          common={common}
+          label={label}
+          text={text}
+          initial={initial}
+          searchable={!readOnly && initial.has_more}
+          onSearch={onSearch}
+          onChange={onChange}
+        />
       );
       break;
     }
@@ -287,6 +308,111 @@ function Field({
   );
 }
 
+/**
+ * A select whose options come from a static or table list of values. A long table list
+ * (`has_more`) gets a search box that asks the server for matching labels; the selected
+ * entry always stays in the options.
+ */
+function ListControl({
+  common,
+  label,
+  text,
+  initial,
+  searchable,
+  onSearch,
+  onChange,
+}: {
+  common: SelectHTMLAttributes<HTMLSelectElement> & { id: string };
+  label: string;
+  text: string;
+  initial: LovPage;
+  searchable: boolean;
+  onSearch: (search: string) => Promise<LovSearchOutcome>;
+  onChange: (value: ItemValue) => void;
+}) {
+  const [list, setList] = useState<LovPage>(initial);
+  const [selected, setSelected] = useState<LovEntry | undefined>(() =>
+    initial.entries.find((o) => String(o.value) === text),
+  );
+  const [search, setSearch] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [searching, startSearch] = useTransition();
+  const known = list.entries.some((o) => String(o.value) === text);
+  // The current value keeps its label when a search no longer lists it.
+  const current = !known && text !== "" ? (selected ?? { value: text, label: text }) : undefined;
+
+  const runSearch = () =>
+    startSearch(async () => {
+      const outcome = await onSearch(search);
+      if (!outcome.ok) {
+        setMessage(outcome.message);
+        return;
+      }
+      setList(outcome.lov);
+      setMessage(
+        outcome.lov.entries.length === 0
+          ? "No matches."
+          : outcome.lov.has_more
+            ? `Showing the first ${outcome.lov.entries.length} matches. Type more to narrow the list.`
+            : `${outcome.lov.entries.length} matches.`,
+      );
+    });
+
+  return (
+    <div className="flex flex-col gap-2">
+      {searchable && (
+        <div className="flex gap-2">
+          <input
+            type="search"
+            aria-label={`Search ${label}`}
+            aria-controls={common.id}
+            value={search}
+            maxLength={200}
+            disabled={common.disabled || searching}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                runSearch();
+              }
+            }}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
+          />
+          <button
+            type="button"
+            onClick={runSearch}
+            disabled={common.disabled || searching}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50"
+          >
+            Search
+          </button>
+        </div>
+      )}
+      <select
+        {...common}
+        value={text}
+        onChange={(e) => {
+          setSelected(list.entries.find((o) => String(o.value) === e.target.value));
+          onChange(e.target.value);
+        }}
+      >
+        <option value="">—</option>
+        {current && <option value={text}>{current.label}</option>}
+        {list.entries.map((entry) => (
+          <option key={String(entry.value)} value={String(entry.value)}>
+            {entry.label}
+          </option>
+        ))}
+      </select>
+      {message && (
+        <p role="status" className="text-xs text-slate-500">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const buttonStyles: Record<NonNullable<Button["style"]>, string> = {
   primary: "bg-slate-900 text-white hover:bg-slate-700",
   secondary: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
@@ -298,12 +424,15 @@ function FormButtons({
   appSlug,
   pagePaths,
   pending,
+  bound,
   onRun,
 }: {
   region: Region;
   appSlug: string;
   pagePaths: Record<string, string>;
   pending: boolean;
+  /** Whether the form shows an existing record; a new record has nothing to delete. */
+  bound: boolean;
   onRun: (button: Button) => void;
 }) {
   const buttons = region.buttons ?? [];
@@ -315,6 +444,7 @@ function FormButtons({
         const className = `inline-flex items-center rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
           buttonStyles[button.style ?? (button.action === "delete" ? "danger" : "secondary")]
         }`;
+        if (button.action === "delete" && !bound) return null;
         if (button.action === "navigate") {
           const target = button.target_page ? pagePaths[button.target_page] : undefined;
           return target === undefined ? null : (

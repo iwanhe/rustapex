@@ -61,13 +61,42 @@ export interface RuntimePageEntry {
 /** Item values by qualified name (`P10_AMOUNT`), formatted for display. */
 export type ItemValues = Record<string, string | number | boolean | null>;
 
+/** One entry of a list of values: the stored value and the label shown for it. */
+export interface LovEntry {
+  value: string | number | boolean;
+  label: string;
+}
+
+/** A bounded page of LOV entries (E06-012); `has_more` means a search narrows the list. */
+export interface LovPage {
+  entries: LovEntry[];
+  has_more: boolean;
+}
+
 /** `GET …/page/state`: the page bound to a record (`key`) or to a new record. */
 export interface PageState {
   key: string | null;
   items: ItemValues;
   validation_rules: ClientRule[];
+  /** First entries of each visible table-LOV item, by qualified name (E06-012). */
+  lovs?: Record<string, LovPage>;
   revision: number;
 }
+
+/** `GET …/regions/{id}/rows`: one page of a report region (E06-009). */
+export interface ReportRows {
+  columns: string[];
+  rows: (string | number | boolean | null)[][];
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  total?: number;
+  /** Primary key of each row, for regions with a row link. */
+  keys?: (string | null)[];
+}
+
+/** Outcome of an LOV search, as returned by the server action to the form. */
+export type LovSearchOutcome = { ok: true; lov: LovPage } | { ok: false; message: string };
 
 export interface ItemError {
   item: string;

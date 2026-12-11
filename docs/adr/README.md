@@ -18,5 +18,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0011](0011-sign-in-csrf-rate-limiting.md) | Sign-in through the web app, derived CSRF tokens, per-instance rate limits | Accepted |
 | [0012](0012-rbac-and-personal-api-tokens.md) | Roles, object authorization and personal API tokens | Accepted |
 | [0013](0013-page-submit-pipeline.md) | Server-side page state, validation and the page submit pipeline | Accepted |
+| [0014](0014-runtime-data-regions-lov-status-pages.md) | Report and form data, table LOVs and runtime status codes | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

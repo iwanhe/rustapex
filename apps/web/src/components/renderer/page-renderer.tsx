@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
+import { ariaSort, cellText, nextSort, reportHref, type ReportQuery } from "@/lib/report-view";
+import type { ReportRows } from "@/lib/types";
 
 import { EditableForm, type FormBinding } from "./form-region";
 
@@ -25,6 +27,18 @@ export interface RenderContext {
   page: Page;
   /** Page state of the page's form region, when the page is bound (E04-007). */
   form?: FormBinding;
+  /** Rows of the page's report regions, by region id (E06-009). */
+  reports?: Record<string, ReportView>;
+}
+
+/** One report region's rows and URL state, loaded by the page before rendering. */
+export interface ReportView {
+  query: ReportQuery;
+  /** The page's search parameters, kept by the report's links. */
+  params: Record<string, string>;
+  rows?: ReportRows;
+  /** Why the rows could not be loaded. */
+  error?: string;
 }
 
 type RegionComponent = (props: { region: Region; ctx: RenderContext }) => ReactNode;
@@ -206,37 +220,168 @@ function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
           <ItemField key={item.name} item={item} qualified={qualifiedName(ctx.page, item)} />
         ))}
       </form>
-      <PendingDataNotice />
       <Buttons region={region} ctx={ctx} />
     </Panel>
   );
 }
 
 function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
-  const columns = region.source?.columns ?? [];
+  const view = ctx.reports?.[region.id];
+  const data = view?.rows;
+  const columns = data?.columns ?? region.source?.columns ?? [];
+  const base = runtimeHref(ctx.appSlug, ctx.page.path);
+  const params = view?.params ?? {};
+  const query = view?.query ?? {};
+  const href = (change: ReportQuery) => reportHref(base, params, region.id, change);
+  const name = region.title ?? humanize(region.id);
+  const linkPath = region.row_link ? ctx.pagePaths[region.row_link.page] : undefined;
+  const linkLabel = region.row_link?.label ?? "Edit";
+  const span = Math.max(columns.length + (linkPath !== undefined ? 1 : 0), 1);
+
+  let body: ReactNode;
+  if (!view) {
+    body = (
+      <tr>
+        <td colSpan={span} className="px-3 py-6 text-center text-slate-500">
+          No data loaded.
+        </td>
+      </tr>
+    );
+  } else if (view.error !== undefined || !data) {
+    body = (
+      <tr>
+        <td colSpan={span} role="alert" className="px-3 py-6 text-center text-rose-700">
+          {view.error ?? "The rows could not be loaded."}
+        </td>
+      </tr>
+    );
+  } else if (data.rows.length === 0) {
+    body = (
+      <tr>
+        <td colSpan={span} className="px-3 py-6 text-center text-slate-500">
+          {query.q ? `No rows match “${query.q}”.` : "No rows found."}
+        </td>
+      </tr>
+    );
+  } else {
+    body = data.rows.map((row, index) => {
+      const key = data.keys?.[index] ?? null;
+      return (
+        <tr key={key ?? index} className="border-t border-slate-100">
+          {row.map((value, c) => (
+            <td key={columns[c] ?? c} className="px-3 py-2 text-slate-800">
+              {cellText(value)}
+            </td>
+          ))}
+          {linkPath !== undefined && (
+            <td className="px-3 py-2 text-right">
+              {key !== null && (
+                <Link
+                  href={`${runtimeHref(ctx.appSlug, linkPath)}?key=${encodeURIComponent(key)}`}
+                  className="font-medium text-slate-900 underline-offset-2 hover:underline"
+                  // Each link names its row for screen readers.
+                  aria-label={`${linkLabel} ${cellText(row[0])}`}
+                >
+                  {linkLabel}
+                </Link>
+              )}
+            </td>
+          )}
+        </tr>
+      );
+    });
+  }
+
+  const first = data && data.rows.length > 0 ? (data.page - 1) * data.page_size + 1 : 0;
+  const last = data ? first + data.rows.length - Math.min(data.rows.length, 1) : 0;
+
   return (
     <Panel region={region}>
+      {view && (
+        <form method="get" action={base} role="search" className="mb-3 flex flex-wrap items-center gap-2">
+          {Object.entries(params)
+            .filter(([k]) => k !== `${region.id}_q` && k !== `${region.id}_page`)
+            .map(([k, v]) => (
+              <input key={k} type="hidden" name={k} value={v} />
+            ))}
+          <input
+            type="search"
+            name={`${region.id}_q`}
+            defaultValue={query.q ?? ""}
+            maxLength={200}
+            aria-label={`Search ${name}`}
+            placeholder="Search"
+            className="w-64 rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+          />
+          <button type="submit" className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">
+            Search
+          </button>
+          {query.q && (
+            <Link href={href({ q: undefined })} className="text-sm text-slate-600 underline-offset-2 hover:underline">
+              Clear search
+            </Link>
+          )}
+        </form>
+      )}
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50">
             <tr>
               {columns.map((column) => (
-                <th key={column} scope="col" className="px-3 py-2 text-left font-medium text-slate-600">
-                  {humanize(column)}
+                <th
+                  key={column}
+                  scope="col"
+                  aria-sort={view ? ariaSort(query.sort, column) : undefined}
+                  className="px-3 py-2 text-left font-medium text-slate-600"
+                >
+                  {view ? (
+                    <Link href={href({ sort: nextSort(query.sort, column) })} className="hover:underline">
+                      {humanize(column)}
+                      <span aria-hidden="true">
+                        {query.sort === column ? " ▲" : query.sort === `-${column}` ? " ▼" : ""}
+                      </span>
+                    </Link>
+                  ) : (
+                    humanize(column)
+                  )}
                 </th>
               ))}
+              {linkPath !== undefined && (
+                <th scope="col" className="px-3 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
-          <tbody>
-            <tr>
-              <td colSpan={Math.max(columns.length, 1)} className="px-3 py-6 text-center text-slate-500">
-                No data loaded.
-              </td>
-            </tr>
-          </tbody>
+          <tbody>{body}</tbody>
         </table>
       </div>
-      <PendingDataNotice />
+      {data && data.rows.length > 0 && (
+        <nav aria-label={`${name} pages`} className="mt-3 flex items-center justify-between text-sm text-slate-600">
+          {/* One text node, so the server HTML reads as one phrase. */}
+          <p>{`Rows ${first}–${last}${data.total !== undefined ? ` of ${data.total}` : ""}`}</p>
+          <div className="flex gap-2">
+            {data.page > 1 ? (
+              <Link href={href({ page: data.page - 1 })} rel="prev" className="rounded-md border border-slate-300 px-3 py-1 hover:bg-slate-50">
+                Previous
+              </Link>
+            ) : (
+              <span aria-disabled="true" className="rounded-md border border-slate-200 px-3 py-1 text-slate-300">
+                Previous
+              </span>
+            )}
+            {data.has_more ? (
+              <Link href={href({ page: data.page + 1 })} rel="next" className="rounded-md border border-slate-300 px-3 py-1 hover:bg-slate-50">
+                Next
+              </Link>
+            ) : (
+              <span aria-disabled="true" className="rounded-md border border-slate-200 px-3 py-1 text-slate-300">
+                Next
+              </span>
+            )}
+          </div>
+        </nav>
+      )}
       <Buttons region={region} ctx={ctx} />
     </Panel>
   );
@@ -247,14 +392,6 @@ function UnsupportedRegion({ region }: { region: Region; ctx: RenderContext }) {
     <div role="note" data-region-id={region.id} className="rounded border border-dashed border-slate-300 p-3 text-sm text-slate-500">
       Unsupported component type.
     </div>
-  );
-}
-
-function PendingDataNotice() {
-  return (
-    <p className="mt-3 text-xs text-slate-400">
-      Data binding and CRUD arrive in the Runtime MVP (Phase 1).
-    </p>
   );
 }
 
@@ -347,7 +484,7 @@ function Buttons({ region, ctx }: { region: Region; ctx: RenderContext }) {
             key={button.name}
             type="button"
             disabled
-            title="Available in the Runtime MVP (Phase 1)"
+            title="Only the buttons of a form with a data source run actions."
             className={`${className} cursor-not-allowed opacity-50`}
             data-button={button.name}
           >

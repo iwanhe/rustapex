@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page, Region } from "@/lib/metadata.generated";
-import type { ItemValues, SubmitOutcome } from "@/lib/types";
+import type { ItemValues, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
 
 import { EditableForm, type FormBinding } from "./form-region";
 
@@ -40,7 +40,11 @@ const region: Region = {
 
 const page: Page = { id: "edit", page_number: 20, name: "Edit expense", path: "/expenses/edit", regions: [region] };
 
-function binding(submit: FormBinding["submit"], items: ItemValues = {}): FormBinding {
+function binding(
+  submit: FormBinding["submit"],
+  items: ItemValues = {},
+  extra: Partial<FormBinding> = {},
+): FormBinding {
   return {
     regionId: "expense_form",
     instance: "test",
@@ -64,8 +68,11 @@ function binding(submit: FormBinding["submit"], items: ItemValues = {}): FormBin
         message: "Amount harus antara 1 dan 100000.",
       },
     ],
+    lovs: {},
     locale: "id-ID",
     submit,
+    searchLov: vi.fn(),
+    ...extra,
   };
 }
 
@@ -150,5 +157,110 @@ describe("EditableForm", () => {
     });
     expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "CANCEL", {});
     expect(router.replace.mock.calls.length + router.refresh.mock.calls.length).toBe(1);
+  });
+
+  it("marks required items for assistive technology", () => {
+    renderForm(binding(vi.fn()));
+    expect(screen.getByLabelText(/^Description/).getAttribute("aria-required")).toBe("true");
+    expect(screen.getByLabelText(/^Amount/).getAttribute("aria-required")).toBeNull();
+  });
+});
+
+describe("EditableForm with lists and delete", () => {
+  const orderRegion: Region = {
+    id: "order_form",
+    type: "form",
+    source: { datasource: "primary", table: "orders", primary_key: "id" },
+    items: [
+      {
+        name: "department",
+        type: "lov",
+        label: "Department",
+        source: "department_id",
+        required: true,
+        lov: { datasource: "primary", table: "departments", value_column: "id", label_column: "name" },
+      },
+      { name: "channel", type: "select", source: "channel", lov: { static: [{ value: "WEB", label: "Web" }] } },
+    ],
+    buttons: [
+      { name: "SAVE", action: "save" },
+      { name: "DELETE", label: "Delete", action: "delete" },
+    ],
+  };
+  const orderPage: Page = { id: "order", page_number: 2, name: "Order", path: "/edit", regions: [orderRegion] };
+  const lovs = {
+    P2_DEPARTMENT: {
+      entries: [
+        { value: 1, label: "Finance" },
+        { value: 2, label: "Sales" },
+        { value: 140, label: "Warehouse" },
+      ],
+      has_more: true,
+    },
+  };
+  const renderOrder = (b: FormBinding) =>
+    render(<EditableForm region={orderRegion} page={orderPage} appSlug="shop" pagePaths={{}} binding={b} />);
+  const orderBinding = (extra: Partial<FormBinding>) =>
+    binding(vi.fn(), {}, { regionId: "order_form", items: { P2_DEPARTMENT: 140, P2_CHANNEL: "WEB" }, lovs, ...extra });
+
+  it("fills a select from the table list and keeps the current value's label", () => {
+    renderOrder(orderBinding({}));
+    const select = screen.getByLabelText(/^Department/) as HTMLSelectElement;
+    expect(select.value).toBe("140");
+    expect(Array.from(select.options).map((o) => o.text)).toEqual(["—", "Finance", "Sales", "Warehouse"]);
+    expect((screen.getByLabelText(/^Channel/) as HTMLSelectElement).value).toBe("WEB");
+    // Only long table lists get a search box.
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+  });
+
+  it("searches a long list on the server and keeps the selected entry", async () => {
+    const searchLov = vi.fn<FormBinding["searchLov"]>().mockResolvedValue({
+      ok: true,
+      lov: { entries: [{ value: 2, label: "Sales" }], has_more: false },
+    } satisfies LovSearchOutcome);
+    renderOrder(orderBinding({ searchLov }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search Department" }), { target: { value: "sal" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    });
+    expect(searchLov).toHaveBeenCalledWith("shop", "/edit", "P2_DEPARTMENT", "sal");
+    const select = screen.getByLabelText(/^Department/) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.text)).toEqual(["—", "Warehouse", "Sales"]);
+    expect(select.value).toBe("140");
+    expect(screen.getByText("1 matches.")).toBeDefined();
+  });
+
+  it("shows a failed search without changing the list", async () => {
+    const searchLov = vi.fn<FormBinding["searchLov"]>().mockResolvedValue({ ok: false, message: "Search is too long." });
+    renderOrder(orderBinding({ searchLov }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    });
+    expect(screen.getByText("Search is too long.")).toBeDefined();
+    expect((screen.getByLabelText(/^Department/) as HTMLSelectElement).options).toHaveLength(4);
+  });
+
+  it("offers delete only for an existing record, after a confirmation", async () => {
+    renderOrder(orderBinding({}));
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    cleanup();
+
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({
+      ok: true,
+      operation: "delete",
+      key: null,
+      items: null,
+      redirect: "/",
+    } satisfies SubmitOutcome);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderOrder(orderBinding({ key: "7", submit }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    });
+    expect(submit).toHaveBeenCalledWith("shop", "/edit", "DELETE", {});
+    expect(router.push).toHaveBeenCalledWith("/apps/shop");
+    confirm.mockRestore();
   });
 });
