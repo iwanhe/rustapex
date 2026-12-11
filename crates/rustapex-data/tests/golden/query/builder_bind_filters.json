@@ -1,0 +1,9 @@
+{ "page": { "id": "requests", "page_number": 10, "name": "Requests", "path": "/requests",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" },
+      { "name": "search", "type": "text" } ] } ] },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": ["id", "department", "amount"],
+             "filters": [
+               { "column": "department", "operator": "equals", "bind": "P10_DEPARTMENT" },
+               { "column": "amount", "operator": "greater_than_or_equal", "bind": "P10_MIN_AMOUNT" } ] } }

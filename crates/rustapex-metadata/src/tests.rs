@@ -439,3 +439,246 @@ fn report_row_links_must_open_a_form_page() {
     ));
     assert!(found.iter().any(|i| i.kind == IssueKind::Schema));
 }
+
+// ---- Schema 1.1: query sources (E03-011) ----------------------------------------------------
+
+/// A 1.1 document with a `department` item on page 10 and a report region using `source`.
+fn with_query_source(source: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": "1.1",
+        "application": { "id": "app_q", "name": "Q", "slug": "q", "version": "0.1.0" },
+        "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+        "pages": [ {
+            "id": "requests", "page_number": 10, "name": "Requests", "path": "/",
+            "regions": [
+                { "id": "filters", "type": "region",
+                  "items": [ { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" } ] },
+                { "id": "list", "type": "report", "source": source }
+            ]
+        } ]
+    })
+}
+
+fn sql_source(statement: &str) -> serde_json::Value {
+    serde_json::json!({
+        "datasource": "primary",
+        "query": { "type": "sql", "dialect": "postgres", "statement": statement }
+    })
+}
+
+fn builder_source(filters: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "datasource": "primary",
+        "query": {
+            "type": "query_builder",
+            "source": { "table": "purchase_requests" },
+            "select": ["id", "request_number", "amount"],
+            "filters": filters
+        }
+    })
+}
+
+#[test]
+fn sql_query_source_with_page_item_binds_validates() {
+    let doc = with_query_source(sql_source(
+        "select id, request_number, amount from purchase_requests \
+         where dept = :P10_DEPARTMENT and amount >= :p10_min_amount",
+    ));
+    let v = validate(&doc).unwrap();
+    let region = v.definition.pages[0].all_regions().nth(1).unwrap();
+    assert!(region.query_source().is_some());
+    assert!(region.table_source().is_none());
+    // Canonical round trip keeps the tagged query shape.
+    assert_eq!(
+        v.document["pages"][0]["regions"][1]["source"]["query"]["type"],
+        "sql"
+    );
+}
+
+#[test]
+fn sql_injection_and_multiple_statements_are_rejected() {
+    for statement in [
+        "select * from purchase_requests; drop table purchase_requests",
+        "select * from purchase_requests where dept = :P10_DEPARTMENT; DROP TABLE users",
+        "drop table purchase_requests",
+        "with d as (delete from purchase_requests returning *) select * from d",
+    ] {
+        let found = issues(&with_query_source(sql_source(statement)));
+        assert!(
+            has_issue(
+                &found,
+                IssueKind::Semantic,
+                "/regions[list]/source/query/statement"
+            ),
+            "{statement}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn unknown_bind_variable_is_reported_with_its_path() {
+    let found = issues(&with_query_source(sql_source(
+        "select * from purchase_requests where dept = :P10_DEPT and x = :P20_DEPARTMENT",
+    )));
+    let binds: Vec<&Issue> = found
+        .iter()
+        .filter(|i| i.message.contains("unknown bind variable"))
+        .collect();
+    assert_eq!(binds.len(), 2, "{found:?}");
+    assert!(binds.iter().all(|i| i.kind == IssueKind::Semantic
+        && i.path == "/pages/0/regions[list]/source/query/statement"));
+    assert!(binds[0].message.contains(":P10_DEPT"));
+    assert!(binds[1].message.contains(":P20_DEPARTMENT")); // another page's item
+
+    let found = issues(&with_query_source(builder_source(serde_json::json!([
+        { "column": "department", "operator": "equals", "bind": "P10_NOPE" }
+    ]))));
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "/pages/0/regions[list]/source/query/filters/0/bind"
+    ));
+}
+
+#[test]
+fn query_builder_source_validates_and_checks_operands() {
+    let ok = with_query_source(builder_source(serde_json::json!([
+        { "column": "department", "operator": "equals", "bind": "P10_DEPARTMENT" },
+        { "column": "status", "operator": "not_equals", "value": "CANCELLED" },
+        { "column": "approved_at", "operator": "is_not_null" }
+    ])));
+    validate(&ok).unwrap();
+
+    let found = issues(&with_query_source(builder_source(serde_json::json!([
+        { "column": "a", "operator": "equals" },
+        { "column": "b", "operator": "equals", "bind": "P10_DEPARTMENT", "value": 1 },
+        { "column": "c", "operator": "is_null", "value": 1 }
+    ]))));
+    assert!(has_issue(&found, IssueKind::Semantic, "filters/0"));
+    assert!(has_issue(&found, IssueKind::Semantic, "filters/1"));
+    assert!(has_issue(&found, IssueKind::Semantic, "filters/2"));
+
+    // Builder identifiers follow the column-name rules.
+    let mut bad = builder_source(serde_json::json!([]));
+    bad["query"]["select"] = serde_json::json!(["id; drop table x"]);
+    assert!(has_issue(
+        &issues(&with_query_source(bad)),
+        IssueKind::Schema,
+        "/source/query/select/0"
+    ));
+}
+
+#[test]
+fn query_source_order_and_key_must_be_selected_by_a_builder() {
+    let mut source = builder_source(serde_json::json!([]));
+    source["primary_key"] = "uuid".into();
+    source["order_by"] = serde_json::json!([{ "column": "created_at", "direction": "desc" }]);
+    let found = issues(&with_query_source(source));
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "/source/primary_key"
+    ));
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "/source/order_by/0/column"
+    ));
+}
+
+#[test]
+fn query_sources_need_schema_1_1_a_report_and_a_matching_datasource() {
+    let mut doc = with_query_source(sql_source("select 1 as id"));
+    doc["schema_version"] = "1.0".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "schema_version"
+    ));
+
+    let mut doc = with_query_source(sql_source("select 1 as id"));
+    doc["pages"][0]["regions"][1]["type"] = "form".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "only report regions"
+    ));
+
+    let mut doc = with_query_source(sql_source("select 1 as id"));
+    doc["pages"][0]["regions"][1]["source"]["datasource"] = "other".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "unknown datasource"
+    ));
+
+    let mut doc = with_query_source(sql_source("select 1 as id"));
+    doc["pages"][0]["regions"][1]["source"]["query"]["dialect"] = "oracle".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Schema,
+        "/query/dialect"
+    ));
+}
+
+#[test]
+fn row_link_on_a_query_report_needs_a_primary_key() {
+    let mut doc = with_query_source(sql_source("select id from purchase_requests"));
+    doc["pages"][0]["regions"][1]["row_link"] = serde_json::json!({ "page": "edit" });
+    doc["pages"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "edit", "page_number": 11, "name": "Edit", "path": "/edit",
+            "regions": [ { "id": "f", "type": "form",
+                           "source": { "datasource": "primary", "table": "purchase_requests" } } ]
+        }));
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "/source/primary_key"
+    ));
+    doc["pages"][0]["regions"][1]["source"]["primary_key"] = "id".into();
+    validate(&doc).unwrap();
+}
+
+#[test]
+fn table_and_query_shapes_cannot_be_mixed() {
+    let mut source = sql_source("select 1");
+    source["table"] = "t".into();
+    assert!(has_issue(
+        &issues(&with_query_source(source)),
+        IssueKind::Schema,
+        "/source"
+    ));
+}
+
+#[test]
+fn version_1_0_documents_stay_valid_and_upgrade_as_a_no_op() {
+    for src in [HELLO, PURCHASE_REQUEST] {
+        let doc = parse(src, Format::Yaml).unwrap();
+        let before = validate(&doc).unwrap();
+        let after = upgrade(&doc).unwrap();
+        assert_eq!(after.definition.schema_version, SCHEMA_VERSION);
+        let mut expected = before.definition.clone();
+        expected.schema_version = SCHEMA_VERSION.to_owned();
+        assert_eq!(after.definition, expected, "only the version changes");
+        // Upgrading a current document changes nothing.
+        assert_eq!(upgrade(&after.document).unwrap(), after);
+    }
+    // An invalid document is not upgraded.
+    let mut bad = minimal();
+    bad["application"]["slug"] = "Bad".into();
+    assert!(upgrade(&bad).is_err());
+}
+
+#[test]
+fn unknown_schema_version_is_rejected() {
+    let mut doc = minimal();
+    doc["schema_version"] = "2.0".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Schema,
+        "/schema_version"
+    ));
+}

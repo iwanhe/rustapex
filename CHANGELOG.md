@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Metadata schema 1.1: report regions can read from a query source, either SQL text
+  (`type: sql`, PostgreSQL dialect) or the database-neutral `query_builder`. SQL is parsed and
+  refused unless it is a single safe query; `:P{n}_{ITEM}` binds must name an item on the page;
+  builders render to quoted identifiers and positional parameters with golden SQL tests. 1.0
+  documents stay valid and `rustapex_metadata::upgrade` migrates 1.0 → 1.1 as a no-op. Query
+  sources are saved and validated but not published or executed yet (E03-011, #9, ADR-0015).
 - Typed values (`rustapex_db::Value`) and parameterised `query`/`execute` on the adapter contract;
   PostgreSQL implementation with exact decimals, dates, timestamps, UUID, JSON, untyped NULL,
   `max_rows` truncation and classified constraint errors (E05-004, #3).

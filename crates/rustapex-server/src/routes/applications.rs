@@ -273,11 +273,16 @@ async fn datasources(
 }
 
 /// Re-reads the catalogue of every datasource the definition uses and rejects references to
-/// tables or columns that do not exist.
+/// tables or columns that do not exist. Query sources are refused before that: they validate
+/// in drafts but the runtime does not execute them yet (ADR-0015).
 async fn verify_catalog(
     state: &AppState,
     definition: &rustapex_metadata::ApplicationDefinition,
 ) -> ApiResult<()> {
+    let unserved = crate::catalog::unserved_query_sources(definition);
+    if !unserved.is_empty() {
+        return Err(ApiError::Invalid(unserved));
+    }
     crate::catalog::invalidate(definition, state.datasources());
     let issues = crate::catalog::verify(definition, state.datasources()).await?;
     if issues.is_empty() {

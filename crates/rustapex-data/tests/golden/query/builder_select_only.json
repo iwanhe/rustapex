@@ -1,0 +1,6 @@
+{ "page": { "id": "requests", "page_number": 10, "name": "Requests", "path": "/requests",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" },
+      { "name": "search", "type": "text" } ] } ] },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": ["id", "request_number", "amount"] } }

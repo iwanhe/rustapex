@@ -80,7 +80,7 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 | FR-DATA-002 | Database connection | P0 | ✅ lazy pools per `RUSTAPEX_DB_*` secret, test-connection API (E05-011) |
 | FR-DATA-003 | Table/column discovery | P0 | ✅ tables, views, columns, PKs via platform API (E05-005) |
 | FR-DATA-004 | CRUD | P0 | ✅ `FormAccess` with audit; runtime create/update/delete through `POST …/page/submit` (E04-011) |
-| FR-DATA-005 | SQL query source | P0 | ☐ schema 1.1 with SQL validation |
+| FR-DATA-005 | SQL query source | P0 | ◐ schema 1.1, SQL validation, query builder, golden SQL; runtime execution pending |
 | FR-DATA-006 | Bind variables | P0 | ◐ typed binds + `:NAME` variables in the adapter (E05-004); runtime use in E05-006/007 |
 | FR-DATA-007 | Transaction management | P0 | ✅ adapter transactions with statement timeout (E05-008); each submit change is one transaction, audited before commit |
 | FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ✅ `ReportAccess` + `GET …/regions/{id}/rows` (allowlisted columns, bound values) |

@@ -48,7 +48,7 @@ pub async fn verify(
     for (pi, page) in def.pages.iter().enumerate() {
         for region in page.all_regions() {
             let rbase = format!("/pages/{pi}/regions[{}]", region.id);
-            if let Some(src) = &region.source {
+            if let Some(src) = region.table_source() {
                 let mut cols = Vec::new();
                 for (i, c) in src.columns.iter().enumerate() {
                     cols.push((format!("{rbase}/source/columns/{i}"), c.clone()));
@@ -128,6 +128,27 @@ pub async fn verify(
     }
     issues.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(issues)
+}
+
+/// Query sources (schema 1.1) are valid metadata, but the runtime does not execute them yet,
+/// so a version that uses one cannot go live (ADR-0015). One issue per region.
+#[must_use]
+pub fn unserved_query_sources(def: &ApplicationDefinition) -> Vec<Issue> {
+    def.pages
+        .iter()
+        .enumerate()
+        .flat_map(|(pi, page)| {
+            page.all_regions()
+                .filter(|r| r.query_source().is_some())
+                .map(move |r| Issue {
+                    kind: IssueKind::Semantic,
+                    path: format!("/pages/{pi}/regions[{}]/source/query", r.id),
+                    message: "query sources can be saved and validated, but cannot be published \
+                              until the runtime executes them"
+                        .to_owned(),
+                })
+        })
+        .collect()
 }
 
 /// Drops cached catalogue entries for every datasource of `def`, so a verification sees the

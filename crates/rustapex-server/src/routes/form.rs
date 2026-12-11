@@ -558,7 +558,7 @@ impl<'a> Errors<'a> {
 /// The page's form region with a table source (publish allows at most one).
 fn form_region(page: &Page) -> Option<&Region> {
     page.all_regions()
-        .find(|r| r.kind == RegionType::Form && r.source.is_some())
+        .find(|r| r.kind == RegionType::Form && r.table_source().is_some())
 }
 
 /// The button named `name` and the region that holds it (publish keeps names unique per page).
@@ -588,9 +588,8 @@ async fn form_access(
     region: &Region,
 ) -> ApiResult<(FormAccess, Arc<dyn DatabaseAdapter>)> {
     let source = region
-        .source
-        .as_ref()
-        .ok_or_else(|| ApiError::NotFound(format!("region `{}` has no source", region.id)))?;
+        .table_source()
+        .ok_or_else(|| ApiError::NotFound(format!("region `{}` has no table source", region.id)))?;
     let ds = def.datasources.get(&source.datasource).ok_or_else(|| {
         ApiError::NotFound(format!("datasource `{}` not found", source.datasource))
     })?;

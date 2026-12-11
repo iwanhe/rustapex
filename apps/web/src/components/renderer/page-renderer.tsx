@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
 import { ariaSort, cellText, nextSort, reportHref, type ReportQuery } from "@/lib/report-view";
+import { declaredColumns } from "@/lib/sources";
 import type { ReportRows } from "@/lib/types";
 
 import { EditableForm, type FormBinding } from "./form-region";
@@ -228,7 +229,7 @@ function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
 function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const view = ctx.reports?.[region.id];
   const data = view?.rows;
-  const columns = data?.columns ?? region.source?.columns ?? [];
+  const columns = data?.columns ?? declaredColumns(region);
   const base = runtimeHref(ctx.appSlug, ctx.page.path);
   const params = view?.params ?? {};
   const query = view?.query ?? {};

@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::mask::FormatMask;
 use crate::model::{
-    ActionStepType, ApplicationDefinition, ButtonAction, Item, ItemType, Lov, Page, Region,
-    RegionType, Validation, ValidationType,
+    ActionStepType, ApplicationDefinition, ButtonAction, Item, ItemType, Lov, Page, Query,
+    QuerySource, Region, RegionSource, RegionType, Validation, ValidationType,
 };
 use crate::{Issue, IssueKind};
 
@@ -180,7 +180,7 @@ impl Checker<'_> {
         let region_ids: HashSet<&str> = page.all_regions().map(|r| r.id.as_str()).collect();
 
         for region in page.all_regions() {
-            self.region(region, base);
+            self.region(page, region, base);
         }
 
         // Buttons are submitted by name (E04-011), so a name must identify one button.
@@ -199,7 +199,7 @@ impl Checker<'_> {
         // One record per page: the page submit pipeline edits the record of one form region.
         let forms: Vec<&Region> = page
             .all_regions()
-            .filter(|r| r.kind == RegionType::Form && r.source.is_some())
+            .filter(|r| r.kind == RegionType::Form && r.table_source().is_some())
             .collect();
         for extra in forms.iter().skip(1) {
             self.push(
@@ -255,7 +255,7 @@ impl Checker<'_> {
         }
     }
 
-    fn region(&mut self, region: &Region, base: &str) {
+    fn region(&mut self, page: &Page, region: &Region, base: &str) {
         let rbase = format!("{base}/regions[{}]", region.id);
         match &region.source {
             None if region.kind.requires_source() => {
@@ -265,24 +265,30 @@ impl Checker<'_> {
                 );
             }
             Some(source) => {
-                if !self.def.datasources.contains_key(&source.datasource) {
+                if !self.def.datasources.contains_key(source.datasource()) {
                     self.push(
                         format!("{rbase}/source/datasource"),
-                        format!("unknown datasource `{}`", source.datasource),
+                        format!("unknown datasource `{}`", source.datasource()),
                     );
                 }
-                if !source.columns.is_empty() {
-                    for item in &region.items {
-                        if let Some(col) = &item.source
-                            && !source.columns.contains(col)
-                        {
-                            self.push(
-                                format!("{rbase}/items[{}]/source", item.name),
-                                format!(
-                                    "column `{col}` is not listed in the region source columns"
-                                ),
-                            );
+                match source {
+                    RegionSource::Table(table) if !table.columns.is_empty() => {
+                        for item in &region.items {
+                            if let Some(col) = &item.source
+                                && !table.columns.contains(col)
+                            {
+                                self.push(
+                                    format!("{rbase}/items[{}]/source", item.name),
+                                    format!(
+                                        "column `{col}` is not listed in the region source columns"
+                                    ),
+                                );
+                            }
                         }
+                    }
+                    RegionSource::Table(_) => {}
+                    RegionSource::Query(query) => {
+                        self.query_source(page, region, query, &format!("{rbase}/source"));
                     }
                 }
             }
@@ -304,7 +310,7 @@ impl Checker<'_> {
                     Some(target)
                         if !target
                             .all_regions()
-                            .any(|r| r.kind == RegionType::Form && r.source.is_some()) =>
+                            .any(|r| r.kind == RegionType::Form && r.table_source().is_some()) =>
                     {
                         self.push(
                             lpath,
@@ -315,6 +321,14 @@ impl Checker<'_> {
                         );
                     }
                     Some(_) => {}
+                }
+                if let Some(query) = region.query_source()
+                    && query.primary_key.is_none()
+                {
+                    self.push(
+                        format!("{rbase}/source/primary_key"),
+                        "a report with a query source needs `primary_key` to link its rows",
+                    );
                 }
             }
         }
@@ -357,6 +371,113 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// Query sources (schema 1.1, ADR-0015): report regions only, valid SQL or builder, and
+    /// every bind variable names an item on the same page.
+    fn query_source(&mut self, page: &Page, region: &Region, source: &QuerySource, path: &str) {
+        if self.def.schema_version == "1.0" {
+            self.push(
+                format!("{path}/query"),
+                "query sources need `schema_version: \"1.1\"`",
+            );
+        }
+        if !matches!(
+            region.kind,
+            RegionType::Report | RegionType::InteractiveReport
+        ) {
+            self.push(
+                format!("{path}/query"),
+                format!(
+                    "a `{:?}` region cannot use a query source; only report regions can (forms need a table)",
+                    region.kind
+                ),
+            );
+        }
+        let qpath = format!("{path}/query");
+        // Output columns, when the metadata knows them (query builder).
+        let mut known_columns: Option<&[String]> = None;
+        match &source.query {
+            Query::Sql(sql) => {
+                if let Some(ds) = self.def.datasources.get(&source.datasource)
+                    && !sql.dialect.runs_on(ds.kind)
+                {
+                    self.push(
+                        format!("{qpath}/dialect"),
+                        format!(
+                            "dialect `{:?}` does not match datasource `{}`",
+                            sql.dialect, source.datasource
+                        ),
+                    );
+                }
+                match crate::sql::check(sql.dialect, &sql.statement) {
+                    Ok(checked) => {
+                        for bind in &checked.binds {
+                            self.bind(page, bind, &format!("{qpath}/statement"));
+                        }
+                    }
+                    Err(e) => self.push(format!("{qpath}/statement"), e),
+                }
+            }
+            Query::QueryBuilder(builder) => {
+                known_columns = Some(&builder.select);
+                for (i, filter) in builder.filters.iter().enumerate() {
+                    let fpath = format!("{qpath}/filters/{i}");
+                    match (filter.operator.takes_operand(), &filter.bind, &filter.value) {
+                        (true, Some(_), Some(_)) => self.push(
+                            fpath.clone(),
+                            "a filter takes either `bind` or `value`, not both",
+                        ),
+                        (true, None, None) => self.push(
+                            fpath.clone(),
+                            format!("operator `{:?}` needs `bind` or `value`", filter.operator),
+                        ),
+                        (false, None, None) => {}
+                        (false, _, _) => self.push(
+                            fpath.clone(),
+                            format!(
+                                "operator `{:?}` takes no `bind` or `value`",
+                                filter.operator
+                            ),
+                        ),
+                        _ => {}
+                    }
+                    if let Some(bind) = &filter.bind {
+                        self.bind(page, bind, &format!("{fpath}/bind"));
+                    }
+                }
+            }
+        }
+        if let Some(columns) = known_columns {
+            let unknown = |c: &String| !columns.contains(c);
+            if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
+                self.push(
+                    format!("{path}/primary_key"),
+                    format!("column `{pk}` is not selected by the query"),
+                );
+            }
+            for (i, o) in source.order_by.iter().enumerate() {
+                if unknown(&o.column) {
+                    self.push(
+                        format!("{path}/order_by/{i}/column"),
+                        format!("column `{}` is not selected by the query", o.column),
+                    );
+                }
+            }
+        }
+    }
+
+    fn bind(&mut self, page: &Page, bind: &str, path: &str) {
+        if page.item_for_bind(bind).is_none() {
+            self.push(
+                path,
+                format!(
+                    "unknown bind variable `:{}`: it must name an item on this page (P{}_<ITEM>)",
+                    bind.to_ascii_uppercase(),
+                    page.page_number
+                ),
+            );
+        }
+    }
+
     /// Parameters each validation type needs at runtime (E04-012).
     fn validation(&mut self, v: &Validation, vpath: &str) {
         let value = v.value.as_ref();

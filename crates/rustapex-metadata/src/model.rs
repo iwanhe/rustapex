@@ -169,6 +169,15 @@ impl Page {
     pub fn qualified_item_name(&self, item: &str) -> String {
         format!("P{}_{}", self.page_number, item.to_ascii_uppercase())
     }
+
+    /// The item a bind variable names, e.g. `P10_DEPARTMENT` (case-insensitive) → item
+    /// `department` on page 10. Binds naming another page's items resolve to nothing.
+    #[must_use]
+    pub fn item_for_bind(&self, bind: &str) -> Option<&Item> {
+        let bind = bind.strip_prefix(':').unwrap_or(bind);
+        self.all_items()
+            .find(|i| self.qualified_item_name(&i.name).eq_ignore_ascii_case(bind))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,7 +223,7 @@ pub struct Region {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<TableSource>,
+    pub source: Option<RegionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization: Option<Authorization>,
     /// Report regions: links each row to a form page that opens the row's record.
@@ -226,6 +235,26 @@ pub struct Region {
     pub buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<Region>,
+}
+
+impl Region {
+    /// The region's table source, if it reads from a table.
+    #[must_use]
+    pub fn table_source(&self) -> Option<&TableSource> {
+        match &self.source {
+            Some(RegionSource::Table(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The region's query source (schema 1.1), if it reads from a query.
+    #[must_use]
+    pub fn query_source(&self) -> Option<&QuerySource> {
+        match &self.source {
+            Some(RegionSource::Query(q)) => Some(q),
+            _ => None,
+        }
+    }
 }
 
 /// Allowlisted component types. Anything else is rejected at validation time.
@@ -270,6 +299,25 @@ pub enum AlertVariant {
     Danger,
 }
 
+/// Where a region's rows come from. The JSON Schema makes the two shapes exclusive: a table
+/// source has `table`, a query source has `query`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RegionSource {
+    Table(TableSource),
+    Query(QuerySource),
+}
+
+impl RegionSource {
+    #[must_use]
+    pub fn datasource(&self) -> &str {
+        match self {
+            Self::Table(t) => &t.datasource,
+            Self::Query(q) => &q.datasource,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TableSource {
@@ -285,6 +333,106 @@ pub struct TableSource {
     pub order_by: Vec<OrderBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_size: Option<u32>,
+}
+
+/// A read-only query source for report regions (schema 1.1, ADR-0015).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuerySource {
+    pub datasource: String,
+    pub query: Query,
+    /// Output column that identifies a row (needed for a `row_link`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order_by: Vec<OrderBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Query {
+    /// One SELECT statement in an explicit dialect, with `:P10_ITEM` bind variables only.
+    Sql(SqlQuery),
+    /// Portable declarative query rendered by each adapter in its own dialect.
+    QueryBuilder(QueryBuilder),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SqlQuery {
+    pub dialect: SqlDialect,
+    pub statement: String,
+}
+
+/// SQL dialect a statement is written in. It must match the datasource's type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SqlDialect {
+    Postgres,
+}
+
+impl SqlDialect {
+    /// Whether statements in this dialect can run on a datasource of `kind`.
+    #[must_use]
+    pub fn runs_on(self, kind: DatasourceType) -> bool {
+        matches!((self, kind), (Self::Postgres, DatasourceType::Postgres))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryBuilder {
+    pub source: QueryTable,
+    pub select: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<QueryFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryTable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub table: String,
+}
+
+/// `column operator operand`; filters are combined with AND.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueryFilter {
+    pub column: String,
+    pub operator: FilterOperator,
+    /// Qualified page item name, e.g. `P10_DEPARTMENT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<String>,
+    /// Constant operand (string, number or boolean); bound like any other value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOperator {
+    Equals,
+    NotEquals,
+    GreaterThan,
+    GreaterThanOrEqual,
+    LessThan,
+    LessThanOrEqual,
+    /// Case-insensitive substring match on the column's text form.
+    Contains,
+    IsNull,
+    IsNotNull,
+}
+
+impl FilterOperator {
+    /// `is_null` / `is_not_null` compare with nothing; every other operator needs an operand.
+    #[must_use]
+    pub fn takes_operand(self) -> bool {
+        !matches!(self, Self::IsNull | Self::IsNotNull)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

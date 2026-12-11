@@ -53,8 +53,8 @@ fn source() -> TableSource {
         .unwrap()
         .definition;
     def.page("request_list").unwrap().regions[0]
-        .source
-        .clone()
+        .table_source()
+        .cloned()
         .unwrap()
 }
 

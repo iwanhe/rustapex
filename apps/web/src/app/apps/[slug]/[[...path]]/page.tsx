@@ -11,6 +11,7 @@ import { signOut } from "@/app/login/actions";
 import { ApiError, getAppShell, getPageState, getRegionRows, getRuntimePage, getSession } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
 import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
+import { tableSource } from "@/lib/sources";
 
 import { searchLovAction, submitPageAction } from "./actions";
 
@@ -33,7 +34,7 @@ export default function RuntimePage({ params, searchParams }: PageProps<"/apps/[
 /** The page's form region with a table source (the server allows at most one). */
 function boundForm(regions: Region[] | undefined): Region | undefined {
   for (const region of regions ?? []) {
-    if (region.type === "form" && region.source) return region;
+    if (region.type === "form" && tableSource(region)) return region;
     const nested = boundForm(region.regions);
     if (nested) return nested;
   }
@@ -64,10 +65,10 @@ async function bindForm(
   };
 }
 
-/** Report regions with a table source, nested ones included. */
+/** Report regions with a table source, nested ones included (query sources are not served yet). */
 function reportRegions(regions: Region[] | undefined): Region[] {
   return (regions ?? []).flatMap((region) => [
-    ...((region.type === "report" || region.type === "interactive_report") && region.source ? [region] : []),
+    ...((region.type === "report" || region.type === "interactive_report") && tableSource(region) ? [region] : []),
     ...reportRegions(region.regions),
   ]);
 }

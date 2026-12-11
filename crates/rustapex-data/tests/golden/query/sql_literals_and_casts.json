@@ -1,0 +1,6 @@
+{ "page": { "id": "requests", "page_number": 10, "name": "Requests", "path": "/requests",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" },
+      { "name": "search", "type": "text" } ] } ] },
+  "query": { "type": "sql", "dialect": "postgres",
+             "statement": "select amount::numeric(12, 2) as amount, ':P10_NOT_A_BIND' as label from purchase_requests where status = 'OPEN' and title ilike '%' || :P10_SEARCH || '%'" } }

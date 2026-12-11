@@ -46,8 +46,8 @@ impl FormAccess {
         region: &Region,
         table: &TableMetadata,
     ) -> Result<Self, DataError> {
-        let source = region.source.as_ref().ok_or_else(|| {
-            DataError::Unsupported(format!("region `{}` has no source", region.id))
+        let source = region.table_source().ok_or_else(|| {
+            DataError::Unsupported(format!("region `{}` has no table source", region.id))
         })?;
         let column = |name: &str| -> Result<Col, DataError> {
             let meta = table

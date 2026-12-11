@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use rustapex_data::{AuditSink, DataChange, DataError, DataOperation, FormAccess, Record};
 use rustapex_db::{DatabaseAdapter, QueryRequest, TableRef, Value};
 use rustapex_db_postgres::PostgresAdapter;
-use rustapex_metadata::model::Region;
+use rustapex_metadata::model::{Region, RegionSource};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -305,7 +305,10 @@ async fn tables_without_a_usable_key_are_rejected(pool: PgPool) {
         .await
         .unwrap();
     let mut region = form_region();
-    region.source.as_mut().unwrap().primary_key = None;
+    match region.source.as_mut() {
+        Some(RegionSource::Table(t)) => t.primary_key = None,
+        other => panic!("expected a table source, got {other:?}"),
+    }
     assert!(matches!(
         FormAccess::new(db.dialect(), &region, &meta),
         Err(DataError::Unsupported(_))
