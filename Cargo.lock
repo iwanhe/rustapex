@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-auth"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-cli"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-core"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-data"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "regex",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-db"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "rust_decimal",
@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-db-postgres"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-metadata"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "hex",
  "jsonschema",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-server"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
