@@ -1944,6 +1944,8 @@ dependencies = [
  "rustapex-server",
  "serde_json",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2035,7 +2037,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
- "subtle",
  "thiserror",
  "time",
  "tokio",

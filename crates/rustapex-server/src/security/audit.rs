@@ -20,6 +20,7 @@ pub const ANONYMOUS: &str = "anonymous";
 pub struct SecurityEvent<'a> {
     pub action: &'a str,
     pub actor: &'a str,
+    pub actor_id: Option<uuid::Uuid>,
     /// Username for sign-in events, request path for `access_denied`.
     pub object_id: Option<&'a str>,
     pub detail: Value,
@@ -34,11 +35,12 @@ pub async fn record(pool: &PgPool, ctx: &RequestContext, event: SecurityEvent<'_
     }
     let object_id: Option<String> = event.object_id.map(|o| o.chars().take(200).collect());
     let result = sqlx::query(
-        "insert into audit_logs (id, actor, action, object_type, object_id, new_data, ip_address, correlation_id)
-         values ($1, $2, $3, 'security', $4, $5, $6::inet, $7)",
+        "insert into audit_logs (id, actor, actor_id, action, object_type, object_id, new_data, ip_address, correlation_id)
+         values ($1, $2, $3, $4, 'security', $5, $6, $7::inet, $8)",
     )
     .bind(rustapex_core::new_id())
     .bind(event.actor)
+    .bind(event.actor_id)
     .bind(event.action)
     .bind(object_id)
     .bind(data)
@@ -72,23 +74,32 @@ pub async fn access_denied(
     let token = crate::routes::auth::session_token(request.headers());
     let response = next.run(request).await;
     let status = response.status();
+    // The platform API leaves the authenticated caller (token or session) on the response.
+    let principal = response
+        .extensions()
+        .get::<crate::authz::Principal>()
+        .map(|p| (p.user.id, p.user.username.clone()));
     let denied = status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN;
     if denied
         && path.starts_with("/api/")
         && !(status == StatusCode::UNAUTHORIZED && is_expected_401(&method, &path))
     {
-        let actor = match &token {
-            Some(t) => crate::routes::auth::username_for(&state, t)
-                .await
-                .unwrap_or_else(|| ANONYMOUS.to_owned()),
-            None => ANONYMOUS.to_owned(),
+        let known = match (principal, &token) {
+            (Some(p), _) => Some(p),
+            (None, Some(t)) => crate::routes::auth::user_for(&state, t).await,
+            (None, None) => None,
         };
+        let (actor_id, actor) = known.map_or_else(
+            || (None, ANONYMOUS.to_owned()),
+            |(id, name)| (Some(id), name),
+        );
         record(
             state.pool(),
             &ctx,
             SecurityEvent {
                 action: "access_denied",
                 actor: &actor,
+                actor_id,
                 object_id: Some(&path),
                 detail: json!({ "method": method.as_str(), "status": status.as_u16() }),
             },

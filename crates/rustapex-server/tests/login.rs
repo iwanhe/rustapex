@@ -11,13 +11,15 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use rustapex_auth::{NewUser, Password, SESSION_COOKIE, SessionToken, UserStatus, UserStore};
 use rustapex_server::security::{LoginThrottleConfig, RateLimitConfig, SecurityConfig};
-use rustapex_server::{AdminToken, AppState, router};
+use rustapex_server::{AppState, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+mod common;
+use common::TOKEN;
+
 const PASSWORD: &str = "kata-sandi-yang-panjang";
-const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
 const HELLO: &str = include_str!("../../../examples/hello-world/app.yaml");
 
 struct Reply {
@@ -113,12 +115,7 @@ async fn create_user(pool: &PgPool, username: &str) -> UserStore {
 }
 
 fn app_with(pool: PgPool, security: SecurityConfig) -> Router {
-    router(
-        AppState::builder(pool)
-            .admin_token(Some(AdminToken::new(TOKEN).unwrap()))
-            .security(security)
-            .build(),
-    )
+    router(AppState::builder(pool).security(security).build())
 }
 
 async fn audit(
@@ -454,6 +451,7 @@ async fn cross_origin_posts_and_session_fixation_are_refused(pool: PgPool) {
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn runtime_serves_protected_apps_to_signed_in_users_only(pool: PgPool) {
     create_user(&pool, "agus").await;
+    common::seed_admin(&pool).await;
     let app = app_with(pool.clone(), SecurityConfig::default());
     let c = Client::new(&app, "203.0.113.30");
     let admin = |method: Method, uri: String, body: String, ct: &'static str| {

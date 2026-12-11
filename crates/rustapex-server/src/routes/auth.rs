@@ -4,6 +4,7 @@
 //! POST /api/v1/auth/login     {"username","password"} → user, CSRF token, session cookie
 //! GET  /api/v1/auth/session   current user, CSRF token and session deadlines, or 401
 //! POST /api/v1/auth/logout    ends the session (idempotent), clears the cookie
+//! *    /api/v1/auth/tokens    personal API tokens (see `tokens`)
 //! ```
 //!
 //! Failed sign-ins always answer `401 invalid_credentials` with the same message, whether
@@ -37,6 +38,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(login))
         .route("/session", get(current_session))
         .route("/logout", post(logout))
+        .merge(super::tokens::router())
 }
 
 /// The session token from the request cookies, if well-formed.
@@ -77,10 +79,18 @@ pub(crate) async fn signed_in(
     Ok(user.map(|u| (u, session, token)))
 }
 
-/// Username behind a token in any state; for audit attribution only.
-pub(crate) async fn username_for(state: &AppState, token: &SessionToken) -> Option<String> {
+/// User (id, username) behind a token in any state; for audit attribution only.
+pub(crate) async fn user_for(
+    state: &AppState,
+    token: &SessionToken,
+) -> Option<(uuid::Uuid, String)> {
     let id = state.sessions().user_of(token).await.ok()??;
-    state.users().get(id).await.ok()?.map(|u| u.username)
+    state
+        .users()
+        .get(id)
+        .await
+        .ok()?
+        .map(|u| (u.id, u.username))
 }
 
 fn with_cookie(mut res: Response, cookie: &str) -> Response {
@@ -103,16 +113,29 @@ fn rfc3339(t: time::OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
-fn session_body(user: &User, session: &Session, token: &SessionToken) -> Value {
-    json!({
+/// Session payload: the user, their platform roles (for showing the Builder; the server
+/// re-checks on every call), the CSRF token and the session deadlines.
+async fn session_body(
+    state: &AppState,
+    user: &User,
+    session: &Session,
+    token: &SessionToken,
+) -> ApiResult<Value> {
+    let platform_roles = state
+        .roles()
+        .platform_roles(user.id)
+        .await
+        .map_err(auth_error)?;
+    Ok(json!({
         "user": user,
+        "platform_roles": platform_roles,
         "csrf_token": token.csrf_token(),
         "session": {
             "created_at": rfc3339(session.created_at),
             "idle_expires_at": rfc3339(session.idle_expires_at),
             "absolute_expires_at": rfc3339(session.absolute_expires_at),
         }
-    })
+    }))
 }
 
 /// Sign-in request. Deliberately not `Debug`: it holds a password.
@@ -138,6 +161,7 @@ async fn login(
     let failed = |reason: &'static str| SecurityEvent {
         action: "login_failed",
         actor: audit::ANONYMOUS,
+        actor_id: None,
         object_id: Some(&username),
         detail: json!({ "reason": reason }),
     };
@@ -199,6 +223,7 @@ async fn login(
         SecurityEvent {
             action: "login",
             actor: &user.username,
+            actor_id: Some(user.id),
             object_id: Some(&user.username),
             detail: json!({ "session_id": session.id }),
         },
@@ -206,7 +231,7 @@ async fn login(
     .await;
     let cookie = session_cookie(&token, &state.sessions().config());
     Ok(with_cookie(
-        Json(session_body(&user, &session, &token)).into_response(),
+        Json(session_body(&state, &user, &session, &token).await?).into_response(),
         &cookie,
     ))
 }
@@ -216,7 +241,9 @@ async fn current_session(State(state): State<AppState>, headers: HeaderMap) -> A
         return Ok(signed_out("not signed in"));
     }
     Ok(match signed_in(&state, &headers).await? {
-        Some((user, session, token)) => Json(session_body(&user, &session, &token)).into_response(),
+        Some((user, session, token)) => {
+            Json(session_body(&state, &user, &session, &token).await?).into_response()
+        }
         None => signed_out("your session has ended; sign in again"),
     })
 }
@@ -227,20 +254,24 @@ async fn logout(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     if let Some(token) = session_token(&headers) {
-        let actor = username_for(&state, &token).await;
+        let actor = user_for(&state, &token).await;
         let ended = state
             .sessions()
             .revoke(&token, "logout")
             .await
             .map_err(auth_error)?;
         if ended {
-            let actor = actor.unwrap_or_else(|| audit::ANONYMOUS.to_owned());
+            let (actor_id, actor) = actor.map_or_else(
+                || (None, audit::ANONYMOUS.to_owned()),
+                |(id, name)| (Some(id), name),
+            );
             audit::record(
                 state.pool(),
                 &ctx,
                 SecurityEvent {
                     action: "logout",
                     actor: &actor,
+                    actor_id,
                     object_id: Some(&actor),
                     detail: json!({}),
                 },

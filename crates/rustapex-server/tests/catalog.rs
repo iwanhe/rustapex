@@ -7,12 +7,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use rustapex_server::{AdminToken, AppState, StaticSecrets, router};
+use rustapex_server::{AppState, StaticSecrets, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
+mod common;
+use common::TOKEN;
+
 const PURCHASE_REQUEST: &str = include_str!("../../../examples/purchase-request/app.yaml");
 
 const PURCHASE_TABLE: &str = "create table purchase_requests (
@@ -40,8 +42,7 @@ async fn app_for(pool: PgPool) -> Router {
         .unwrap();
     let secrets = StaticSecrets::new([("RUSTAPEX_DB_PRIMARY", url_for(&db))]);
     router(AppState::with_secrets(
-        pool,
-        Some(AdminToken::new(TOKEN).unwrap()),
+        common::seeded(pool).await,
         Arc::new(secrets),
     ))
 }
@@ -214,8 +215,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
 async fn publish_needs_a_reachable_datasource(pool: PgPool) {
     // No secret configured for RUSTAPEX_DB_PRIMARY: verification is impossible → 503, not 422.
     let app = router(AppState::with_secrets(
-        pool,
-        Some(AdminToken::new(TOKEN).unwrap()),
+        common::seeded(pool).await,
         Arc::new(StaticSecrets::default()),
     ));
     call(

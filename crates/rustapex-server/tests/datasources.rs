@@ -6,12 +6,13 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use rustapex_server::{AdminToken, AppState, StaticSecrets, router};
+use rustapex_server::{AppState, StaticSecrets, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
+mod common;
+use common::TOKEN;
 
 /// `DATABASE_URL` with its database name replaced.
 fn url_for(database: &str) -> String {
@@ -67,8 +68,10 @@ async fn test_connection_reports_each_datasource(pool: PgPool) {
             "postgres://nobody@127.0.0.1:1/none".to_owned(),
         ),
     ]);
-    let token = Some(AdminToken::new(TOKEN).unwrap());
-    let app = router(AppState::with_secrets(pool, token, Arc::new(secrets)));
+    let app = router(AppState::with_secrets(
+        common::seeded(pool).await,
+        Arc::new(secrets),
+    ));
 
     let doc = app_doc(json!({
         "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" },
@@ -148,8 +151,10 @@ async fn test_connection_reports_each_datasource(pool: PgPool) {
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn platform_secrets_are_rejected_at_import(pool: PgPool) {
     let secrets = StaticSecrets::new([("DATABASE_URL", url_for("postgres"))]);
-    let token = Some(AdminToken::new(TOKEN).unwrap());
-    let app = router(AppState::with_secrets(pool, token, Arc::new(secrets)));
+    let app = router(AppState::with_secrets(
+        common::seeded(pool).await,
+        Arc::new(secrets),
+    ));
     let doc =
         app_doc(json!({ "primary": { "type": "postgres", "connection_secret": "DATABASE_URL" } }));
     let (status, body) = call(

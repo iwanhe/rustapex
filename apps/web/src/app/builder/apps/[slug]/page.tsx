@@ -9,6 +9,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ApiError, getApplication } from "@/lib/api";
 import { formatTimestamp } from "@/lib/format";
 
+import { signInAgainOn401 } from "../../guard";
+
 export default function ApplicationPage({ params }: PageProps<"/builder/apps/[slug]">) {
   return (
     <div className="flex flex-col gap-6">
@@ -31,6 +33,7 @@ async function ApplicationDetail({ params }: { params: Promise<{ slug: string }>
     data = await getApplication(slug);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
+    signInAgainOn401(error, `/builder/apps/${encodeURIComponent(slug)}`);
     return <ErrorPanel error={error} />;
   }
   const { application: app, versions } = data;

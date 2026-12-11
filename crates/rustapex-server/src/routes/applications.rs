@@ -12,6 +12,13 @@
 //! GET    /api/v1/applications/{slug}/datasources      test each datasource connection
 //! GET    /api/v1/applications/{slug}/datasources/{name}/tables          ?schema=
 //! GET    /api/v1/applications/{slug}/datasources/{name}/tables/{table}  ?schema=
+//! GET    /api/v1/applications/{slug}/roles                         roles and their holders
+//! PUT    /api/v1/applications/{slug}/roles/{role}/users/{username} assign (ADMIN)
+//! DELETE /api/v1/applications/{slug}/roles/{role}/users/{username} remove (ADMIN)
+//!
+//! Callers authenticate with a personal API token or a session (see `authz`). Reading needs
+//! `apps:read` (ADMIN, DEVELOPER, AUDITOR), changing metadata and reading datasource
+//! catalogues `apps:write` (ADMIN, DEVELOPER), role assignment `roles:manage` (ADMIN).
 //!
 //! Publish and rollback first verify every referenced table and column against the
 //! datasource catalogue (E05-009); mismatches are returned as `catalog` issues (422).
@@ -23,11 +30,12 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router, middleware};
+use rustapex_auth::Permission;
 use rustapex_metadata::{Format, ValidatedDefinition};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::Audit;
+use crate::authz::{Audit, Caller};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store;
@@ -46,9 +54,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/{slug}/datasources/{name}/tables/{table}",
             get(describe_table),
         )
+        .merge(super::roles::router())
         .route_layer(middleware::from_fn_with_state(
             state,
-            crate::auth::require_admin,
+            crate::authz::require_platform,
         ))
 }
 
@@ -65,13 +74,13 @@ async fn detail(State(state): State<AppState>, Path(slug): Path<String>) -> ApiR
     Ok(Json(json!({ "application": app, "versions": versions })))
 }
 
-/// `POST /api/v1/metadata/validate` — admin-protected dry run used by the CLI and CI.
+/// `POST /api/v1/metadata/validate` — dry run used by the CLI and CI (`apps:write`).
 pub fn validate_router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/validate", post(validate))
         .route_layer(middleware::from_fn_with_state(
             state,
-            crate::auth::require_admin,
+            crate::authz::require_platform,
         ))
 }
 
@@ -222,10 +231,13 @@ async fn export(
 
 /// Tests every datasource of the application (published version, else latest draft) —
 /// the platform's "test connection". Always 200; each entry carries its own status.
+/// Needs `apps:write`: it reaches out to application databases.
 async fn datasources(
     State(state): State<AppState>,
+    Caller(caller): Caller,
     Path(slug): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
     let ws = store::default_workspace(state.pool()).await?;
     let app = store::get_application(state.pool(), ws, &slug).await?;
     let record = store::get_version(state.pool(), app.id, None)
@@ -304,9 +316,11 @@ async fn app_datasource(
 /// Schema discovery (E05-005): tables and views the datasource user can see.
 async fn list_tables(
     State(state): State<AppState>,
+    Caller(caller): Caller,
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<SchemaQuery>,
 ) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
     let ds = app_datasource(&state, &slug, &name).await?;
     let adapter = state.datasources().adapter(&ds)?;
     let tables = adapter
@@ -319,9 +333,11 @@ async fn list_tables(
 /// Schema discovery (E05-005): columns of one table or view. Always read fresh.
 async fn describe_table(
     State(state): State<AppState>,
+    Caller(caller): Caller,
     Path((slug, name, table)): Path<(String, String, String)>,
     Query(q): Query<SchemaQuery>,
 ) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
     let ds = app_datasource(&state, &slug, &name).await?;
     state.datasources().invalidate(&ds.connection_secret);
     let meta = state

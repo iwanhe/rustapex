@@ -5,11 +5,11 @@
 //! | Surface | Prefix | Access |
 //! |---|---|---|
 //! | Probes | `/health`, `/ready` | public |
-//! | Platform API | `/api/v1/applications` | admin bearer token (until E07 brings login/RBAC) |
-//! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session for `authentication: true` |
-//! | Auth API | `/api/v1/auth` | sign-in, session, sign-out (E07) |
+//! | Platform API | `/api/v1/applications`, `/api/v1/metadata` | personal API token or session, by platform role (E07-005/010) |
+//! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session; pages, regions, items and buttons by application role (E07-006) |
+//! | Auth API | `/api/v1/auth` | sign-in, session, sign-out, personal API tokens (E07) |
 
-mod auth;
+mod authz;
 mod catalog;
 mod config;
 mod data_audit;
@@ -30,7 +30,7 @@ use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetReques
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
-pub use config::{AdminToken, BootstrapAdmin, LogFormat, ServerConfig};
+pub use config::{BootstrapAdmin, LogFormat, ServerConfig};
 pub use data_audit::PlatformAuditSink;
 pub use datasources::{EnvSecrets, SecretResolver, StaticSecrets};
 pub use state::{AppState, AppStateBuilder};
@@ -112,10 +112,6 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
             .context("running migrations")?;
         tracing::info!("platform migrations are up to date");
     }
-    if config.admin_token.is_none() {
-        tracing::warn!("RUSTAPEX_ADMIN_TOKEN is not set: the platform API is disabled");
-    }
-
     let users = rustapex_auth::UserStore::new(pool.clone());
     if let Some(admin) = &config.bootstrap_admin {
         let new = rustapex_auth::NewUser {
@@ -137,8 +133,9 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         );
     }
 
+    bootstrap_access(&pool, &config).await?;
+
     let state = AppState::builder(pool)
-        .admin_token(config.admin_token.clone())
         .security(config.security.clone())
         .build();
     match state
@@ -162,6 +159,69 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("serving HTTP")
+}
+
+/// Start-up access set-up: makes the bootstrap user ADMIN when no active administrator
+/// exists (fresh installs and upgrades from before RBAC) and registers the bootstrap API
+/// token. Never logs a secret.
+async fn bootstrap_access(pool: &sqlx::PgPool, config: &ServerConfig) -> anyhow::Result<()> {
+    let Some(username) = &config.bootstrap_username else {
+        if config.bootstrap_api_token.is_some() {
+            tracing::warn!(
+                "RUSTAPEX_BOOTSTRAP_API_TOKEN is ignored: it needs RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME"
+            );
+        }
+        return Ok(());
+    };
+    let roles = rustapex_auth::RoleStore::new(pool.clone());
+    match roles.ensure_admin(username).await {
+        Ok(true) => tracing::info!(
+            username = %username,
+            "no active administrator existed: granted ADMIN to the bootstrap user"
+        ),
+        Ok(false) => {}
+        Err(e) => anyhow::bail!("granting the bootstrap administrator role failed: {e}"),
+    }
+    let Some(token) = &config.bootstrap_api_token else {
+        return Ok(());
+    };
+    let users = rustapex_auth::UserStore::new(pool.clone());
+    let Some(user) = users
+        .find(username)
+        .await
+        .map_err(|e| anyhow::anyhow!("looking up the bootstrap user failed: {e}"))?
+    else {
+        tracing::warn!(
+            "RUSTAPEX_BOOTSTRAP_API_TOKEN is ignored: the bootstrap user does not exist"
+        );
+        return Ok(());
+    };
+    let new = rustapex_auth::NewApiToken {
+        name: "bootstrap".to_owned(),
+        scopes: vec![
+            rustapex_auth::Permission::AppsRead,
+            rustapex_auth::Permission::AppsWrite,
+        ],
+        lifetime: None,
+    };
+    let tokens = rustapex_auth::ApiTokenStore::new(pool.clone());
+    match tokens
+        .register(
+            user.id,
+            token,
+            &new,
+            &rustapex_auth::AuditActor::named("bootstrap"),
+        )
+        .await
+    {
+        Ok(Some(_)) => tracing::info!(
+            username = %user.username,
+            "registered the bootstrap API token (scopes apps:read, apps:write)"
+        ),
+        Ok(None) => tracing::debug!("bootstrap API token already registered"),
+        Err(e) => anyhow::bail!("registering the bootstrap API token failed: {e}"),
+    }
+    Ok(())
 }
 
 async fn shutdown_signal() {

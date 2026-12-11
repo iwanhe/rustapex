@@ -30,7 +30,7 @@ workflows · REST APIs · settings · deployment.
 | FR-PAGE-003 | Page name | P0 | ✅ |
 | FR-PAGE-004 | URL/path | P0 | ✅ |
 | FR-PAGE-005 | Page layout | P0 | ✅ single/two/three column |
-| FR-PAGE-006 | Page access control | P0 | ◐ declared + enforced for anonymous; roles in E07 |
+| FR-PAGE-006 | Page access control | P0 | ✅ enforced server-side by application role (E07-006) |
 | FR-PAGE-007 | Page navigation | P0 | ✅ side/top menu |
 | FR-PAGE-008 | Page template | P1 | ☐ |
 | FR-PAGE-009 | Responsive layout | P0 | ✅ |
@@ -121,10 +121,12 @@ Default roles: ADMIN, DEVELOPER, APP_USER, APPROVER, AUDITOR.
 **Status:** platform users, Argon2id hashing and server-side sessions ✅ (E07-001/002/004: `rustapex user …`,
 one-time bootstrap admin, `GET /api/v1/auth/session`, `POST /api/v1/auth/logout`); sign-in
 (`POST /api/v1/auth/login`, web `/login` with redirect back), CSRF tokens, sign-in throttling, global
-rate limit and security-event audit ✅ (E07-003/007/008/011). Applications with
-`authentication: true` are served to signed-in users; role-guarded objects stay stripped until RBAC ☐
-(E07-005). Interim admin token for the platform API and Basic auth for the Builder remain until
-E07-010 ([ADR-0009](adr/0009-interim-admin-authentication.md)).
+rate limit and security-event audit ✅ (E07-003/007/008/011). RBAC ✅ (E07-005/006/010,
+[ADR-0012](adr/0012-rbac-and-personal-api-tokens.md)): platform roles ADMIN, DEVELOPER, AUDITOR on
+the platform API and Builder; application roles (APP_USER, APPROVER, … as declared in metadata)
+assigned per user and enforced on pages, regions, items and buttons; personal API tokens replace the
+interim admin token, and the Builder uses sign-in instead of Basic auth. Button-level checks on
+submit/processes arrive with E04-011; row-level policies (P1) ☐.
 
 ## 9. Workflow (FR-WF)
 
@@ -175,7 +177,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ |
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ render only |
-| E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ◐ users, passwords, sessions, login, CSRF, security audit, rate limiting ✅; RBAC ☐ |
+| E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
 | E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
 | E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅ except init); package, promotion, rollback (P1, rollback ✅) | ◐ |
@@ -188,9 +190,9 @@ Performance targets must be measured with benchmarks, not claimed.
 | AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
 | AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ☐ Phase 1 |
 | AC-04 | Report with pagination, sorting, filtering, authorization | ☐ Phase 1 |
-| AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ◐ redirect, session, logout ✅ (E07-003/004); permissions in E07-005 |
+| AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ✅ redirect, session, logout (E07-003/004); role-based access (E07-005/006) |
 | AC-06 | Export/import: readable, version-controllable, equivalent on import, IDs consistent, validated first | ✅ (checksum-equal round trip) |
 | AC-07 | Publish: immutable published version, runtime uses it, drafts do not affect runtime, rollback | ✅ (DB-enforced immutability) |
-| AC-08 | Direct API call without permission is rejected and audited | ✅ rejected + `access_denied` audit (E07-011) |
+| AC-08 | Direct API call without permission is rejected and audited | ✅ rejected + `access_denied` audit with the user (E07-011, E07-006) |
 | AC-09 | Docker Compose: runtime + DB start, migrations run, health passes, builder accessible, sample opens | ✅ CI smoke test |
 | AC-10 | CI: fmt, clippy, Rust tests, frontend lint, typecheck, build, integration tests, security checks | ✅ |

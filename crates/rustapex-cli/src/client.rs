@@ -60,6 +60,16 @@ impl Client {
         Ok(self.send(req).await?.json().await?)
     }
 
+    pub async fn put(&self, path: &str) -> anyhow::Result<()> {
+        self.send(self.request(Method::PUT, path)).await?;
+        Ok(())
+    }
+
+    pub async fn delete(&self, path: &str) -> anyhow::Result<()> {
+        self.send(self.request(Method::DELETE, path)).await?;
+        Ok(())
+    }
+
     /// Creates the application, or saves the document as its draft if it already exists.
     pub async fn import(&self, slug: &str, text: &str, format: Format) -> anyhow::Result<Value> {
         let content_type = match format {
@@ -119,7 +129,27 @@ async fn check(res: Response) -> anyhow::Result<Response> {
         }
     }
     if status == StatusCode::UNAUTHORIZED {
-        text.push_str("\n  hint: set RUSTAPEX_ADMIN_TOKEN or pass --token");
+        text.push_str(
+            "\n  hint: set RUSTAPEX_TOKEN or pass --token (create one with `rustapex token create`)",
+        );
+    } else if status == StatusCode::FORBIDDEN {
+        text.push_str(
+            "\n  hint: the token's user lacks a platform role or the token a scope for this",
+        );
     }
     bail!(text)
+}
+
+/// Percent-encodes one path segment (slugs, role names and usernames are mostly ASCII-safe,
+/// but usernames may contain `@` or `.`).
+pub fn encode(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

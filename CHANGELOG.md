@@ -53,15 +53,47 @@ All notable changes to this project are documented here. The format follows
 - Security event audit: `login`, `login_failed`, `logout`, `access_denied`, `session_revoked`, with
   IP, user agent and correlation id (E07-011, #26).
 
+- RBAC (E07-005, #22): platform roles `ADMIN`, `DEVELOPER`, `AUDITOR` on the platform API and
+  Builder; application roles synchronised from the published metadata on publish and rollback
+  (retired, not deleted, when a version drops them) and assigned per user through
+  `GET/PUT/DELETE /api/v1/applications/{slug}/roles[/{role}/users/{username}]`; the last active
+  administrator cannot be removed. Migration `20261211000001_rbac_api_tokens`. ADR-0012.
+- Object authorization (E07-006, #23): pages, regions, items and buttons with an `authorization`
+  are checked against the user's application roles on every request (any-of); hidden objects are
+  stripped server-side, direct page and region-rows requests answer 401 / 403, and denials are
+  audited with the user.
+- Personal API tokens (E07-010, #25): `rpx_` tokens stored as SHA-256, scopes `apps:read`,
+  `apps:write`, `roles:manage`, effective rights = scopes ∩ the owner's platform roles, default
+  expiry 90 days (max 365), revocation; `GET/POST /api/v1/auth/tokens`,
+  `DELETE /api/v1/auth/tokens/{id}` (session + CSRF only).
+- CLI: `rustapex user grant|revoke <user> <ROLE>`, roles in `user list`,
+  `rustapex token create|list|revoke`, `rustapex app roles|assign|unassign`; `RUSTAPEX_TOKEN` /
+  `--token` for API commands.
+- `RUSTAPEX_BOOTSTRAP_API_TOKEN` registers a non-expiring automation token for the bootstrap user
+  (used by the Compose `seed` job); at every start the bootstrap user is granted `ADMIN` when no
+  active administrator exists.
+- Audit rows carry `actor_id`; events `platform_role_grant`, `platform_role_revoke`, `role_assign`,
+  `role_unassign`, `roles_sync`, `api_token_create`, `api_token_revoke`.
+
 ### Changed
 
 - Applications with `security.authentication: true` are now served to signed-in users (previously
-  always 401). Role-guarded pages answer 403 to signed-in users until RBAC (E07-005).
+  always 401); role-guarded objects are evaluated against the user's application roles.
+- **Breaking:** the platform API accepts a signed-in session (with CSRF for writes) or a personal
+  API token instead of the shared admin token; the Builder signs in through `/login` instead of
+  HTTP Basic auth and forwards the user's session. ADR-0009 is superseded by ADR-0012.
 - `SessionStore::revoke_user` takes the acting user (recorded in the `session_revoked` event).
 - Compose pins the web container to `172.31.250.10` on a fixed `172.31.250.0/24` network so the
   server can trust exactly that proxy.
 - Publishing requires the draft that was verified (checksum match); a draft edited during
   verification is refused with 409.
+
+### Removed
+
+- **Breaking:** `RUSTAPEX_ADMIN_TOKEN` (server, web, CLI) and `RUSTAPEX_BUILDER_PASSWORD`. A server
+  that still has `RUSTAPEX_ADMIN_TOKEN` set logs a warning and ignores it. Upgrade: set
+  `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` to an existing user (it becomes `ADMIN` on start) or run
+  `rustapex user grant <user> ADMIN`, then create a token with `rustapex token create`.
 
 ### Fixed
 
