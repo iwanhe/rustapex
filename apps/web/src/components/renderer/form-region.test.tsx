@@ -112,7 +112,8 @@ describe("EditableForm", () => {
       P20_DESCRIPTION: "Taxi",
       P20_AMOUNT: "1.234,50",
     });
-    expect(screen.getByRole("status").textContent).toContain("Saved.");
+    // (`<output>` of the display-only item also has the role "status".)
+    expect(screen.getByText("Saved.").closest("[role=status]")).not.toBeNull();
     expect(window.location.search).toBe("?key=42");
   });
 
