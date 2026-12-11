@@ -36,6 +36,21 @@ export async function signIn(page: Page, username: string, next: string = REPORT
   await expect(page.getByTestId("signed-in-user")).toHaveText(username);
 }
 
+/** Password of the bootstrap administrator (`admin`), from the compose `.env`. */
+export function adminPassword(): string {
+  const password = process.env.RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD;
+  if (!password) throw new Error("Set RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD to the bootstrap administrator's password");
+  return password;
+}
+
+/** Signs in to the Builder as the bootstrap administrator. */
+export async function signInAdmin(page: Page, next = "/builder"): Promise<void> {
+  const username = process.env.RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME ?? "admin";
+  await page.goto(`/login?${new URLSearchParams({ next }).toString()}`);
+  await submitSignIn(page, username, adminPassword(), next);
+  await expect(page.getByTestId("signed-in-user")).toContainText("ADMIN");
+}
+
 export async function signOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login/);

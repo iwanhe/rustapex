@@ -3,6 +3,7 @@ import "server-only";
 import { cookies, headers } from "next/headers";
 
 import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-shared";
+import type { Definition, MetadataIssue } from "./builder/definition";
 import type { Page } from "./metadata.generated";
 import type {
   AppShell,
@@ -33,6 +34,8 @@ export class ApiError extends Error {
     message: string,
     /** The server's `x-request-id` for the failed call, for support. */
     readonly requestId: string | null = null,
+    /** Metadata validation findings (`invalid_metadata`, 422), located by path. */
+    readonly issues: MetadataIssue[] = [],
   ) {
     super(message);
     this.name = "ApiError";
@@ -64,7 +67,7 @@ async function forwardedHeaders(withSession: boolean): Promise<Record<string, st
 interface RequestInit2 {
   /** Forward the browser's session cookie (Builder, runtime and auth calls). */
   session?: boolean;
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT";
   body?: unknown;
   extraHeaders?: Record<string, string>;
 }
@@ -100,7 +103,7 @@ async function failure(res: Response): Promise<ApiError> {
 }
 
 interface ErrorBody {
-  error?: { code?: string; message?: string; items?: ItemError[] };
+  error?: { code?: string; message?: string; items?: ItemError[]; issues?: MetadataIssue[] };
 }
 
 function failureFrom(res: Response, body: ErrorBody | null): ApiError {
@@ -109,6 +112,7 @@ function failureFrom(res: Response, body: ErrorBody | null): ApiError {
     body?.error?.code ?? "error",
     body?.error?.message ?? res.statusText,
     res.headers.get("x-request-id"),
+    Array.isArray(body?.error?.issues) ? body.error.issues : [],
   );
 }
 
@@ -133,6 +137,90 @@ export async function getApplication(
   slug: string,
 ): Promise<{ application: ApplicationSummary; versions: VersionInfo[] }> {
   return request(`/api/v1/applications/${enc(slug)}`, { session: true });
+}
+
+/** A version's definition with the checksum the server stores for it. */
+export interface DefinitionRecord {
+  definition: Definition;
+  revision: number;
+  checksum: string;
+}
+
+/** The definition of one revision (`apps:read`), parsed from the JSON export. */
+export async function getDefinition(slug: string, revision: number): Promise<DefinitionRecord> {
+  const res = await send(`/api/v1/applications/${enc(slug)}/export?format=json&revision=${revision}`, {
+    session: true,
+  });
+  if (!res.ok) throw await failure(res);
+  return {
+    definition: (await res.json()) as Definition,
+    revision: Number(res.headers.get("x-rustapex-revision") ?? revision),
+    checksum: res.headers.get("x-rustapex-checksum") ?? "",
+  };
+}
+
+/** The YAML export of one revision, as the CLI writes it (read-only Metadata tab). */
+export async function getDefinitionYaml(slug: string, revision: number): Promise<string> {
+  const res = await send(`/api/v1/applications/${enc(slug)}/export?format=yaml&revision=${revision}`, {
+    session: true,
+    extraHeaders: { accept: "application/yaml" },
+  });
+  if (!res.ok) throw await failure(res);
+  return res.text();
+}
+
+/** Result of a write: the version the server stored. */
+export interface SavedVersion {
+  slug: string;
+  version: VersionInfo;
+  unchanged?: boolean;
+}
+
+/** Creates an application from a definition: draft r1 (`apps:write`). */
+export async function createApplication(csrfToken: string, definition: Definition): Promise<SavedVersion> {
+  return request("/api/v1/applications", {
+    method: "POST",
+    session: true,
+    body: definition,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+}
+
+/**
+ * Saves the draft. `baseChecksum` is the checksum of the version the edit started from; the
+ * server refuses the save with 412 when the draft changed in the meantime.
+ */
+export async function saveDraft(
+  slug: string,
+  csrfToken: string,
+  definition: Definition,
+  baseChecksum: string,
+): Promise<SavedVersion> {
+  return request(`/api/v1/applications/${enc(slug)}/draft`, {
+    method: "PUT",
+    session: true,
+    body: definition,
+    extraHeaders: { "x-csrf-token": csrfToken, "if-match": `"${baseChecksum}"` },
+  });
+}
+
+/** Publishes the draft whose checksum the user reviewed (`If-Match`). */
+export async function publishApplication(slug: string, csrfToken: string, draftChecksum: string): Promise<SavedVersion> {
+  return request(`/api/v1/applications/${enc(slug)}/publish`, {
+    method: "POST",
+    session: true,
+    extraHeaders: { "x-csrf-token": csrfToken, "if-match": `"${draftChecksum}"` },
+  });
+}
+
+/** Makes a superseded revision live again. */
+export async function rollbackApplication(slug: string, csrfToken: string, revision: number): Promise<SavedVersion> {
+  return request(`/api/v1/applications/${enc(slug)}/rollback`, {
+    method: "POST",
+    session: true,
+    body: { revision },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
 }
 
 // --- runtime API ---------------------------------------------------------------------

@@ -92,6 +92,9 @@ YAML/JSON ──parse──► JSON value ──JSON Schema──► typed model
 - The runtime only ever reads the version referenced by `applications.published_version_id`.
 - Publish and rollback verify the version against the datasource catalogue first; the publish
   carries the verified draft's checksum, so a draft edited mid-verification is refused (409).
+- Saves and publishes may send `If-Match: "<checksum>"` of the version they start from; when it
+  no longer matches, nothing changes and the answer is `412 precondition_failed` (ADR-0017).
+  The Builder always sends it.
 
 ## Runtime request lifecycle
 

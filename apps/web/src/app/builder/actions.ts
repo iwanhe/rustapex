@@ -1,0 +1,240 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+
+import {
+  ApiError,
+  createApplication,
+  getApplication,
+  getDefinition,
+  getSession,
+  publishApplication,
+  rollbackApplication,
+  saveDraft,
+} from "@/lib/api";
+import {
+  addNavigationItem,
+  addPage,
+  deletePage,
+  duplicatePage,
+  issuesByField,
+  moveNavigationItem,
+  newApplication,
+  removeNavigationItem,
+  setHomePage,
+  setNavigationType,
+  updateNavigationItem,
+  updatePage,
+  type Definition,
+  type Edit,
+  type NavigationType,
+  type PageType,
+} from "@/lib/builder/definition";
+import { editableRevision, type ActionState, type NewApplicationState } from "@/lib/builder/state";
+
+/**
+ * Builder Server Actions (E08-002, E08-003, E08-010). They run on the Next.js server and act
+ * as the signed-in user: the session cookie and its CSRF token go to the Rust server, which
+ * checks the platform role (`apps:write`) and validates every document. Next.js runs Server
+ * Actions only for same-origin POSTs. Every argument comes from the browser, so it is checked
+ * before use.
+ */
+
+const text = (form: FormData, name: string, max = 500): string => {
+  const value = form.get(name);
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+};
+
+const SLUG_PARAM = /^[a-z][a-z0-9-]{0,62}$/;
+const CHECKSUM = /^[0-9a-f]{64}$/;
+
+const NEW_APP_FIELDS: Record<string, string> = {
+  "/application/name": "name",
+  "/application/slug": "slug",
+  "/application/id": "id",
+  "/application/description": "description",
+  "/application/settings/theme": "theme",
+  "/application/settings/timezone": "timezone",
+  "/application/settings/locale": "locale",
+};
+
+async function csrfToken(): Promise<string | null> {
+  const session = await getSession().catch(() => null);
+  return session?.csrf_token ?? null;
+}
+
+function failure(error: unknown, fallback: string): ActionState {
+  if (error instanceof ApiError) {
+    if (error.status === 412) {
+      return {
+        status: "error",
+        message: "Someone else changed this application since you opened it. Reload the page and apply your change again.",
+        issues: [],
+        requestId: error.requestId,
+      };
+    }
+    return { status: "error", message: error.message, issues: error.issues, requestId: error.requestId };
+  }
+  console.error(fallback, error);
+  return { status: "error", message: fallback, issues: [] };
+}
+
+// --- create application (E08-002) ------------------------------------------------------
+
+export async function createApplicationAction(_prev: NewApplicationState, form: FormData): Promise<NewApplicationState> {
+  const values = {
+    name: text(form, "name", 200),
+    slug: text(form, "slug", 100),
+    id: text(form, "id", 100),
+    description: text(form, "description", 2000),
+    theme: text(form, "theme", 100),
+    timezone: text(form, "timezone", 100),
+    locale: text(form, "locale", 20),
+    authentication: form.get("authentication") === "on",
+  };
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", values, fieldErrors: {} };
+  try {
+    await createApplication(token, newApplication(values));
+  } catch (error) {
+    if (error instanceof ApiError) {
+      // Slug and id messages come from the server: schema issues by path, duplicates as 409.
+      const { fields, other } = issuesByField(error.issues, NEW_APP_FIELDS);
+      if (error.status === 409) {
+        if (/slug/.test(error.message)) fields.slug = error.message;
+        else if (/application\.id/.test(error.message)) fields.id = error.message;
+      }
+      const message =
+        other.length > 0
+          ? other.map((i) => `${i.path || "/"}: ${i.message}`).join(" ")
+          : Object.keys(fields).length > 0
+            ? "Some fields need a change."
+            : error.message;
+      return { status: "error", message, values, fieldErrors: fields, requestId: error.requestId };
+    }
+    console.error("create application failed", error);
+    return { status: "error", message: "The application could not be created. Try again.", values, fieldErrors: {} };
+  }
+  revalidatePath("/builder");
+  redirect(`/builder/apps/${encodeURIComponent(values.slug)}?created=1`);
+}
+
+// --- draft edits (E08-003) -------------------------------------------------------------
+
+type Operation = (definition: Definition, form: FormData) => Edit;
+
+const pageInput = (form: FormData) => ({
+  name: text(form, "name", 200),
+  page_number: Number(text(form, "page_number", 10)),
+  path: text(form, "path", 200),
+  type: text(form, "type", 20) as PageType,
+});
+
+const navItem = (form: FormData) => {
+  const icon = text(form, "icon", 63);
+  return { label: text(form, "label", 200), page: text(form, "page", 63), ...(icon ? { icon } : {}) };
+};
+
+const index = (form: FormData) => Number(text(form, "index", 6));
+
+const OPERATIONS: Record<string, Operation> = {
+  add_page: (d, f) => addPage(d, pageInput(f), f.get("add_to_navigation") === "on"),
+  update_page: (d, f) => updatePage(d, text(f, "page_id", 63), pageInput(f)),
+  duplicate_page: (d, f) => duplicatePage(d, text(f, "page_id", 63), pageInput(f)),
+  delete_page: (d, f) => deletePage(d, text(f, "page_id", 63)),
+  set_home_page: (d, f) => setHomePage(d, text(f, "page_id", 63)),
+  add_nav_item: (d, f) => addNavigationItem(d, navItem(f)),
+  update_nav_item: (d, f) => updateNavigationItem(d, index(f), navItem(f)),
+  remove_nav_item: (d, f) => removeNavigationItem(d, index(f)),
+  move_nav_up: (d, f) => moveNavigationItem(d, index(f), -1),
+  move_nav_down: (d, f) => moveNavigationItem(d, index(f), 1),
+  set_nav_type: (d, f) => setNavigationType(d, text(f, "nav_type", 20) as NavigationType),
+};
+
+/**
+ * Applies one Builder edit to the draft and saves it. The edit starts from the version the
+ * user was looking at (`base`, its checksum): if the draft changed since, nothing is saved.
+ * The server validates the saved document; its issues come back to the form.
+ */
+export async function editDraftAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const result = await applyEdit(form);
+  if (result.status !== "error") return result;
+  // React resets a form after its action; give the fields back so a refused edit can be corrected.
+  const values: Record<string, string> = {};
+  for (const field of ECHOED_FIELDS) {
+    const value = text(form, field, 500);
+    if (value) values[field] = value;
+  }
+  return { ...result, values };
+}
+
+const ECHOED_FIELDS = ["op", "page_id", "index", "name", "page_number", "path", "type", "label", "page", "icon", "nav_type"];
+
+async function applyEdit(form: FormData): Promise<ActionState> {
+  const slug = text(form, "slug", 63);
+  const base = text(form, "base", 64);
+  const operation = OPERATIONS[text(form, "op", 30)];
+  if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(base) || !operation) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    const { versions } = await getApplication(slug);
+    const revision = editableRevision(versions);
+    if (!revision) return { status: "error", message: "This application has no version to edit.", issues: [] };
+    const current = await getDefinition(slug, revision.revision);
+    if (current.checksum !== base) return failure(new ApiError(412, "precondition_failed", ""), "");
+    const edit = operation(current.definition, form);
+    if (!edit.ok) return { status: "error", message: edit.message, issues: [] };
+    const saved = await saveDraft(slug, token, edit.definition, base);
+    revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
+    return {
+      status: "ok",
+      message: saved.unchanged ? "Nothing changed." : `${edit.message} Saved to draft r${saved.version.revision}.`,
+      issues: [],
+    };
+  } catch (error) {
+    return failure(error, "The change could not be saved. Try again.");
+  }
+}
+
+// --- publish and rollback (E08-010) ----------------------------------------------------
+
+export async function publishAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const slug = text(form, "slug", 63);
+  const checksum = text(form, "checksum", 64);
+  if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(checksum)) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  let revision: number;
+  try {
+    revision = (await publishApplication(slug, token, checksum)).version.revision;
+  } catch (error) {
+    return failure(error, "The draft could not be published. Try again.");
+  }
+  revalidatePath("/builder");
+  // The publish control belongs to the draft, which is gone now: the page confirms instead.
+  redirect(`/builder/apps/${encodeURIComponent(slug)}?published=${revision}`);
+}
+
+export async function rollbackAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const slug = text(form, "slug", 63);
+  const revision = Number(text(form, "revision", 10));
+  if (!SLUG_PARAM.test(slug) || !Number.isInteger(revision) || revision < 1) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    const live = await rollbackApplication(slug, token, revision);
+    revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
+    revalidatePath("/builder");
+    return { status: "ok", message: `Revision r${live.version.revision} is live again.`, issues: [] };
+  } catch (error) {
+    return failure(error, "The rollback did not go through. Try again.");
+  }
+}

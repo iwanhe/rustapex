@@ -7,6 +7,10 @@
 //! DELETE /api/v1/applications/{slug}                  archive (runtime stops serving it)
 //! PUT    /api/v1/applications/{slug}/draft            save draft (new revision if none open)
 //! POST   /api/v1/applications/{slug}/publish          publish the draft
+//!
+//! Draft saves and publish accept `If-Match: "<checksum>"` (the checksum the caller read:
+//! the draft's, else the live version's for a save; the draft's for publish). A mismatch is
+//! refused with 412 `precondition_failed` and changes nothing (E08-010).
 //! POST   /api/v1/applications/{slug}/rollback         {"revision": n} → make n live again
 //! GET    /api/v1/applications/{slug}/export           ?format=yaml|json&revision=n
 //! GET    /api/v1/applications/{slug}/datasources      test each datasource connection
@@ -117,9 +121,10 @@ async fn save_draft(
     body: String,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let v = parse_body(&headers, &body)?;
+    let expected = if_match(&headers)?;
     let ws = store::default_workspace(state.pool()).await?;
     let (status, version, unchanged) =
-        match store::save_draft(state.pool(), ws, &slug, &v, &ctx).await? {
+        match store::save_draft(state.pool(), ws, &slug, &v, expected.as_deref(), &ctx).await? {
             store::DraftOutcome::Created(info) => (StatusCode::CREATED, info, false),
             store::DraftOutcome::Updated(info) => (StatusCode::OK, info, false),
             store::DraftOutcome::Unchanged(info) => (StatusCode::OK, info, true),
@@ -134,7 +139,9 @@ async fn publish(
     State(state): State<AppState>,
     Audit(ctx): Audit,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
+    let expected = if_match(&headers)?;
     let ws = store::default_workspace(state.pool()).await?;
     let app = store::get_application(state.pool(), ws, &slug).await?;
     let draft = store::get_draft(state.pool(), app.id)
@@ -142,6 +149,15 @@ async fn publish(
         .ok_or_else(|| {
             ApiError::Conflict(format!("application `{slug}` has no draft to publish"))
         })?;
+    if let Some(expected) = expected
+        && expected != draft.info.checksum
+    {
+        return Err(ApiError::PreconditionFailed(format!(
+            "the draft of `{slug}` changed since it was loaded (now revision {}); \
+             review it again before publishing",
+            draft.info.revision
+        )));
+    }
     verify_catalog(&state, &draft.definition).await?;
     let version = store::publish(state.pool(), ws, &slug, &draft.info.checksum, &ctx).await?;
     // Other replicas hear about it through `pg_notify` (sent on commit); this one drops its
@@ -370,6 +386,33 @@ fn discovery_error(e: rustapex_db::DatabaseError) -> ApiError {
             tracing::warn!(error = %other, "schema discovery failed");
             ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
         }
+    }
+}
+
+/// The checksum in an `If-Match` header: one entity tag, quoted (`"…"`) or bare, made of the
+/// 64 hex digits of a metadata checksum. `*` and absence mean "no precondition". Weak tags
+/// and lists are refused: a checksum is an exact match or nothing.
+fn if_match(headers: &HeaderMap) -> ApiResult<Option<String>> {
+    let Some(value) = headers.get(header::IF_MATCH) else {
+        return Ok(None);
+    };
+    let value = value
+        .to_str()
+        .map_err(|_| ApiError::BadRequest("If-Match is not valid text".to_owned()))?
+        .trim();
+    if value == "*" {
+        return Ok(None);
+    }
+    let tag = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    if tag.len() == 64 && tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(Some(tag.to_ascii_lowercase()))
+    } else {
+        Err(ApiError::BadRequest(
+            "If-Match must be one metadata checksum (64 hex digits), optionally quoted".to_owned(),
+        ))
     }
 }
 

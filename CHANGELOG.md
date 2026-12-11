@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Builder: create an application (name, slug, id, theme, time zone, locale, sign-in) as draft r1
+  with a home page and a menu; slug and id messages come from the server (E08-002, #30).
+- Builder: page list with number, name, path, type and regions; add, edit, duplicate (new region
+  ids, binds follow the page number) and delete pages, choose the home page; menu editor with
+  type, entries, order, edit and remove. Every change is saved to the draft and validated by the
+  server; the Builder adds warnings for unreachable pages, an empty menu and pages without
+  regions (E08-003, #31).
+- Builder: publish with a confirmation step, rollback to a superseded revision from the version
+  history, and a read-only Metadata tab with the YAML of the version being edited (E08-010, #38).
+- `If-Match` on `PUT /api/v1/applications/{slug}/draft` and `POST /api/v1/applications/{slug}/publish`:
+  a metadata checksum the save or publish must start from; a mismatch is `412
+  precondition_failed` and changes nothing (ADR-0017). Optional; clients without it are unchanged.
+- Playwright spec `05-builder`: create, duplicate slug, pages, publish, edit, publish, rollback.
+
 ## [0.2.0] — 2026-12-11 — Runtime MVP (Phase 1)
 
 ### Added

@@ -21,5 +21,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0014](0014-runtime-data-regions-lov-status-pages.md) | Report and form data, table LOVs and runtime status codes | Accepted |
 | [0015](0015-query-sources.md) | Query sources: validated SQL text and the query builder | Accepted |
 | [0016](0016-runtime-metadata-cache.md) | Runtime metadata cache with notifications and a TTL bound | Accepted |
+| [0017](0017-builder-edits-and-if-match.md) | Builder edits as whole-document drafts, guarded by `If-Match` | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).
