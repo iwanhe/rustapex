@@ -16,6 +16,7 @@
 mod coerce;
 mod crud;
 mod report;
+pub mod validate;
 
 use async_trait::async_trait;
 use rustapex_db::DatabaseError;

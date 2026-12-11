@@ -275,3 +275,117 @@ fn datasource_secrets_must_use_the_application_prefix() {
     doc["datasources"] = serde_json::json!({ "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } });
     assert!(validate(&doc).is_ok());
 }
+
+fn form_page(items: serde_json::Value, validations: serde_json::Value) -> serde_json::Value {
+    let mut doc = minimal();
+    doc["datasources"] = serde_json::json!({ "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } });
+    doc["pages"][0]["regions"] = serde_json::json!([
+        { "id": "f", "type": "form", "source": { "datasource": "primary", "table": "t" },
+          "items": items }
+    ]);
+    doc["pages"][0]["validations"] = validations;
+    doc
+}
+
+#[test]
+fn validation_parameters_are_checked() {
+    let items = serde_json::json!([
+        { "name": "code", "type": "text" },
+        { "name": "amount", "type": "number" }
+    ]);
+    let ok = form_page(
+        items.clone(),
+        serde_json::json!([
+            { "id": "a", "type": "min_length", "item": "code", "value": 2 },
+            { "id": "b", "type": "max_length", "item": "code", "value": "10" },
+            { "id": "c", "type": "greater_than", "item": "amount", "value": 0 },
+            { "id": "d", "type": "less_than", "item": "amount", "value": "2026-12-31" },
+            { "id": "e", "type": "range", "item": "amount", "min": 1, "max": 1 },
+            { "id": "f", "type": "pattern", "item": "code", "value": "[A-Z]{2}-[0-9]+" },
+            { "id": "g", "type": "email", "item": "code" }
+        ]),
+    );
+    validate(&ok).unwrap();
+
+    let bad = form_page(
+        items,
+        serde_json::json!([
+            { "id": "a", "type": "min_length", "item": "code", "value": -1 },
+            { "id": "b", "type": "max_length", "item": "code", "value": 2.5 },
+            { "id": "c", "type": "greater_than", "item": "amount", "value": "lots" },
+            { "id": "d", "type": "range", "item": "amount", "min": 10, "max": 1 },
+            { "id": "e", "type": "pattern", "item": "code", "value": "(?=x)x" },
+            { "id": "f", "type": "pattern", "item": "code", "value": 5 }
+        ]),
+    );
+    let found = issues(&bad);
+    for path in [
+        "/pages/0/validations/0/value",
+        "/pages/0/validations/1/value",
+        "/pages/0/validations/2/value",
+        "/pages/0/validations/3/min",
+        "/pages/0/validations/4/value",
+        "/pages/0/validations/5/value",
+    ] {
+        assert!(
+            found
+                .iter()
+                .any(|i| i.kind == IssueKind::Semantic && i.path == path),
+            "missing {path} in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn format_masks_must_be_supported_and_fit_the_item() {
+    let ok = form_page(
+        serde_json::json!([
+            { "name": "amount", "type": "number", "format_mask": "999G999G990D00" },
+            { "name": "due", "type": "date", "format_mask": "DD-MON-YYYY" },
+            { "name": "total", "type": "display_only", "format_mask": "999G990" }
+        ]),
+        serde_json::json!([]),
+    );
+    validate(&ok).unwrap();
+    let bad = form_page(
+        serde_json::json!([
+            { "name": "amount", "type": "number", "format_mask": "DD-MM-YYYY" },
+            { "name": "due", "type": "date", "format_mask": "999" },
+            { "name": "note", "type": "text", "format_mask": "999" },
+            { "name": "odd", "type": "number", "format_mask": "$999" }
+        ]),
+        serde_json::json!([]),
+    );
+    let found = issues(&bad);
+    for item in ["amount", "due", "note", "odd"] {
+        let path = format!("/pages/0/regions[f]/items[{item}]/format_mask");
+        assert!(
+            found.iter().any(|i| i.path == path),
+            "missing {path} in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn buttons_are_unique_per_page_and_one_form_per_page() {
+    let mut doc = form_page(serde_json::json!([]), serde_json::json!([]));
+    doc["pages"][0]["regions"] = serde_json::json!([
+        { "id": "f1", "type": "form", "source": { "datasource": "primary", "table": "a" },
+          "buttons": [ { "name": "SAVE", "action": "save" } ] },
+        { "id": "box", "type": "container", "regions": [
+            { "id": "f2", "type": "form", "source": { "datasource": "primary", "table": "b" },
+              "buttons": [ { "name": "SAVE", "action": "save" } ] }
+        ] }
+    ]);
+    let found = issues(&doc);
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "duplicate button name `SAVE` on page"
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|i| i.path == "/pages/0/regions[f2]" && i.message.contains("at most one form"))
+    );
+}

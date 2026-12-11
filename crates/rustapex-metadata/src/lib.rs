@@ -11,8 +11,12 @@
 //! Only a fully valid document produces a typed [`ApplicationDefinition`] together with a
 //! canonical JSON form and its SHA-256 checksum, which the platform stores per version.
 
+pub mod mask;
 pub mod model;
+pub mod pattern;
 mod semantic;
+
+pub use semantic::{Comparable, comparable_param, length_param};
 
 use std::fmt;
 use std::sync::LazyLock;

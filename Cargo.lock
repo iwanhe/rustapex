@@ -1963,6 +1963,7 @@ name = "rustapex-data"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "regex",
  "rust_decimal",
  "rustapex-db",
  "rustapex-db-postgres",
@@ -2012,12 +2013,15 @@ version = "0.0.1"
 dependencies = [
  "hex",
  "jsonschema",
+ "regex",
+ "rust_decimal",
  "rustapex-core",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2",
  "thiserror",
+ "time",
 ]
 
 [[package]]
