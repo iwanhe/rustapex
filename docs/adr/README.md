@@ -13,6 +13,13 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0006](0006-single-nextjs-web-app.md) | One Next.js app for Builder, Runtime UI and Admin | Accepted |
 | [0007](0007-apache-2-license.md) | Apache License 2.0 | Accepted |
 | [0008](0008-sql-safety.md) | SQL safety: static platform SQL, bound parameters, no concatenation | Accepted |
-| [0009](0009-interim-admin-authentication.md) | Interim admin authentication until E07 | Accepted (temporary) |
+| [0009](0009-interim-admin-authentication.md) | Interim admin authentication until E07 | Superseded by [0012](0012-rbac-and-personal-api-tokens.md) |
+| [0010](0010-audit-before-commit.md) | Application data changes are audited before they are committed | Accepted |
+| [0011](0011-sign-in-csrf-rate-limiting.md) | Sign-in through the web app, derived CSRF tokens, per-instance rate limits | Accepted |
+| [0012](0012-rbac-and-personal-api-tokens.md) | Roles, object authorization and personal API tokens | Accepted |
+| [0013](0013-page-submit-pipeline.md) | Server-side page state, validation and the page submit pipeline | Accepted |
+| [0014](0014-runtime-data-regions-lov-status-pages.md) | Report and form data, table LOVs and runtime status codes | Accepted |
+| [0015](0015-query-sources.md) | Query sources: validated SQL text and the query builder | Accepted |
+| [0016](0016-runtime-metadata-cache.md) | Runtime metadata cache with notifications and a TTL bound | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

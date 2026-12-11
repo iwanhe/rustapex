@@ -5,9 +5,14 @@
 
 use std::time::Duration;
 
+mod codec;
+mod exec;
+
 use async_trait::async_trait;
 use rustapex_db::{
-    ColumnMetadata, DatabaseAdapter, DatabaseError, HealthStatus, TableMetadata, TableRef,
+    ColumnMetadata, DatabaseAdapter, DatabaseError, DatabaseTransaction, Dialect, ExecuteResult,
+    HealthStatus, QueryRequest, QueryResult, TableKind, TableMetadata, TableRef, TableSummary,
+    TransactionOptions,
 };
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
@@ -40,6 +45,19 @@ pub async fn connect(url: &str, settings: &PoolSettings) -> Result<PgPool, Datab
         .connect(url)
         .await
         .map_err(|e| DatabaseError::Unavailable(redact(&e)))
+}
+
+/// Creates a pool without connecting; connections are opened on first use. Used for
+/// application datasources so a down datasource never blocks server start-up.
+pub fn connect_lazy(url: &str, settings: &PoolSettings) -> Result<PgPool, DatabaseError> {
+    PgPoolOptions::new()
+        .max_connections(settings.max_connections)
+        .acquire_timeout(settings.acquire_timeout)
+        .connect_lazy(url)
+        // The parse error may echo parts of the URL: keep it generic.
+        .map_err(|_| {
+            DatabaseError::InvalidRequest("invalid PostgreSQL connection string".to_owned())
+        })
 }
 
 /// Applies pending platform migrations.
@@ -92,14 +110,74 @@ impl PostgresAdapter {
 
 #[async_trait]
 impl DatabaseAdapter for PostgresAdapter {
+    fn dialect(&self) -> Dialect {
+        Dialect::Postgres
+    }
+
+    async fn query(&self, request: QueryRequest) -> Result<QueryResult, DatabaseError> {
+        let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
+        exec::query_on(&mut conn, request).await
+    }
+
+    async fn execute(&self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError> {
+        let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
+        exec::execute_on(&mut conn, request).await
+    }
+
+    async fn begin(
+        &self,
+        options: TransactionOptions,
+    ) -> Result<Box<dyn DatabaseTransaction>, DatabaseError> {
+        let mut tx = self.pool.begin().await.map_err(codec::map_error)?;
+        if let Some(timeout) = options.statement_timeout {
+            // `set_config(..., true)` is transaction-local and, unlike SET, accepts a bind value.
+            sqlx::query("select set_config('statement_timeout', $1, true)")
+                .bind(format!("{}ms", timeout.as_millis().max(1)))
+                .execute(&mut *tx)
+                .await
+                .map_err(codec::map_error)?;
+        }
+        Ok(Box::new(exec::PgTransaction { tx }))
+    }
+
+    async fn list_tables(&self, schema: Option<&str>) -> Result<Vec<TableSummary>, DatabaseError> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "select table_schema::text, table_name::text, table_type::text
+               from information_schema.tables
+              where table_type in ('BASE TABLE', 'VIEW')
+                and table_schema not in ('pg_catalog', 'information_schema')
+                and table_schema not like 'pg\\_%'
+                and ($1::text is null or table_schema = $1)
+              order by table_schema, table_name",
+        )
+        .bind(schema)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(codec::map_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|(schema, name, kind)| TableSummary {
+                schema,
+                name,
+                kind: if kind == "VIEW" {
+                    TableKind::View
+                } else {
+                    TableKind::Table
+                },
+            })
+            .collect())
+    }
+
     async fn health_check(&self) -> Result<HealthStatus, DatabaseError> {
-        let server_version: String = sqlx::query_scalar("select current_setting('server_version')")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| DatabaseError::Unavailable(redact(&e)))?;
+        let (server_version, database): (String, String) =
+            sqlx::query_as("select current_setting('server_version'), current_database()::text")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| DatabaseError::Unavailable(redact(&e)))?;
         Ok(HealthStatus {
             adapter: "postgres",
             server_version,
+            database,
         })
     }
 

@@ -1,0 +1,449 @@
+//! The Purchase Request reference application (E04-014, Phase 1 acceptance) at the API level:
+//! `examples/purchase-request/schema.sql` + `app.yaml`, exactly as shipped. The browser walk
+//! through the same scenario is the Playwright suite in `tests/e2e`.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use rustapex_auth::{NewUser, Password, SESSION_COOKIE, SessionToken, UserStore};
+use rustapex_server::{AppState, StaticSecrets, router};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+mod common;
+use common::TOKEN;
+
+const SCHEMA: &str = include_str!("../../../examples/purchase-request/schema.sql");
+const APP: &str = include_str!("../../../examples/purchase-request/app.yaml");
+const PASSWORD: &str = "correct-horse-battery-staple-7";
+const API: &str = "/api/v1/runtime/apps/purchase-request";
+const FORM: &str = "/requests/edit";
+
+struct Reply {
+    status: StatusCode,
+    json: Value,
+}
+
+struct Session {
+    token: SessionToken,
+    csrf: String,
+}
+
+struct Demo {
+    router: Router,
+    pool: PgPool,
+}
+
+impl Demo {
+    async fn new(pool: PgPool) -> Self {
+        // The schema script is idempotent: a second run adds no rows.
+        for _ in 0..2 {
+            sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+        }
+        let db: String = sqlx::query_scalar("select current_database()::text")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let base = std::env::var("DATABASE_URL").unwrap();
+        let url = format!("{}/{db}", base.rsplit_once('/').unwrap().0);
+        let secrets = StaticSecrets::new([("RUSTAPEX_DB_PRIMARY", url)]);
+        let demo = Self {
+            router: router(AppState::with_secrets(
+                common::seeded(pool.clone()).await,
+                Arc::new(secrets),
+            )),
+            pool,
+        };
+        let req = Request::post("/api/v1/applications")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/yaml")
+            .body(Body::from(APP))
+            .unwrap();
+        let created = demo.send(req).await.0;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.json);
+        let published = demo
+            .admin(
+                Method::POST,
+                "/api/v1/applications/purchase-request/publish",
+            )
+            .await;
+        assert_eq!(published.status, StatusCode::OK, "{}", published.json);
+        demo
+    }
+
+    async fn send(&self, req: Request<Body>) -> (Reply, axum::http::HeaderMap) {
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (Reply { status, json }, headers)
+    }
+
+    async fn admin(&self, method: Method, uri: &str) -> Reply {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        self.send(req).await.0
+    }
+
+    /// Creates `username` with application `roles` (as `setup.sh` does) and signs in.
+    async fn user(&self, username: &str, roles: &[&str]) -> Session {
+        UserStore::new(self.pool.clone())
+            .create(
+                &NewUser {
+                    username: username.into(),
+                    email: None,
+                    display_name: None,
+                    password: Password::new(PASSWORD),
+                },
+                "test",
+            )
+            .await
+            .unwrap();
+        for role in roles {
+            let r = self
+                .admin(
+                    Method::PUT,
+                    &format!("/api/v1/applications/purchase-request/roles/{role}/users/{username}"),
+                )
+                .await;
+            assert!(r.status.is_success(), "{}", r.json);
+        }
+        let req = Request::post("/api/v1/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "username": username, "password": PASSWORD }).to_string(),
+            ))
+            .unwrap();
+        let (res, headers) = self.send(req).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+        let token = headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|c| c.strip_prefix(&format!("{SESSION_COOKIE}=")))
+            .and_then(|rest| rest.split(';').next())
+            .and_then(SessionToken::from_client)
+            .unwrap();
+        Session {
+            token,
+            csrf: res.json["csrf_token"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    async fn get(&self, uri: &str, session: Option<&Session>) -> Reply {
+        let mut req = Request::get(uri);
+        if let Some(s) = session {
+            req = req.header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE}={}", s.token.expose()),
+            );
+        }
+        self.send(req.body(Body::empty()).unwrap()).await.0
+    }
+
+    async fn submit(&self, s: &Session, button: &str, items: Value) -> Reply {
+        let req = Request::post(format!("{API}/page/submit"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE}={}", s.token.expose()),
+            )
+            .header("x-csrf-token", &s.csrf)
+            .body(Body::from(
+                json!({ "path": FORM, "button": button, "items": items }).to_string(),
+            ))
+            .unwrap();
+        self.send(req).await.0
+    }
+
+    async fn rows(&self, s: &Session, query: &str) -> Value {
+        let r = self
+            .get(
+                &format!("{API}/regions/request_report/rows?{query}"),
+                Some(s),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+        r.json
+    }
+
+    async fn audit(&self, action: &str) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "select actor, object_type from audit_logs where action = $1 order by created_at",
+        )
+        .bind(action)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+fn error_items(reply: &Reply) -> Vec<(String, String)> {
+    let mut items: Vec<(String, String)> = reply.json["error"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["item"].as_str().unwrap().to_owned(),
+                e["validation"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn purchase_request_phase_1_acceptance(pool: PgPool) {
+    let demo = Demo::new(pool).await;
+
+    // AC-05: nobody gets in without signing in.
+    let anonymous = demo.get(&format!("{API}/page?path=/requests"), None).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+    let andi = demo.user("andi", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let fajar = demo.user("fajar", &["FINANCE"]).await;
+
+    // Report: 40 demo rows, 25 per page, newest first, searchable, each row with its key.
+    let first = demo.rows(&andi, "total=true").await;
+    assert_eq!(first["total"], 40);
+    assert_eq!(first["rows"].as_array().unwrap().len(), 25);
+    assert_eq!(first["keys"].as_array().unwrap().len(), 25);
+    assert_eq!(first["rows"][0][0], "PR-00001");
+    assert_eq!(first["rows"][0][3], "Office chairs batch 1");
+    let second = demo.rows(&andi, "page=2").await;
+    assert_eq!(second["rows"].as_array().unwrap().len(), 15);
+    let by_amount = demo.rows(&andi, "sort=-amount&page_size=1").await;
+    assert_eq!(by_amount["rows"][0][3], "Laptops batch 40");
+    let search = demo.rows(&andi, "q=server%20RACK&total=true").await;
+    assert_eq!(search["total"], 5);
+
+    // Form page: the department list comes from the departments table.
+    let state = demo
+        .get(&format!("{API}/page/state?path={FORM}"), Some(&andi))
+        .await;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.json);
+    let departments: Vec<&str> = state.json["lovs"]["P10_DEPARTMENT"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        departments,
+        [
+            "Finance",
+            "Human Resources",
+            "Information Technology",
+            "Marketing",
+            "Operations",
+            "Procurement"
+        ]
+    );
+
+    // AC-03: validation errors per item, nothing saved.
+    let invalid = demo
+        .submit(
+            &andi,
+            "SAVE",
+            json!({ "P10_REQUEST_DATE": null, "P10_DEPARTMENT": "IT",
+                    "P10_DESCRIPTION": "", "P10_AMOUNT": "-5" }),
+        )
+        .await;
+    assert_eq!(
+        invalid.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        invalid.json
+    );
+    assert_eq!(
+        error_items(&invalid),
+        [
+            ("P10_AMOUNT".into(), "amount_positive".into()),
+            ("P10_DESCRIPTION".into(), "description_required".into()),
+            ("P10_REQUEST_DATE".into(), "request_date_required".into()),
+        ]
+    );
+    // A department that is not in the table is refused on the server.
+    let outside = demo
+        .submit(
+            &andi,
+            "SAVE",
+            json!({ "P10_REQUEST_DATE": "2026-12-01", "P10_DEPARTMENT": "XXX",
+                    "P10_DESCRIPTION": "Monitors", "P10_AMOUNT": "1.500.000" }),
+        )
+        .await;
+    assert_eq!(
+        error_items(&outside),
+        [("P10_DEPARTMENT".into(), "lov".into())]
+    );
+    let count: i64 = sqlx::query_scalar("select count(*) from purchase_requests")
+        .fetch_one(&demo.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 40);
+
+    // A valid request is saved (with the audit record) and the user returns to the report.
+    let created = demo
+        .submit(
+            &andi,
+            "SAVE",
+            json!({ "P10_REQUEST_DATE": "2026-12-01", "P10_DEPARTMENT": "IT",
+                    "P10_DESCRIPTION": "Monitors", "P10_AMOUNT": "1.500.000" }),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.json);
+    assert_eq!(created.json["operation"], "create");
+    assert_eq!(created.json["redirect"], "/requests");
+    let key = created.json["key"].as_str().unwrap().to_owned();
+    let row: (String, String, String, i64, String) = sqlx::query_as(
+        "select request_number, department, description, amount::bigint, status
+           from purchase_requests where id = $1::bigint",
+    )
+    .bind(&key)
+    .fetch_one(&demo.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            "PR-00041".into(),
+            "IT".into(),
+            "Monitors".into(),
+            1_500_000,
+            "DRAFT".into()
+        )
+    );
+    assert_eq!(
+        demo.audit("create").await.last().unwrap(),
+        &("andi".into(), "record".into())
+    );
+    let found = demo.rows(&andi, "q=PR-00041&total=true").await;
+    assert_eq!(found["keys"], json!([key]));
+
+    // AC-04: edit the request, then delete it; the report follows.
+    let opened = demo
+        .get(
+            &format!("{API}/page/state?path={FORM}&key={key}"),
+            Some(&andi),
+        )
+        .await;
+    assert_eq!(opened.json["items"]["P10_REQUEST_NUMBER"], "PR-00041");
+    assert_eq!(opened.json["items"]["P10_AMOUNT"], "1.500.000");
+    let updated = demo
+        .submit(
+            &andi,
+            "SAVE",
+            json!({ "P10_REQUEST_DATE": "2026-12-01", "P10_DEPARTMENT": "OPS",
+                    "P10_DESCRIPTION": "Monitors (27 inch)", "P10_AMOUNT": "2.000.000" }),
+        )
+        .await;
+    assert_eq!(updated.json["operation"], "update", "{}", updated.json);
+    let changed = demo.rows(&andi, "q=PR-00041").await;
+    assert_eq!(changed["rows"][0][2], "OPS");
+    assert_eq!(changed["rows"][0][3], "Monitors (27 inch)");
+    let deleted = demo.submit(&andi, "DELETE", json!({})).await;
+    assert_eq!(deleted.json["operation"], "delete", "{}", deleted.json);
+    assert_eq!(demo.rows(&andi, "q=PR-00041&total=true").await["total"], 0);
+    assert_eq!(
+        demo.audit("update").await.last().unwrap(),
+        &("andi".into(), "record".into())
+    );
+    assert_eq!(
+        demo.audit("delete").await.last().unwrap(),
+        &("andi".into(), "record".into())
+    );
+
+    // The requester sees the CREATE button and both menu entries.
+    let list = demo
+        .get(&format!("{API}/page?path=/requests"), Some(&andi))
+        .await;
+    assert_eq!(
+        list.json["page"]["regions"][0]["buttons"][0]["name"],
+        "CREATE"
+    );
+    let shell = demo.get(API, Some(&andi)).await;
+    assert_eq!(
+        shell.json["application"]["navigation"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Approvers and finance see the report, but neither the form page nor its button/link.
+    for viewer in [&rina, &fajar] {
+        let list = demo
+            .get(&format!("{API}/page?path=/requests"), Some(viewer))
+            .await;
+        assert_eq!(list.status, StatusCode::OK, "{}", list.json);
+        let buttons = &list.json["page"]["regions"][0]["buttons"];
+        assert!(buttons.is_null(), "CREATE is only for APP_USER: {buttons}");
+        let shell = demo.get(API, Some(viewer)).await;
+        let pages: Vec<&str> = shell.json["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(pages, ["request_list"], "no link to the form page");
+        let menu = &shell.json["application"]["navigation"]["items"];
+        assert_eq!(menu.as_array().unwrap().len(), 1, "{menu}");
+        assert_eq!(demo.rows(viewer, "total=true").await["total"], 40);
+    }
+
+    // AC-08: 403 on the form page and on a direct API call, each a security audit event.
+    let before = demo.audit("access_denied").await.len();
+    let page = demo
+        .get(&format!("{API}/page?path={FORM}"), Some(&rina))
+        .await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    let state = demo
+        .get(&format!("{API}/page/state?path={FORM}"), Some(&fajar))
+        .await;
+    assert_eq!(state.status, StatusCode::FORBIDDEN);
+    let direct = demo
+        .submit(
+            &rina,
+            "SAVE",
+            json!({ "P10_REQUEST_DATE": "2026-12-01", "P10_DEPARTMENT": "IT",
+                    "P10_DESCRIPTION": "Sneaky", "P10_AMOUNT": "1" }),
+        )
+        .await;
+    assert_eq!(direct.status, StatusCode::FORBIDDEN, "{}", direct.json);
+    let denials = demo.audit("access_denied").await;
+    let actors: Vec<&str> = denials[before..].iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(actors, ["rina", "fajar", "rina"]);
+    let count: i64 = sqlx::query_scalar("select count(*) from purchase_requests")
+        .fetch_one(&demo.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 40);
+
+    // Release gate: after sign-out the session is dead.
+    let req = Request::post("/api/v1/auth/logout")
+        .header(
+            header::COOKIE,
+            format!("{SESSION_COOKIE}={}", andi.token.expose()),
+        )
+        .header("x-csrf-token", &andi.csrf)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(demo.send(req).await.0.status, StatusCode::NO_CONTENT);
+    let after = demo
+        .get(&format!("{API}/page?path=/requests"), Some(&andi))
+        .await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+}

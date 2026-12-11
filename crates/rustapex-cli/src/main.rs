@@ -1,6 +1,7 @@
 //! `rustapex` — one binary for the server, migrations and metadata tooling.
 
 mod client;
+mod init;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -9,7 +10,8 @@ use std::process::ExitCode;
 use anyhow::{Context as _, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rustapex_metadata::Format;
-use rustapex_server::{AdminToken, LogFormat, ServerConfig};
+use rustapex_server::{LogFormat, ServerConfig};
+use serde_json::Value;
 
 use crate::client::Client;
 
@@ -26,6 +28,18 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Create a metadata repository: app.yaml, .env.example, compose.yaml, README, CI workflow.
+    /// Never overwrites existing files.
+    Init {
+        /// Directory to create the project in (created if missing).
+        dir: PathBuf,
+        /// Application slug (default: derived from the directory name).
+        #[arg(long)]
+        slug: Option<String>,
+        /// Application display name (default: derived from the slug).
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Run the HTTP server (platform API, runtime API, probes).
     Server(ServerArgs),
     /// Platform database operations.
@@ -34,6 +48,12 @@ enum Command {
     /// Application metadata operations.
     #[command(subcommand)]
     App(AppCommand),
+    /// Platform user and platform role administration (direct database access).
+    #[command(subcommand)]
+    User(UserCommand),
+    /// Personal API tokens for the CLI and CI (direct database access).
+    #[command(subcommand)]
+    Token(TokenCommand),
     /// Print the metadata JSON Schema (v1) for editor integration.
     Schema,
     /// Check that a running server is healthy and ready.
@@ -55,11 +75,153 @@ struct ServerArgs {
     /// Apply pending platform migrations before serving.
     #[arg(long, env = "RUSTAPEX_MIGRATE")]
     migrate: bool,
-    /// Bearer token protecting the platform API (min. 32 chars). Unset = API disabled.
-    #[arg(long, env = "RUSTAPEX_ADMIN_TOKEN", hide_env_values = true)]
+    /// Deprecated, ignored: replaced by sign-in, roles and personal API tokens (ADR-0012).
+    #[arg(
+        long,
+        env = "RUSTAPEX_ADMIN_TOKEN",
+        hide_env_values = true,
+        hide = true
+    )]
     admin_token: Option<String>,
     #[arg(long, env = "RUSTAPEX_LOG_FORMAT", value_enum, default_value_t = LogFormatArg::Pretty)]
     log_format: LogFormatArg,
+    /// Username of the initial user, created on first start only (when no users exist).
+    #[arg(long, env = "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME")]
+    bootstrap_admin_username: Option<String>,
+    /// Password of the initial user (from a secret; never pass it on the command line).
+    #[arg(
+        long,
+        env = "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD",
+        hide_env_values = true,
+        hide = true
+    )]
+    bootstrap_admin_password: Option<String>,
+    /// Personal API token (`rpx_` + 64 hex) registered for the bootstrap user with scopes
+    /// apps:read and apps:write, for automation. Generate with `echo rpx_$(openssl rand -hex 32)`.
+    #[arg(
+        long,
+        env = "RUSTAPEX_BOOTSTRAP_API_TOKEN",
+        hide_env_values = true,
+        hide = true
+    )]
+    bootstrap_api_token: Option<String>,
+    /// Proxies whose X-Forwarded-For is trusted (comma-separated IPs/CIDRs, e.g. the web app).
+    #[arg(long, env = "RUSTAPEX_TRUSTED_PROXIES", default_value = "")]
+    trusted_proxies: String,
+    /// Extra origins allowed to send state-changing requests (comma-separated).
+    #[arg(long, env = "RUSTAPEX_ALLOWED_ORIGINS", default_value = "")]
+    allowed_origins: String,
+    /// Sustained requests per second per client IP (0 disables the limit).
+    #[arg(long, env = "RUSTAPEX_RATE_LIMIT_PER_SECOND", default_value_t = 50)]
+    rate_limit_per_second: u32,
+    /// Burst size per client IP.
+    #[arg(long, env = "RUSTAPEX_RATE_LIMIT_BURST", default_value_t = 100)]
+    rate_limit_burst: u32,
+    /// Milliseconds a replica trusts a cached published definition without checking the
+    /// database (0 disables the cache). Publishes reach every replica at once through
+    /// PostgreSQL notifications; this is the bound when a notification is lost.
+    #[arg(long, env = "RUSTAPEX_METADATA_CACHE_TTL_MS", default_value_t = 5000)]
+    metadata_cache_ttl_ms: u64,
+}
+
+#[derive(Debug, Subcommand)]
+enum UserCommand {
+    /// Create a user. The password is read from standard input.
+    Create {
+        username: String,
+        #[arg(long)]
+        email: Option<String>,
+        #[arg(long)]
+        display_name: Option<String>,
+        /// Read the password from stdin (required: passwords are never accepted as arguments).
+        #[arg(long, required = true)]
+        password_stdin: bool,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// List users.
+    List {
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Disable a user and end all of their sessions.
+    Disable {
+        username: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Re-enable a disabled user.
+    Enable {
+        username: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Set a new password (read from stdin) and end all of the user's sessions.
+    ResetPassword {
+        username: String,
+        #[arg(long, required = true)]
+        password_stdin: bool,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// End all sessions of a user (forced sign-out).
+    SignOut {
+        username: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Grant a platform role (ADMIN, DEVELOPER or AUDITOR).
+    Grant {
+        username: String,
+        role: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Remove a platform role. The last active ADMIN cannot lose the role.
+    Revoke {
+        username: String,
+        role: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TokenCommand {
+    /// Create a personal API token for a user. The token is printed once; store it as a secret.
+    Create {
+        username: String,
+        /// A name that says where the token is used (e.g. `ci-deploy`).
+        #[arg(long)]
+        name: String,
+        /// Scopes (repeatable): apps:read, apps:write, roles:manage. Default: everything the
+        /// user's platform roles allow.
+        #[arg(long = "scope")]
+        scopes: Vec<String>,
+        /// Days until the token expires (1–365).
+        #[arg(long, default_value_t = 90)]
+        expires_days: u64,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// List a user's tokens (never shows the secret).
+    List {
+        username: String,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+    /// Revoke a token by id. Effective on the next request.
+    Revoke {
+        id: uuid::Uuid,
+        #[command(flatten)]
+        db: DbArgs,
+    },
+}
+
+#[derive(Debug, Args)]
+struct DbArgs {
+    #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+    database_url: String,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -82,8 +244,8 @@ struct RemoteArgs {
     /// Base URL of the RustAPEX server.
     #[arg(long, env = "RUSTAPEX_URL", default_value = "http://localhost:8080")]
     url: String,
-    /// Admin token for the platform API.
-    #[arg(long, env = "RUSTAPEX_ADMIN_TOKEN", hide_env_values = true)]
+    /// Personal API token (`rpx_…`) for the platform API; create one with `rustapex token create`.
+    #[arg(long, env = "RUSTAPEX_TOKEN", hide_env_values = true)]
     token: Option<String>,
 }
 
@@ -150,6 +312,28 @@ enum AppCommand {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// List the application's roles and the users assigned to them.
+    Roles {
+        slug: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Assign an application role to a user (needs the `roles:manage` permission).
+    Assign {
+        slug: String,
+        role: String,
+        username: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Remove an application role from a user (effective on the user's next request).
+    Unassign {
+        slug: String,
+        role: String,
+        username: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
 }
 
 #[tokio::main]
@@ -171,18 +355,49 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 LogFormatArg::Json => LogFormat::Json,
             };
             rustapex_server::init_tracing(log_format);
-            let admin_token = args
-                .admin_token
-                .filter(|t| !t.is_empty())
-                .map(AdminToken::new)
-                .transpose()
-                .map_err(anyhow::Error::msg)?;
+            if args.admin_token.as_deref().is_some_and(|t| !t.is_empty()) {
+                tracing::warn!(
+                    "RUSTAPEX_ADMIN_TOKEN is no longer used and is ignored: sign in, or use a personal API token (see ADR-0012)"
+                );
+            }
+            let bootstrap_api_token = bootstrap_api_token(args.bootstrap_api_token.as_deref())?;
+            let bootstrap_username = args
+                .bootstrap_admin_username
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_owned);
             rustapex_server::serve(ServerConfig {
                 bind: args.bind,
                 database_url: args.database_url,
                 migrate: args.migrate,
-                admin_token,
                 log_format,
+                bootstrap_admin: bootstrap_admin(
+                    args.bootstrap_admin_username,
+                    args.bootstrap_admin_password,
+                )?,
+                bootstrap_username,
+                bootstrap_api_token,
+                security: rustapex_server::security::SecurityConfig {
+                    trusted_proxies: rustapex_server::security::TrustedProxies::parse(
+                        &args.trusted_proxies,
+                    )
+                    .map_err(anyhow::Error::msg)
+                    .context("RUSTAPEX_TRUSTED_PROXIES")?,
+                    allowed_origins: args
+                        .allowed_origins
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|o| !o.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                    rate_limit: rustapex_server::security::RateLimitConfig {
+                        per_second: args.rate_limit_per_second,
+                        burst: args.rate_limit_burst,
+                    },
+                    ..Default::default()
+                },
+                metadata_cache_ttl: std::time::Duration::from_millis(args.metadata_cache_ttl_ms),
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -191,6 +406,19 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let pool = rustapex_db_postgres::connect(&database_url, &Default::default()).await?;
             rustapex_db_postgres::migrate(&pool).await?;
             println!("platform migrations are up to date");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Init { dir, slug, name } => {
+            let options = init::InitOptions { dir, slug, name };
+            let written = init::run(&options)?;
+            println!("✔ created a RustAPEX project in {}", options.dir.display());
+            for file in written {
+                println!("    {}", file.display());
+            }
+            println!(
+                "next: cd {} && rustapex app validate app.yaml (see README.md)",
+                options.dir.display()
+            );
             Ok(ExitCode::SUCCESS)
         }
         Command::Schema => {
@@ -202,7 +430,296 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             health_only,
         } => doctor(&remote, health_only).await,
         Command::App(cmd) => app(cmd).await,
+        Command::User(cmd) => user(cmd).await,
+        Command::Token(cmd) => token(cmd).await,
     }
+}
+
+/// Parses `RUSTAPEX_BOOTSTRAP_API_TOKEN`; unset or empty means "not configured". The value is
+/// never echoed in errors.
+fn bootstrap_api_token(value: Option<&str>) -> anyhow::Result<Option<rustapex_auth::ApiToken>> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(v) => rustapex_auth::ApiToken::parse(v).map(Some).ok_or_else(|| {
+            anyhow::anyhow!(
+                "RUSTAPEX_BOOTSTRAP_API_TOKEN must be `rpx_` followed by 64 hex characters (generate one with `echo rpx_$(openssl rand -hex 32)`)"
+            )
+        }),
+    }
+}
+
+/// Reads one line from stdin as a password (without the trailing newline).
+/// Builds the bootstrap-user settings. Unset and empty values (as produced by
+/// `${VAR:-}` in compose files) both mean "not configured". A password without a
+/// username is a configuration error; a username without a password is ignored,
+/// so copying `.env.example` unchanged keeps working.
+fn bootstrap_admin(
+    username: Option<String>,
+    password: Option<String>,
+) -> anyhow::Result<Option<rustapex_server::BootstrapAdmin>> {
+    let username = username.filter(|u| !u.trim().is_empty());
+    let password = password.filter(|p| !p.is_empty());
+    match (username, password) {
+        (Some(username), Some(password)) => Ok(Some(rustapex_server::BootstrapAdmin {
+            username,
+            password: rustapex_auth::Password::new(password),
+        })),
+        (None, Some(_)) => bail!(
+            "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD is set but RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME is empty"
+        ),
+        _ => Ok(None),
+    }
+}
+
+fn read_password() -> anyhow::Result<rustapex_auth::Password> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("reading the password from stdin")?;
+    let password = line.trim_end_matches(['\n', '\r']);
+    if password.is_empty() {
+        bail!("no password on stdin");
+    }
+    Ok(rustapex_auth::Password::new(password))
+}
+
+/// Actor recorded in the audit trail for CLI administration (direct database access).
+fn cli_actor() -> String {
+    let os_user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_default();
+    if os_user.is_empty() {
+        "cli".to_owned()
+    } else {
+        format!("cli:{os_user}")
+    }
+}
+
+async fn token(cmd: TokenCommand) -> anyhow::Result<ExitCode> {
+    use rustapex_auth::{
+        ApiTokenStore, AuditActor, NewApiToken, Permission, RoleStore, UserStore, permissions_of,
+    };
+    let db_url = match &cmd {
+        TokenCommand::Create { db, .. }
+        | TokenCommand::List { db, .. }
+        | TokenCommand::Revoke { db, .. } => db.database_url.clone(),
+    };
+    let pool = rustapex_db_postgres::connect(&db_url, &Default::default()).await?;
+    let tokens = ApiTokenStore::new(pool.clone());
+    let users = UserStore::new(pool.clone());
+    let actor = AuditActor::named(cli_actor());
+    let find = |username: String| {
+        let users = users.clone();
+        async move {
+            users
+                .find(&username)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("user `{username}` not found"))
+        }
+    };
+    match cmd {
+        TokenCommand::Create {
+            username,
+            name,
+            scopes,
+            expires_days,
+            ..
+        } => {
+            if !(1..=365).contains(&expires_days) {
+                bail!("--expires-days must be between 1 and 365");
+            }
+            let user = find(username).await?;
+            let granted = permissions_of(&RoleStore::new(pool).platform_roles(user.id).await?);
+            let scopes: Vec<Permission> = if scopes.is_empty() {
+                granted.iter().copied().collect()
+            } else {
+                scopes.iter().map(|s| s.parse()).collect::<Result<_, _>>()?
+            };
+            if scopes.is_empty() {
+                bail!(
+                    "{} has no platform role; grant one first with `rustapex user grant`",
+                    user.username
+                );
+            }
+            if let Some(extra) = scopes.iter().find(|s| !granted.contains(s)) {
+                bail!(
+                    "{} has no platform role that allows `{extra}`",
+                    user.username
+                );
+            }
+            let new = NewApiToken {
+                name,
+                scopes,
+                lifetime: Some(std::time::Duration::from_secs(expires_days * 24 * 3600)),
+            };
+            let (secret, info) = tokens.create(user.id, &new, &actor).await?;
+            eprintln!(
+                "✔ created token {} `{}` for {} (scopes {}, expires {})",
+                info.id,
+                info.name,
+                user.username,
+                scope_list(&info.scopes.0),
+                info.expires_at
+                    .map_or_else(|| "never".to_owned(), |t| t.date().to_string())
+            );
+            eprintln!("  store it now as a secret (e.g. RUSTAPEX_TOKEN); it is not shown again:");
+            println!("{}", secret.expose());
+        }
+        TokenCommand::List { username, .. } => {
+            let user = find(username).await?;
+            for t in tokens.list(user.id).await? {
+                let state = if t.revoked_at.is_some() {
+                    "revoked".to_owned()
+                } else {
+                    t.expires_at.map_or_else(
+                        || "active, no expiry".to_owned(),
+                        |e| format!("active until {}", e.date()),
+                    )
+                };
+                println!(
+                    "{}  {:<24} {:<36} {state}",
+                    t.id,
+                    t.name,
+                    scope_list(&t.scopes.0)
+                );
+            }
+        }
+        TokenCommand::Revoke { id, .. } => {
+            if tokens.revoke(id, None, &actor).await? {
+                println!("✔ revoked token {id}");
+            } else {
+                bail!("no active token with id {id}");
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn scope_list(scopes: &[rustapex_auth::Permission]) -> String {
+    scopes
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+async fn user(cmd: UserCommand) -> anyhow::Result<ExitCode> {
+    use rustapex_auth::{
+        AuditActor, NewUser, PlatformRole, RoleStore, SessionConfig, SessionStore, UserStatus,
+        UserStore,
+    };
+    let db_url = match &cmd {
+        UserCommand::Create { db, .. }
+        | UserCommand::List { db }
+        | UserCommand::Disable { db, .. }
+        | UserCommand::Enable { db, .. }
+        | UserCommand::ResetPassword { db, .. }
+        | UserCommand::SignOut { db, .. }
+        | UserCommand::Grant { db, .. }
+        | UserCommand::Revoke { db, .. } => db.database_url.clone(),
+    };
+    let pool = rustapex_db_postgres::connect(&db_url, &Default::default()).await?;
+    let users = UserStore::new(pool.clone());
+    let roles = RoleStore::new(pool.clone());
+    let actor = cli_actor();
+    match cmd {
+        UserCommand::Create {
+            username,
+            email,
+            display_name,
+            ..
+        } => {
+            let password = read_password()?;
+            let u = users
+                .create(
+                    &NewUser {
+                        username,
+                        email,
+                        display_name,
+                        password,
+                    },
+                    &actor,
+                )
+                .await?;
+            println!("✔ created user {} ({})", u.username, u.id);
+        }
+        UserCommand::List { .. } => {
+            let platform: std::collections::HashMap<String, Vec<PlatformRole>> =
+                roles.list_platform().await?.into_iter().collect();
+            for u in users.list().await? {
+                let last = u
+                    .last_login_at
+                    .map_or_else(|| "never".to_owned(), |t| t.to_string());
+                let user_roles = platform
+                    .get(&u.username)
+                    .filter(|r| !r.is_empty())
+                    .map_or_else(
+                        || "-".to_owned(),
+                        |r| r.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(","),
+                    );
+                println!(
+                    "{:<24} {:<9} {:<26} {:<32} last login {last}",
+                    u.username,
+                    format!("{:?}", u.status).to_lowercase(),
+                    user_roles,
+                    u.email.unwrap_or_default()
+                );
+            }
+        }
+        UserCommand::Grant { username, role, .. } => {
+            let role: PlatformRole = role.parse()?;
+            if roles
+                .grant_platform(&username, role, &AuditActor::named(&actor))
+                .await?
+            {
+                println!("✔ granted {role} to {username}");
+            } else {
+                println!("✔ {username} already has {role}");
+            }
+        }
+        UserCommand::Revoke { username, role, .. } => {
+            let role: PlatformRole = role.parse()?;
+            if roles
+                .revoke_platform(&username, role, &AuditActor::named(&actor))
+                .await?
+            {
+                println!("✔ removed {role} from {username}; effective on their next request");
+            } else {
+                println!("✔ {username} did not have {role}");
+            }
+        }
+        UserCommand::Disable { username, .. } => {
+            let u = users
+                .set_status(&username, UserStatus::Disabled, &actor)
+                .await?;
+            println!("✔ disabled {} and ended all of their sessions", u.username);
+        }
+        UserCommand::Enable { username, .. } => {
+            let u = users
+                .set_status(&username, UserStatus::Active, &actor)
+                .await?;
+            println!("✔ enabled {}", u.username);
+        }
+        UserCommand::ResetPassword { username, .. } => {
+            let password = read_password()?;
+            let u = users.reset_password(&username, &password, &actor).await?;
+            println!(
+                "✔ password changed for {}; all of their sessions ended",
+                u.username
+            );
+        }
+        UserCommand::SignOut { username, .. } => {
+            let u = users
+                .find(&username)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("user not found"))?;
+            let n = SessionStore::new(pool, SessionConfig::default())
+                .revoke_user(u.id, "admin", &actor)
+                .await?;
+            println!("✔ ended {n} session(s) of {}", u.username);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 async fn doctor(remote: &RemoteArgs, health_only: bool) -> anyhow::Result<ExitCode> {
@@ -375,5 +892,108 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             println!("✔ {slug} now serves r{}", res["version"]["revision"]);
             Ok(ExitCode::SUCCESS)
         }
+        AppCommand::Roles { slug, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .get_json(&format!("/api/v1/applications/{slug}/roles"))
+                .await?;
+            let roles = body["roles"].as_array().cloned().unwrap_or_default();
+            if roles.is_empty() {
+                println!("{slug} declares no roles");
+            }
+            for r in roles {
+                let users: Vec<&str> = r["users"]
+                    .as_array()
+                    .map(|u| u.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                println!(
+                    "{:<24} {:<8} {}",
+                    r["name"].as_str().unwrap_or("?"),
+                    r["status"].as_str().unwrap_or("?"),
+                    if users.is_empty() {
+                        "-".to_owned()
+                    } else {
+                        users.join(", ")
+                    }
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Assign {
+            slug,
+            role,
+            username,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            client.put(&role_path(&slug, &role, &username)).await?;
+            println!("✔ {username} has role {role} in {slug}");
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Unassign {
+            slug,
+            role,
+            username,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            client.delete(&role_path(&slug, &role, &username)).await?;
+            println!(
+                "✔ {username} no longer has role {role} in {slug} (effective on their next request)"
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn role_path(slug: &str, role: &str, username: &str) -> String {
+    format!(
+        "/api/v1/applications/{}/roles/{}/users/{}",
+        client::encode(slug),
+        client::encode(role),
+        client::encode(username)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bootstrap_admin, bootstrap_api_token};
+
+    #[test]
+    fn bootstrap_api_token_is_validated_without_echo() {
+        assert!(bootstrap_api_token(None).unwrap().is_none());
+        assert!(bootstrap_api_token(Some("")).unwrap().is_none());
+        let good = format!("rpx_{}", "ab".repeat(32));
+        assert!(bootstrap_api_token(Some(&good)).unwrap().is_some());
+        let err = bootstrap_api_token(Some("not-a-secret-token-value")).unwrap_err();
+        assert!(!err.to_string().contains("not-a-secret-token-value"));
+    }
+
+    fn s(v: &str) -> Option<String> {
+        Some(v.to_owned())
+    }
+
+    #[test]
+    fn bootstrap_unset_or_empty_is_not_configured() {
+        assert!(bootstrap_admin(None, None).unwrap().is_none());
+        assert!(bootstrap_admin(s(""), s("")).unwrap().is_none());
+        // `.env.example` ships a username with an empty password.
+        assert!(bootstrap_admin(s("admin"), s("")).unwrap().is_none());
+        assert!(bootstrap_admin(s("admin"), None).unwrap().is_none());
+    }
+
+    #[test]
+    fn bootstrap_password_without_username_is_rejected() {
+        let err = bootstrap_admin(s(" "), s("a-long-enough-password")).unwrap_err();
+        assert!(!err.to_string().contains("a-long-enough-password"));
+        assert!(bootstrap_admin(None, s("x")).is_err());
+    }
+
+    #[test]
+    fn bootstrap_configured() {
+        let b = bootstrap_admin(s("admin"), s("a-long-enough-password"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.username, "admin");
     }
 }

@@ -1,0 +1,89 @@
+//! RustAPEX data engine.
+//!
+//! Turns metadata (a region's table `source` and its items) plus the datasource catalogue into
+//! safe SQL:
+//!
+//! - [`FormAccess`] — fetch / create / update / delete one record by primary key (E05-006).
+//! - [`ReportAccess`] — paged, sorted, filtered rows for report regions (E05-007, E06-009).
+//! - [`LovAccess`] — bounded, searchable table lists of values (E06-012).
+//! - [`render_query`] — query sources (schema 1.1) as dialect SQL with bound parameters (E03-011).
+//!
+//! Safety rules (ADR-0008): identifiers come only from metadata that was verified against the
+//! catalogue and are emitted through [`rustapex_db::Dialect::quote_ident`]; every value is a
+//! bound parameter. Only allowlisted columns can be written, sorted or filtered.
+//!
+//! Every data change is audited **before** it is committed (ADR-0010): if the audit record
+//! cannot be written, the change is rolled back.
+
+mod coerce;
+mod crud;
+mod lov;
+mod query;
+mod report;
+pub mod validate;
+
+use async_trait::async_trait;
+use rustapex_db::DatabaseError;
+use serde::Serialize;
+
+pub use coerce::{coerce_json, coerce_str};
+pub use crud::{FormAccess, Record};
+pub use lov::{DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, MAX_LOV_ROWS, MAX_LOV_SEARCH};
+pub use query::{ParamSource, RenderedQuery, render_query};
+pub use report::{
+    Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
+};
+
+/// Largest page a report may return.
+pub const MAX_PAGE_SIZE: u32 = 1000;
+/// Page size when metadata does not set one.
+pub const DEFAULT_PAGE_SIZE: u32 = 25;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DataError {
+    /// The request names a column or item that is not allowed for this operation.
+    #[error("`{0}` is not allowed here")]
+    NotAllowed(String),
+    #[error("invalid value for `{column}`: {message}")]
+    InvalidValue { column: String, message: String },
+    #[error("record not found")]
+    NotFound,
+    /// The metadata cannot be served against this table (no primary key, unknown column …).
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("audit record could not be written; the change was rolled back")]
+    AuditFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataOperation {
+    Create,
+    Update,
+    Delete,
+    /// The audited change could not be committed; it did not happen.
+    CommitFailed,
+}
+
+/// One audited data change. `old`/`new` are plain JSON objects (column → value).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DataChange {
+    pub operation: DataOperation,
+    /// `schema.table`
+    pub table: String,
+    /// Primary key value as text.
+    pub record_id: String,
+    pub old: Option<serde_json::Value>,
+    pub new: Option<serde_json::Value>,
+}
+
+/// Where data-change audit records go. The server writes them to the platform `audit_logs`.
+#[async_trait]
+pub trait AuditSink: Send + Sync {
+    async fn record(
+        &self,
+        change: &DataChange,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}

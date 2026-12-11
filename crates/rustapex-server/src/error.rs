@@ -17,14 +17,38 @@ pub enum ApiError {
     Invalid(Vec<Issue>),
     #[error("missing or invalid credentials")]
     Unauthorized,
-    #[error("the platform API is disabled because no admin token is configured")]
-    AdminDisabled,
     #[error("{0}")]
     UnsupportedMediaType(String),
     #[error("{0}")]
     AuthenticationRequired(String),
+    #[error("{0}")]
+    DatasourceUnavailable(String),
+    /// Signed in, but not allowed (403).
+    #[error("{0}")]
+    Forbidden(String),
+    /// Missing or wrong CSRF token, or a cross-origin state-changing request (403).
+    #[error("{0}")]
+    CsrfFailed(String),
+    /// Generic sign-in failure: never says whether the user exists or is disabled.
+    #[error("invalid username or password")]
+    InvalidCredentials,
+    #[error("too many requests; try again in {retry_after} seconds")]
+    TooManyRequests { retry_after: u64 },
+    /// Submitted page items failed validation (422); nothing was written.
+    #[error("some items are not valid")]
+    ValidationFailed(Vec<ItemError>),
     #[error("internal server error")]
     Internal(#[source] anyhow::Error),
+}
+
+/// One item that failed validation, as sent to the client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ItemError {
+    /// Qualified item name, e.g. `P10_AMOUNT`.
+    pub item: String,
+    /// The failing validation's id, or `invalid_value`.
+    pub validation: String,
+    pub message: String,
 }
 
 impl ApiError {
@@ -35,13 +59,20 @@ impl ApiError {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_metadata"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::AdminDisabled => (StatusCode::SERVICE_UNAVAILABLE, "admin_api_disabled"),
             Self::UnsupportedMediaType(_) => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }
             Self::AuthenticationRequired(_) => {
                 (StatusCode::UNAUTHORIZED, "authentication_required")
             }
+            Self::DatasourceUnavailable(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "datasource_unavailable")
+            }
+            Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::CsrfFailed(_) => (StatusCode::FORBIDDEN, "csrf_failed"),
+            Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
+            Self::ValidationFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -58,6 +89,8 @@ struct ErrorBody<'a> {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     issues: Option<&'a [Issue]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<&'a [ItemError]>,
 }
 
 impl IntoResponse for ApiError {
@@ -71,6 +104,10 @@ impl IntoResponse for ApiError {
             Self::Invalid(issues) => Some(issues.as_slice()),
             _ => None,
         };
+        let items = match &self {
+            Self::ValidationFailed(items) => Some(items.as_slice()),
+            _ => None,
+        };
         let mut response = (
             status,
             Json(Body {
@@ -78,10 +115,18 @@ impl IntoResponse for ApiError {
                     code,
                     message: self.to_string(),
                     issues,
+                    items,
                 },
             }),
         )
             .into_response();
+        if let Self::TooManyRequests { retry_after } = &self
+            && let Ok(v) = axum::http::HeaderValue::from_str(&retry_after.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, v);
+        }
         if status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,
@@ -105,3 +150,28 @@ impl From<sqlx::Error> for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+impl From<rustapex_data::DataError> for ApiError {
+    fn from(value: rustapex_data::DataError) -> Self {
+        use rustapex_data::DataError as E;
+        match value {
+            E::NotAllowed(_) | E::InvalidValue { .. } => Self::BadRequest(value.to_string()),
+            E::NotFound => Self::NotFound(value.to_string()),
+            E::Database(rustapex_db::DatabaseError::Constraint { kind, .. }) => Self::Conflict(
+                format!("the change was refused by a {kind} constraint in the database"),
+            ),
+            E::Database(
+                rustapex_db::DatabaseError::Unavailable(_) | rustapex_db::DatabaseError::Timeout,
+            ) => {
+                Self::DatasourceUnavailable("the datasource is unavailable or too slow".to_owned())
+            }
+            other => Self::Internal(anyhow::Error::new(other)),
+        }
+    }
+}
+
+impl From<crate::datasources::DatasourceError> for ApiError {
+    fn from(value: crate::datasources::DatasourceError) -> Self {
+        Self::DatasourceUnavailable(value.to_string())
+    }
+}

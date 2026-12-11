@@ -1,6 +1,6 @@
 # ADR-0009: Interim admin authentication until E07
 
-- Status: Accepted (temporary — to be superseded by the E07 security epic)
+- Status: Superseded by [ADR-0012](0012-rbac-and-personal-api-tokens.md) (2026-12-11)
 - Date: 2026-12-02
 
 ## Context

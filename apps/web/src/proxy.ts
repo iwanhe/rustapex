@@ -1,57 +1,91 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { SESSION_COOKIE } from "./lib/auth-shared";
+import {
+  REQUEST_ID_HEADER,
+  gateStatus,
+  isDocumentRequest,
+  requestIdFrom,
+  runtimeTarget,
+  signInHref,
+  statusHeaders,
+  statusPage,
+} from "./lib/runtime-gate";
+
 /**
- * Interim protection for the Builder (ADR-0009).
+ * Request gate in front of the web app.
  *
- * Until epic E07 delivers sign-in and RBAC, the Builder is gated by HTTP Basic auth with
- * user `admin` and the password in `RUSTAPEX_BUILDER_PASSWORD`. Without that variable the
- * Builder is disabled. The runtime (`/apps/...`) is not affected.
+ * - Builder (E07-010, ADR-0012): signed-in users only. This only checks that a session
+ *   cookie is present and sends everyone else to `/login?next=…`; the Rust server decides
+ *   on every API call whether the session is valid and which platform role it has.
+ * - Runtime documents (E04-009, ADR-0014): the page streams, so its status would always be
+ *   200. Before rendering, the Rust server's access check answers whether the app and page
+ *   exist and whether this visitor may open it; 404, 401, 403 and server errors are
+ *   answered here with a real status code and the request id. Authorization stays on the
+ *   Rust server: this gate only reads its answer.
  */
-export function proxy(request: NextRequest) {
-  const password = process.env.RUSTAPEX_BUILDER_PASSWORD;
-  if (!password) {
-    return new NextResponse("Builder is disabled: set RUSTAPEX_BUILDER_PASSWORD to enable it.\n", {
-      status: 503,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+export async function proxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  if (pathname === "/builder" || pathname.startsWith("/builder/")) {
+    const target = signInRedirect(pathname, search, request.cookies.get(SESSION_COOKIE)?.value);
+    return target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next();
   }
-  if (isAuthorized(request.headers.get("authorization"), password)) {
-    return NextResponse.next();
-  }
-  return new NextResponse("Authentication required.\n", {
-    status: 401,
-    headers: {
-      "www-authenticate": 'Basic realm="RustAPEX Builder", charset="UTF-8"',
-      "content-type": "text/plain; charset=utf-8",
-    },
-  });
+  return runtimeGate(request);
 }
 
-export function isAuthorized(header: string | null, password: string): boolean {
-  if (!header?.startsWith("Basic ")) return false;
-  let decoded: string;
+/** Where to send a Builder request without a well-formed session cookie, or `null` to let it through. */
+export function signInRedirect(pathname: string, search: string, sessionCookie: string | undefined): string | null {
+  if (sessionCookie && /^[0-9a-f]{64}$/.test(sessionCookie)) return null;
+  return `/login?${new URLSearchParams({ next: `${pathname}${search}` }).toString()}`;
+}
+
+const apiUrl = () => (process.env.RUSTAPEX_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+
+async function runtimeGate(request: NextRequest) {
+  const requestId = requestIdFrom(request.headers.get(REQUEST_ID_HEADER));
+  const forwarded = new Headers(request.headers);
+  forwarded.set(REQUEST_ID_HEADER, requestId);
+  const pass = () => {
+    const res = NextResponse.next({ request: { headers: forwarded } });
+    res.headers.set(REQUEST_ID_HEADER, requestId);
+    return res;
+  };
+  if (!isDocumentRequest(request.method, request.headers)) return pass();
+
+  const { pathname, search } = request.nextUrl;
+  const target = runtimeTarget(pathname);
+  const status = target ? gateStatus(await checkAccess(request, target, requestId)) : 404;
+  if (status === null) return pass();
+  const body = request.method === "HEAD" ? null : statusPage(status, requestId, signInHref(pathname, search));
+  return new NextResponse(body, { status, headers: statusHeaders(requestId) });
+}
+
+/** The status of the Rust server's access check for this visitor, or `unreachable`. */
+async function checkAccess(
+  request: NextRequest,
+  target: { slug: string; path: string },
+  requestId: string,
+): Promise<number | "unreachable"> {
+  const headers: Record<string, string> = { accept: "application/json", [REQUEST_ID_HEADER]: requestId };
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  if (token && /^[0-9a-f]{64}$/.test(token)) headers.cookie = `${SESSION_COOKIE}=${token}`;
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) headers["x-forwarded-for"] = forwardedFor;
+  const userAgent = request.headers.get("user-agent");
+  if (userAgent) headers["user-agent"] = userAgent;
+  const query = new URLSearchParams({ path: target.path });
   try {
-    decoded = atob(header.slice(6).trim());
-  } catch {
-    return false;
+    const res = await fetch(
+      `${apiUrl()}/api/v1/runtime/apps/${encodeURIComponent(target.slug)}/access?${query.toString()}`,
+      { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(5000) },
+    );
+    return res.status;
+  } catch (error) {
+    console.error("runtime access check failed", { requestId, error: String(error) });
+    return "unreachable";
   }
-  const separator = decoded.indexOf(":");
-  if (separator < 0) return false;
-  const user = decoded.slice(0, separator);
-  const pass = decoded.slice(separator + 1);
-  return constantTimeEqual(user, "admin") && constantTimeEqual(pass, password);
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  const x = new TextEncoder().encode(a);
-  const y = new TextEncoder().encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  }
-  return diff === 0;
 }
 
 export const config = {
-  matcher: ["/builder", "/builder/:path*"],
+  matcher: ["/builder", "/builder/:path*", "/apps/:path*"],
 };

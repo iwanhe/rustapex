@@ -8,8 +8,9 @@
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ HTML / RSC
 ┌───────────────────── Next.js web app (apps/web) ─────────────────┐
-│  Server Components fetch from the Rust server; the admin token   │
-│  lives only on this server. Allowlisted component registry.      │
+│  Proxy: status pages for runtime documents (ADR-0014).           │
+│  Server Components fetch from the Rust server, forwarding the    │
+│  user's session cookie. Allowlisted component registry.          │
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ JSON over HTTP
 ┌──────────────── Rust server (crates/rustapex-server) ────────────┐
@@ -17,6 +18,8 @@
 │  ├─ Probes        /health  /ready                                │
 │  ├─ Platform API  /api/v1/applications   /api/v1/metadata        │
 │  └─ Runtime API   /api/v1/runtime/apps/{slug}[/page?path=]       │
+│                   …/page/state  …/page/submit  (ADR-0013)        │
+│                   …/page/lov  …/regions/{id}/rows  …/access      │
 ├───────────────────────────────────────────────────────────────────┤
 │  Metadata engine (rustapex-metadata): parse → JSON Schema →       │
 │  semantic checks → canonical document + SHA-256                   │
@@ -44,13 +47,15 @@ All decisions: [`docs/adr/`](adr).
 |---|---|---|
 | `rustapex-core` | Shared types (Slug), UUIDv7 identity, version | ✅ |
 | `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
-| `rustapex-db` | `DatabaseAdapter` trait (health, table discovery; query/execute/transactions in E05) | ✅ |
+| `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
-| `rustapex-server` | HTTP server, platform store, platform + runtime API, probes | ✅ |
+| `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
+| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules | ✅ |
+| `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time
-and no value): `runtime`, `renderer`, `components`, `data`, `db-oracle`, `security`, `auth`,
+and no value): `runtime`, `renderer`, `components`, `db-oracle`, `security`, `auth`,
 `session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `jobs`, `storage`, `plugin`,
 `observability`, `schema`. Today the JSON Schema lives in `/schema` and is embedded by
 `rustapex-metadata`; audit writes live in the platform store.
@@ -85,32 +90,63 @@ YAML/JSON ──parse──► JSON value ──JSON Schema──► typed model
 - Saving a document identical to the open draft or the live version is a **no-op**, so imports are
   idempotent.
 - The runtime only ever reads the version referenced by `applications.published_version_id`.
+- Publish and rollback verify the version against the datasource catalogue first; the publish
+  carries the verified draft's checksum, so a draft edited mid-verification is refused (409).
 
 ## Runtime request lifecycle
 
 ```text
-User ─► Web  GET /apps/hello/about
+User  ─► Web proxy  GET /apps/hello/about                 (x-request-id: kept or new UUID)
+Proxy ─► Rust GET /api/v1/runtime/apps/hello/access?path=/about
+     ◄─ 204 → render  |  401 / 403 / 404 / 5xx → status page with the request id (ADR-0014)
 Web  ─► Rust GET /api/v1/runtime/apps/hello              (shell: navigation, page index)
 Web  ─► Rust GET /api/v1/runtime/apps/hello/page?path=/about
-Rust ─► resolve workspace + slug → published version only
-     ─► application requires authentication? → 401 until E07
-     ─► page has authorization? → 401
-     ─► strip role-guarded regions/items/buttons (anonymous request)
+Rust ─► resolve slug → published version only
+     ─► session → application roles; application and page authorization (401 / 403)
+     ─► strip regions, items and buttons the viewer's roles do not allow
      ◄─ page definition + revision + checksum
+Web  ─► Rust GET …/page/state (form binding, table LOV entries) and …/regions/{id}/rows (reports)
 Web  ─► PageRenderer → componentRegistry[region.type] → React (text always escaped)
 ```
 
-Phase 1 inserts session validation, RBAC checks, datasource resolution, component queries and item
-binding into this flow, plus a per-revision metadata cache (the checksum is the cache key).
+Published definitions are cached in each server process ([ADR-0016](adr/0016-runtime-metadata-cache.md)):
+publish, rollback and archive notify every replica through `pg_notify`, and an entry older than
+`RUSTAPEX_METADATA_CACHE_TTL_MS` is revalidated against the published checksum. Sessions and roles
+are still read per request.
 
-## Save process (Phase 1 target)
+## Data engine (`rustapex-data`)
 
 ```text
-submit → validate session → authorize → validate input ─invalid→ return errors
-                                              │ valid
-                                              ▼
-                       begin transaction → DML (typed binds) → audit → commit → success
+region source + items + catalogue ──► FormAccess   fetch / create / update / delete by primary key
+                                  ├─► ReportAccess  page · sort · filter · search (allowlisted columns only)
+item lov + catalogue ─────────────└─► LovAccess     bounded entries by label · search · exact lookup
 ```
+
+- Writable columns = items with a `source` that are neither `read_only` nor `display_only`; the
+  primary key is never updated; anything else in a request is rejected (`NotAllowed`).
+- Values are coerced with the column's catalogue type before binding (`coerce_str`/`coerce_json`).
+- Every change: lock old row → DML `returning` → audit (platform DB) → commit ([ADR-0010](adr/0010-audit-before-commit.md)).
+- Report pages use offset paging with the primary key appended to `ORDER BY` for a stable order;
+  `contains` filters escape LIKE wildcards; totals are opt-in.
+
+## Save process ([ADR-0013](adr/0013-page-submit-pipeline.md))
+
+```text
+GET  …/page/state?path=&key=  → bind page to record (or new record), store canonical values in
+                                page_session_state (per session, application, page)
+POST …/page/submit {path, button, items}
+  → session (401) → CSRF (403) → authorize page, button, regions (403, audited)
+  → bind items: unknown 400, not changeable 403 (audited) → parse masks → validate
+      ─invalid→ 422 validation_failed {items: [{item, validation, message}]}, nothing written
+      │ valid
+      ▼
+    begin transaction → DML on changed writable columns (typed binds) → audit → commit
+  → {operation, key, items, redirect}
+```
+
+The browser repeats the validations from `validation_rules` for instant feedback; the server's
+result is authoritative. The web form calls a Server Action that forwards the session cookie and
+the session's CSRF token.
 
 ## Dynamic SQL policy
 

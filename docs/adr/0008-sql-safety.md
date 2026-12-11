@@ -20,6 +20,24 @@ which is the classic path to SQL injection.
    bind variables, and are allowlisted per application.
 5. Cross-database queries use a declarative query builder rendered per adapter.
 
+## Implementation notes (E05-004)
+
+- `rustapex_db::Value` is the only way data reaches a statement; the PostgreSQL adapter binds every
+  value with its type. `NULL` is sent with an unspecified type so the server infers it from context.
+- `NamedQuery` rewrites `:NAME` bind variables outside literals, quoted identifiers, comments and
+  dollar-quoted bodies. Each occurrence gets its own positional parameter so its type is inferred
+  from its own context. Positional placeholders in metadata SQL are rejected.
+- The adapter is the single place where non-constant SQL text is wrapped in `AssertSqlSafe`; it
+  never builds SQL from values.
+
+## Implementation notes (E05-009)
+
+- `Dialect::quote_ident` / `quote_qualified` are the only functions that put a name into SQL text.
+  Quoting makes names exact (reserved words, case) and doubles embedded quotes; empty, NUL and
+  over-long names are rejected.
+- Publish and rollback verify every referenced table and column against the live catalogue
+  (cached per datasource secret, invalidated before each verification).
+
 ## Consequences
 
 - SQL injection is structurally prevented rather than reviewed for.

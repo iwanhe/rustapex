@@ -9,6 +9,8 @@ import { listApplications } from "@/lib/api";
 import { formatTimestamp } from "@/lib/format";
 import type { ApplicationSummary } from "@/lib/types";
 
+import { signInAgainOn401 } from "./guard";
+
 export default function BuilderHome() {
   return (
     <div className="flex flex-col gap-6">
@@ -36,6 +38,7 @@ async function ApplicationTable() {
   try {
     apps = await listApplications();
   } catch (error) {
+    signInAgainOn401(error, "/builder");
     return <ErrorPanel error={error} />;
   }
   if (apps.length === 0) {

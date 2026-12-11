@@ -11,8 +11,13 @@
 //! Only a fully valid document produces a typed [`ApplicationDefinition`] together with a
 //! canonical JSON form and its SHA-256 checksum, which the platform stores per version.
 
+pub mod mask;
 pub mod model;
+pub mod pattern;
 mod semantic;
+pub mod sql;
+
+pub use semantic::{Comparable, comparable_param, length_param};
 
 use std::fmt;
 use std::sync::LazyLock;
@@ -22,8 +27,16 @@ use sha2::{Digest, Sha256};
 
 pub use model::ApplicationDefinition;
 
-/// The metadata schema version produced and accepted by this crate.
-pub const SCHEMA_VERSION: &str = "1.0";
+/// The latest metadata schema version; [`upgrade`] produces it.
+pub const SCHEMA_VERSION: &str = "1.1";
+
+/// Every schema version this crate accepts. 1.1 only adds query sources, so every 1.0
+/// document is also valid as 1.1 and the 1.0 → 1.1 migration changes nothing else.
+pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1"];
+
+/// Prefix every datasource `connection_secret` must carry. It separates secrets an application
+/// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
+pub const DATASOURCE_SECRET_PREFIX: &str = "RUSTAPEX_DB_";
 
 /// Raw text of the embedded JSON Schema for metadata v1.
 pub const SCHEMA_V1: &str = include_str!("../../../schema/metadata/v1/application.schema.json");
@@ -61,6 +74,8 @@ pub enum IssueKind {
     Parse,
     Schema,
     Semantic,
+    /// The metadata references a table or column the datasource does not have.
+    Catalog,
 }
 
 /// A single validation finding, located by a JSON-pointer-like path.
@@ -145,6 +160,21 @@ pub fn validate(document: &serde_json::Value) -> Result<ValidatedDefinition, Val
     }
 
     canonicalize(definition)
+}
+
+/// Migrates a document to [`SCHEMA_VERSION`]. The document must be valid in its own version
+/// first; the 1.0 → 1.1 migration only updates `schema_version` (object IDs and everything else
+/// are preserved). An already current document is returned validated and unchanged.
+pub fn upgrade(document: &serde_json::Value) -> Result<ValidatedDefinition, ValidationError> {
+    let current = validate(document)?;
+    if current.definition.schema_version == SCHEMA_VERSION {
+        return Ok(current);
+    }
+    let mut definition = current.definition;
+    definition.schema_version = SCHEMA_VERSION.to_owned();
+    let upgraded = serde_json::to_value(&definition)
+        .map_err(|e| ValidationError::single(IssueKind::Schema, e.to_string()))?;
+    validate(&upgraded)
 }
 
 /// Parses and validates in one step.

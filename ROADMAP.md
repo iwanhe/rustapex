@@ -35,8 +35,9 @@ application metadata stored, browser opens `/apps/hello`, the page is rendered f
 no hardcoded application page, Docker Compose runs on a laptop/server, CI green.
 
 > Deviation from the original blueprint: *user login* moved from the 0.0.1 demo to Phase 1 (E07),
-> where it belongs with sessions and RBAC. Until then the platform API uses an admin bearer token and
-> the Builder uses HTTP Basic auth ([ADR-0009](docs/adr/0009-interim-admin-authentication.md)).
+> where it belongs with sessions and RBAC. Until then the platform API used an admin bearer token and
+> the Builder HTTP Basic auth ([ADR-0009](docs/adr/0009-interim-admin-authentication.md)), replaced
+> in Phase 1 by sign-in, roles and personal API tokens ([ADR-0012](docs/adr/0012-rbac-and-personal-api-tokens.md)).
 
 ## Phase 1 — Runtime MVP `0.2.0`
 

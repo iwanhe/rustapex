@@ -10,6 +10,11 @@ updates:
     schedule: { interval: weekly }
     groups:
       web-dependencies: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule: { interval: weekly }
+    groups:
+      e2e-dependencies: { patterns: ["*"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

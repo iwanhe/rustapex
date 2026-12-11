@@ -8,42 +8,100 @@ component definitions and dynamic execution are not designed safely. To report a
 
 | Threat | Mitigation | WP-00 |
 |---|---|---|
-| SQL injection | Parameter binding only, no string concatenation; identifiers in metadata restricted to `^[a-z_][a-z0-9_]*$` | ✅ platform; app data in E05 |
-| Unauthorized access | RBAC + page/component authorization, server-side | ◐ admin token; anonymous runtime filtering |
-| Privilege escalation | Server-side permission validation on every request | ◐ |
-| CSRF | Token validation for cookie sessions | ☐ E07 (bearer/basic auth are not CSRF-prone) |
+| SQL injection | Typed parameter binding only; identifiers restricted by schema, verified against the datasource catalogue at publish, and emitted only through `Dialect::quote_ident` | ✅ adapter + publish verification; CRUD generators in E05-006 |
+| Unauthorized access | RBAC + page/component authorization, server-side | ✅ tested: platform roles on the platform API, application roles on pages/regions/items/buttons (E07-005/006) |
+| Privilege escalation | Server-side permission validation on every request | ✅ grants, token state and user status read on every request; token = scopes ∩ roles; tokens cannot mint tokens; last ADMIN protected |
+| Credential sharing | Personal, scoped, expiring, revocable API tokens (`rpx_…`, SHA-256 at rest) instead of a shared admin secret | ✅ tested (E07-010) |
+| CSRF | Session-bound token (`X-CSRF-Token`, derived one-way from the session token, rotates with it) on every state-changing request that carries the session cookie; Origin / `Sec-Fetch-Site` check on all state-changing requests (login CSRF); web forms use Server Actions (Next.js Origin = Host check) | ✅ tested (E07-007) |
 | XSS | Output encoding; metadata is plain text; no `dangerouslySetInnerHTML` (lint-enforced) | ✅ tested |
-| Session theft | Secure, HttpOnly, SameSite cookies; rotation | ☐ E07 |
-| Password compromise | Argon2id | ☐ E07 |
+| Session theft | `__Host-` cookie (Secure, HttpOnly, SameSite=Lax, Path=/); only SHA-256 of the 256-bit token stored; idle + absolute expiry; rotation; revocation on logout, password reset, disable | ✅ E07-003/004: sign-in replaces any existing session (fixation) |
+| Password compromise | Argon2id (OWASP m=19 MiB, t=2, p=1), PHC strings, upgrade on login, policy, passwords only via stdin/secrets and redacted in `Debug` | ✅ (E07-002) |
+| Account enumeration | Unknown users cost the same hashing work as wrong passwords; unknown, disabled and wrong-password sign-ins return the identical `401 invalid_credentials` body; throttling treats unknown usernames like real ones | ✅ tested |
+| Brute force / credential stuffing | Per-username (5 failures) and per-IP (20 failures) throttling with exponential back-off (30 s … 15 min), checked before any hashing; global per-IP token bucket (50 req/s, burst 100); `429` + `Retry-After`. State is **per server instance** (see below) | ✅ tested (E07-008) |
+| Client IP spoofing | `X-Forwarded-For` honoured only from `RUSTAPEX_TRUSTED_PROXIES`, right-most untrusted hop used | ✅ tested |
 | Arbitrary code execution | No scripts/HTML in metadata (schema `additionalProperties: false`, allowlists); no `eval` (lint-enforced) | ✅ tested |
 | Metadata tampering | Schema validation, canonical SHA-256 per version, DB-enforced immutability after publish | ✅ |
 | Secrets leakage | Datasources reference secret names only; tokens redacted in logs/`Debug`; `.env` never committed (CI check) | ✅ |
-| Data leakage | Datasource permissions + row access | ◐ role-guarded objects never sent to anonymous clients |
+| Data leakage | Datasource permissions + row access | ◐ objects the viewer lacks a role for are never sent; region data endpoints check the region; row-level access later |
 | File upload attack | MIME/content validation, size limits | ☐ (request body limited to 2 MiB) |
 | SSRF | URL allowlisting, network restrictions | ☐ with REST adapters |
 | Audit manipulation | Append-only audit table (update/delete/truncate blocked by trigger) | ✅ tested |
+| Unnoticed attacks | Security events audited with IP, user agent and correlation id: `login`, `login_failed` (reason), `logout`, `access_denied` (every 401/403 under `/api/`, with the user), `session_revoked`; role and token changes; never passwords, tokens or CSRF values | ✅ tested (E07-011) |
+| Unaudited data change | Application data changes audited before commit; audit failure rolls the change back (ADR-0010) | ✅ tested |
 | Dependency vulnerabilities | cargo-deny (advisories, licenses, sources), npm audit, Dependabot | ✅ CI |
 
 ## Authorization model
 
+See [ADR-0012](adr/0012-rbac-and-personal-api-tokens.md).
+
 Hierarchical: Workspace → Application → Page → Region → Component → Action.
 
 **Authorization is always checked on the server. Hiding something in the UI is not security.**
-The runtime API already applies this: for an anonymous request, pages with `authorization` return
-401 and regions, items and buttons with `authorization` are removed before the response is built.
 
-## Interim authentication (until E07)
+### Platform roles (platform API and Builder, E07-005)
 
-See [ADR-0009](adr/0009-interim-admin-authentication.md).
+| Permission | Allows | ADMIN | DEVELOPER | AUDITOR |
+|---|---|---|---|---|
+| `apps:read` | list, view, export applications; list application roles | ✓ | ✓ | ✓ |
+| `apps:write` | create, save draft, publish, roll back, archive, validate; schema discovery | ✓ | ✓ | |
+| `roles:manage` | assign and remove application roles | ✓ | | |
 
-- **Platform API** (`/api/v1/applications`, `/api/v1/metadata`): `Authorization: Bearer
-  $RUSTAPEX_ADMIN_TOKEN`, minimum 32 characters, constant-time comparison. Without a configured
-  token the API is disabled (503).
-- **Builder** (`/builder`): HTTP Basic auth, user `admin`, password `RUSTAPEX_BUILDER_PASSWORD`;
-  disabled when unset. The admin token is only used server-side by the web app.
-- **Runtime**: only applications declaring `security.authentication: false` are served; all others
-  return 401 until sign-in exists.
+Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
+the last active ADMIN cannot lose the role. On start, the bootstrap user becomes ADMIN when no
+active administrator exists. A signed-in user without a platform role gets `403` from the platform
+API and the Builder.
+
+### Application roles (runtime, E07-005/006)
+
+- Roles are what the published version declares in `security.roles`; they are synchronised on
+  publish and rollback (undeclared roles are retired, not deleted). Assign them with
+  `PUT /api/v1/applications/{slug}/roles/{role}/users/{username}` or `rustapex app assign`.
+- One function decides every object: no `authorization` block → allowed, otherwise the viewer
+  needs **any one** of the listed roles (no hierarchy; platform roles do not count).
+- The runtime removes forbidden pages (and their navigation entries), regions (with everything
+  inside), items and buttons before the response is built.
+- Status codes: forbidden page or region endpoint → `401 authentication_required` (anonymous) or
+  `403 forbidden` (signed in); missing object → `404`. Every denial is audited as
+  `access_denied` with the user.
+- Assignments and removals apply on the viewer's next request (nothing is cached).
+
+### Personal API tokens (CLI and CI, E07-010)
+
+- `Authorization: Bearer rpx_…` (64 hex characters after the prefix, 256 bits). Only SHA-256 is
+  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`; default
+  expiry 90 days, maximum 365; revocable; `last_used_at` recorded.
+- Effective permissions = token scopes ∩ the owner's current platform-role permissions. Disabled
+  owners, revoked and expired tokens → `401`. A bad bearer token never falls back to the cookie.
+- Created from a signed-in session (`POST /api/v1/auth/tokens` with CSRF) or by an operator
+  (`rustapex token create`); a token cannot create tokens. `RUSTAPEX_BOOTSTRAP_API_TOKEN` registers
+  one token for the bootstrap user (apps:read, apps:write) for automation.
+
+## Sign-in, CSRF and rate limiting (E07-003, -007, -008)
+
+See [ADR-0011](adr/0011-sign-in-csrf-rate-limiting.md).
+
+- **Sign-in**: `POST /api/v1/auth/login` `{"username","password"}` sets the session cookie and
+  returns the user and the CSRF token. The web app's `/login` page calls it from a Server Action
+  and re-sets the cookie on its own origin; protected runtime pages redirect there and back
+  (only same-site `next` paths are accepted).
+- **CSRF**: clients send the token from the login or `GET /api/v1/auth/session` response in
+  `X-CSRF-Token` with every POST/PUT/PATCH/DELETE that carries the session cookie. Missing or
+  wrong → `403 csrf_failed`. Cross-origin state-changing requests are refused unless the origin
+  is listed in `RUSTAPEX_ALLOWED_ORIGINS`.
+- **Throttling is per instance.** Each replica keeps its own counters, so with *n* replicas an
+  attacker gets at most *n ×* the budget; the per-account limit still stops online guessing at a
+  low rate. A shared store (PostgreSQL or Redis) is the upgrade path if that is not enough.
+- **Behind a proxy** (the web app, a load balancer), set `RUSTAPEX_TRUSTED_PROXIES` so limits and
+  audit see real client addresses; otherwise every user shares the proxy's address and limits.
+
+## Deployment notes
+
+- The web app holds no credential: Builder and runtime calls carry the browser's session cookie.
+  The Builder sends visitors without a session to `/login`.
+- Applications with `security.authentication: false` are public; all others need a session.
 - Compose binds every port to `127.0.0.1`; put a TLS-terminating proxy in front for remote access.
+- `RUSTAPEX_ADMIN_TOKEN` and `RUSTAPEX_BUILDER_PASSWORD` (ADR-0009) no longer exist; the server
+  warns if the former is still set.
 
 ## Controls checklist
 
@@ -53,10 +111,11 @@ See [ADR-0009](adr/0009-interim-admin-authentication.md).
 | Security headers | ✅ server: CSP `default-src 'none'`, nosniff, frame deny, no-referrer, no-store; web: nosniff, frame deny, referrer and permissions policy |
 | Request IDs / correlation | ✅ `x-request-id` generated, propagated, stored in audit |
 | Request size limits | ✅ 2 MiB |
-| Password hashing, sessions, rotation, brute-force protection, rate limiting, CSRF | ☐ E07 |
+| Password hashing, sessions, rotation | ✅ E07-002, E07-004 |
+| Brute-force protection, rate limiting, CSRF, sign-in | ✅ E07-003, E07-007, E07-008 (per-instance limits) |
 | SQL bind variables | ✅ (all platform SQL is static text with `$n` binds) |
-| Authorization tests | ✅ API token, runtime filtering; RBAC tests with E07 |
-| Audit events | ✅ metadata create/update/publish/rollback/archive |
+| Authorization tests | ✅ role × object matrix, platform permission matrix, token scopes/expiry/revocation, next-request revocation |
+| Audit events | ✅ metadata create/update/publish/rollback/archive; security events (E07-011); role and token changes with `actor_id` |
 | Secrets management | ✅ env/secret references; ☐ encrypted secret store |
 | Dependency scanning | ✅ cargo-deny, npm audit, Dependabot |
 | SBOM | ☐ release pipeline (P1) |

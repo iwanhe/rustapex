@@ -21,22 +21,24 @@ schema-validated metadata**; a single Rust runtime serves any number of them.
 | Draft → publish → rollback lifecycle, idempotent import, YAML/JSON export | `rustapex app …`, `/api/v1/applications` |
 | Runtime API serving only published metadata, with server-side authorization filtering | `/api/v1/runtime` |
 | Next.js runtime UI rendering pages from metadata via an allowlisted component registry | `apps/web` → `/apps/{slug}` |
-| Read-only Builder dashboard (applications, version history) | `apps/web` → `/builder` |
-| `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test | [`deploy/`](deploy), [`.github/workflows`](.github/workflows) |
+| Read-only Builder dashboard (applications, version history), behind sign-in | `apps/web` → `/builder` |
+| Users, sessions, CSRF, rate limits; platform and application roles; personal API tokens | `rustapex user …`, `rustapex token …`, [`docs/SECURITY.md`](docs/SECURITY.md) |
+| Purchase Request reference application: report, form, table LOV, validation, roles, audit | [`examples/purchase-request`](examples/purchase-request/README.md) |
+| `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test and Playwright browser tests | [`deploy/`](deploy), [`.github/workflows`](.github/workflows), [`tests/e2e`](tests/e2e) |
 
 ## Quick start (Docker)
 
 ```bash
 cp .env.example .env
-# fill POSTGRES_PASSWORD, RUSTAPEX_ADMIN_TOKEN and RUSTAPEX_BUILDER_PASSWORD
-# (e.g. `openssl rand -hex 32` for each)
+# fill POSTGRES_PASSWORD, RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD (≥ 12 characters) and
+# RUSTAPEX_BOOTSTRAP_API_TOKEN (`echo rpx_$(openssl rand -hex 32)`)
 docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build
 ```
 
 Then open:
 
 - <http://localhost:3000/apps/hello> — the sample application, rendered from metadata
-- <http://localhost:3000/builder> — Builder dashboard (user `admin`, password `RUSTAPEX_BUILDER_PASSWORD`)
+- <http://localhost:3000/builder> — Builder dashboard (sign in as `admin` with `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD`)
 - <http://localhost:8080/ready> — server readiness
 
 ## Quick start (local development)
@@ -46,13 +48,15 @@ PostgreSQL 16+.
 
 ```bash
 export DATABASE_URL=postgres://postgres:postgres@localhost:5432/rustapex
-export RUSTAPEX_ADMIN_TOKEN=$(openssl rand -hex 32)
+export RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD=dev-password-123
+export RUSTAPEX_BOOTSTRAP_API_TOKEN=rpx_$(openssl rand -hex 32)
+export RUSTAPEX_TOKEN=$RUSTAPEX_BOOTSTRAP_API_TOKEN
 
 cargo run -p rustapex-cli -- server --migrate          # http://localhost:8080
 cargo run -p rustapex-cli -- app import examples/hello-world/app.yaml --publish
 
 npm install
-RUSTAPEX_BUILDER_PASSWORD=dev npm run dev              # http://localhost:3000
+npm run dev                                            # http://localhost:3000
 ```
 
 See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for tests, conventions and the full command list.
@@ -62,12 +66,17 @@ See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for tests, conventions and the 
 ```text
 rustapex server [--migrate]                 run the HTTP server
 rustapex db migrate                         apply platform migrations
+rustapex init <dir> [--slug s] [--name n]   scaffold an application project (app.yaml, Compose, CI)
 rustapex app validate <files…>              validate metadata offline (exit 1 on errors)
 rustapex app import <file> [--publish]      create or update an application (idempotent)
 rustapex app export <slug> [-o file]        export published (or latest draft) metadata
 rustapex app publish <slug>                 publish the current draft
 rustapex app rollback <slug> --revision n   make an earlier revision live again
 rustapex app list                           list applications
+rustapex app roles|assign|unassign <slug> …  application roles and assignments
+rustapex user create|list|disable|enable|reset-password|sign-out   platform users
+rustapex user grant|revoke <user> <ROLE>    platform roles (ADMIN, DEVELOPER, AUDITOR)
+rustapex token create|list|revoke           personal API tokens
 rustapex schema                             print the metadata JSON Schema
 rustapex doctor                             check /health and /ready of a running server
 ```
@@ -99,10 +108,10 @@ pages:
 
 ```text
 Browser ──► Next.js web app (Builder · Runtime UI)         apps/web
-                │ server-side only (admin token never reaches the browser)
+                │ server-side only (session cookie forwarded; no platform credential)
                 ▼
             Rust server — Axum/Tokio, modular monolith     crates/rustapex-server
-            ├─ Platform API   /api/v1/applications          (admin token until E07)
+            ├─ Platform API   /api/v1/applications          (session or personal API token + platform role)
             ├─ Runtime API    /api/v1/runtime               (published metadata only)
             └─ Probes         /health /ready
                 │

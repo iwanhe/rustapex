@@ -35,7 +35,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.0"          # required, quoted
+schema_version: "1.1"          # required, quoted; "1.0" is still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -63,6 +63,11 @@ datasources:
     type: postgres
     connection_secret: RUSTAPEX_DB_PRIMARY   # env var / secret name, never a URL
 ```
+
+`connection_secret` **must start with `RUSTAPEX_DB_`**. The prefix separates secrets an
+application may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`), so metadata
+can never point an application at the platform database. Applications that name the same secret
+share one connection pool.
 
 ### `pages[]`
 
@@ -105,8 +110,76 @@ source:
   page_size: 25
 ```
 
-SQL text sources (`type: sql` with an explicit dialect) and the cross-database `query_builder`
-arrive in schema **1.1** together with SQL validation and allowlisting.
+A **query source** (schema **1.1**, report and interactive report regions only) reads from a
+query instead of a table ([ADR-0015](adr/0015-query-sources.md)). The query is either SQL text in
+an explicit dialect or the cross-database `query_builder`:
+
+```yaml
+source:
+  datasource: primary
+  query:
+    type: sql
+    dialect: postgres          # must match the datasource type
+    statement: >
+      SELECT r.id, r.request_number, r.amount
+        FROM purchase_requests r
+       WHERE r.department = :P10_DEPARTMENT
+  primary_key: id              # optional; required for a row_link
+  order_by: [{ column: amount, direction: desc }]
+  page_size: 25
+```
+
+```yaml
+source:
+  datasource: primary
+  query:
+    type: query_builder
+    source: { schema: public, table: purchase_requests }   # schema optional
+    select: [id, request_number, department, amount]
+    filters:
+      - { column: department, operator: equals, bind: P10_DEPARTMENT }
+      - { column: amount, operator: greater_than_or_equal, value: 1000000 }
+      - { column: cancelled_at, operator: is_null }
+```
+
+SQL text is checked when the document is validated:
+
+- exactly one statement, and it must be a query (`SELECT`/`VALUES`/`WITH … SELECT`); DDL, DML,
+  data-modifying CTEs, `SELECT … INTO` and row locks (`FOR UPDATE`) are refused;
+- system catalogues and functions with side effects or access to server state are refused
+  (`pg_*`, `information_schema`, `lo_*`, `dblink*`, `set_config`, `current_setting`, `nextval`,
+  `setval`, `currval`, `lastval`, `txid_current`, `query_to_xml`, `cursor_to_xml`, …);
+- bind variables are written `:P{page}_{ITEM}` and must name an item on the same page
+  (case-insensitive); positional parameters such as `$1` are refused. An unknown bind is a
+  semantic issue at `…/source/query/statement`.
+
+Query builder filters take either `bind` (an item on the page) or a constant `value`
+(string, number or boolean), except `is_null`/`is_not_null`, which take neither. Operators:
+`equals`, `not_equals`, `greater_than`, `greater_than_or_equal`, `less_than`,
+`less_than_or_equal`, `contains` (case-insensitive substring), `is_null`, `is_not_null`. A
+builder's `primary_key` and `order_by` columns must be in its `select` list. Identifiers are
+quoted and every operand is a bind parameter, never SQL text.
+
+Query sources can be validated and saved as drafts. **Publishing an application with a query
+source is refused** (semantic issue at `…/source/query`) until the runtime executes them; the
+report rows endpoint answers 404 for such a region.
+
+`row_link` (report and interactive report regions only) links every row to a page that has a form
+region with a source; the row's primary key opens the record there as `?key=`
+([ADR-0014](adr/0014-runtime-data-regions-lov-status-pages.md)):
+
+```yaml
+- id: request_report
+  type: interactive_report
+  source: { datasource: primary, table: purchase_requests, primary_key: id, columns: [request_number, amount] }
+  row_link:
+    page: request_form   # page id; must have a form region with a source
+    label: Open          # optional, default "Edit"
+```
+
+At runtime a report shows its rows with paging, column sorting (source columns only) and a search
+across the returned columns; the state lives in the page URL as `{region}_page`, `{region}_sort`
+and `{region}_q`.
 
 ### Items
 
@@ -118,16 +191,28 @@ arrive in schema **1.1** together with SQL validation and allowlisting.
 | `source` | column name |
 | `default` | string, number, boolean or null |
 | `required`, `read_only`, `hidden` | booleans |
-| `format_mask` | e.g. `999G999G990` |
+| `format_mask` | number (`999G999D00`, `9,990.00`, `FM` prefix) or date (`DD-MON-YYYY`, `DD/MM/YYYY HH24:MI`) mask; see below |
 | `css_class` | letters, digits, `_`, `-`, spaces only |
-| `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}` |
+| `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}`. Table lists are loaded in pages of up to 100 entries ordered by label, with a server search for longer lists; a submitted value must be in the list (validation `lov`, ADR-0014) |
 | `authorization` | roles |
 
 ### Buttons
 
-`name` (`UPPER_SNAKE`, unique per region), `label`, `action` (save, submit, delete, cancel,
-navigate), `target_page` (required for `navigate`), `style` (primary, secondary, danger),
-`authorization`.
+`name` (`UPPER_SNAKE`, unique **per page**), `label`, `action` (save, submit, delete, cancel,
+navigate), `target_page` (required for `navigate`; for the other actions the page to open after a
+successful submit), `style` (primary, secondary, danger), `authorization`. Buttons other than
+`navigate` act on the page's form region with a source; a page has at most one such region.
+
+### Format masks
+
+Masks apply at the edge only: values are stored and validated canonically (`1234567.50`,
+`2026-12-11`), formatted for display and parsed strictly on submit.
+
+- Numbers: `9` digit, `0` digit shown as leading zero, `G` group and `D` decimal separator from the
+  application `settings.locale` (`id-ID` → `1.234.567,50`, `en-US` → `1,234,567.50`), literal `,`
+  and `.`, optional `FM` prefix. Only on `number`, `display_only` and `hidden` items.
+- Dates: `YYYY`, `MM`, `MON`, `DD`, `HH24`, `MI`, `SS` separated by `-`, `/`, `.`, `:`, `,` or
+  spaces. Only on `date`, `display_only` and `hidden` items.
 
 ### Validations
 
@@ -139,7 +224,18 @@ validations:
 ```
 
 Types: required, min_length, max_length, greater_than, less_than, range, pattern, email. `item`
-must exist on the page.
+must exist on the page. Validations run on the server on every submit and again in the browser for
+instant feedback ([ADR-0013](adr/0013-page-submit-pipeline.md)):
+
+- Only `required` fires on an empty value (null, missing or blank text; `false` for checkboxes);
+  the other rules skip empty values.
+- `min_length`/`max_length`: `value` is a whole number of Unicode characters.
+- `greater_than`/`less_than` (strict) and `range` (`min`, `max`, inclusive): numbers compare as
+  exact decimals, dates (`YYYY-MM-DD`) as dates; `min` must not be greater than `max`.
+- `pattern`: `value` is a regular expression that must match the **whole** value. It uses the
+  linear-time Rust `regex` syntax (no backreferences or look-around), at most 500 characters.
+- `email`: a pragmatic `local@domain.tld` check.
+- `message` is optional; the default message follows `settings.locale` (English, Indonesian).
 
 ### Dynamic actions
 
@@ -162,10 +258,22 @@ alert, execute_query. Steps that act on something must have a `target`.
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
 2. **Schema** — every structural error is reported with its JSON pointer.
 3. **Semantic** — duplicate page ids/numbers/paths, duplicate region ids (application-wide), duplicate
-   item names (per page) and button names (per region); unknown pages, datasources, items, regions
-   and roles; data regions without a source; child regions outside containers.
+   item names and button names (per page); unknown pages, datasources, items, regions
+   and roles; datasource secrets without the `RUSTAPEX_DB_` prefix; data regions without a source; child regions outside containers;
+   more than one form region with a source per page; row links on regions that are not reports or
+   whose page has no form region with a source; validation parameters that are missing, not
+   a number or date, `min > max`, or a pattern that does not compile; format masks that are not
+   supported or do not fit the item type; query sources in a 1.0 document, on regions that are
+   not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
+   query; unknown bind variables; query builder filters with a missing or superfluous operand.
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
+5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
+   `order_by` column, item `source` and table-LOV column is checked against the datasource's live
+   catalogue. Mismatches are `catalog` issues (422) with exact paths, e.g.
+   `/pages/1/regions[request_header]/items[approval_level]/source`. If a datasource cannot be reached
+   the publish is refused with 503 `datasource_unavailable` — an unverified version never goes live.
+   Drafts can be saved without a reachable datasource.
 
 ```bash
 $ rustapex app validate examples/*/app.yaml
@@ -193,5 +301,8 @@ schema_version: "1.1"
 migration: { from: "1.0", to: "1.1" }
 ```
 
-Additive, optional fields can ship in a minor version. TypeScript types for the web app are
+Additive, optional fields can ship in a minor version. Schema **1.1** is such a version: it adds
+query sources, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
+migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources require
+`schema_version: "1.1"`. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

@@ -6,6 +6,179 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Runtime metadata cache (E04-010, #14, ADR-0016): published definitions are cached per server
+  process; publish, rollback and archive notify every replica through `pg_notify`, entries older
+  than `RUSTAPEX_METADATA_CACHE_TTL_MS` (default 5000) are revalidated against the published
+  checksum. A cached page request needs no metadata query (benchmark: 51 → 2 statements for 50
+  requests).
+- `rustapex init <dir>` scaffolds an application project: `app.yaml`, Compose file, `.env.example`,
+  README and a GitHub Actions workflow that validates the metadata (E10-001, #28).
+- Purchase Request reference application (E04-014, #102, Phase 1 acceptance):
+  `examples/purchase-request/{schema.sql,setup.sh,README.md}` with 40 demo requests, three roles
+  and demo users; API acceptance test `tests/purchase_request.rs`.
+- Browser end-to-end tests with Playwright in `tests/e2e` (sign-in/out, report paging/sorting/search,
+  create/update/delete with validation, role-based 403), run in the compose CI job with traces and
+  screenshots uploaded on failure (E01-009, #29).
+
+- Metadata schema 1.1: report regions can read from a query source, either SQL text
+  (`type: sql`, PostgreSQL dialect) or the database-neutral `query_builder`. SQL is parsed and
+  refused unless it is a single safe query; `:P{n}_{ITEM}` binds must name an item on the page;
+  builders render to quoted identifiers and positional parameters with golden SQL tests. 1.0
+  documents stay valid and `rustapex_metadata::upgrade` migrates 1.0 → 1.1 as a no-op. Query
+  sources are saved and validated but not published or executed yet (E03-011, #9, ADR-0015).
+- Typed values (`rustapex_db::Value`) and parameterised `query`/`execute` on the adapter contract;
+  PostgreSQL implementation with exact decimals, dates, timestamps, UUID, JSON, untyped NULL,
+  `max_rows` truncation and classified constraint errors (E05-004, #3).
+- `NamedQuery`: APEX-style `:P10_ITEM` bind variables rewritten to positional parameters, ignoring
+  literals, identifiers, comments and dollar-quoted bodies (E05-004).
+- Application datasources: lazy pools per `RUSTAPEX_DB_*` secret, `GET /api/v1/applications/{slug}/datasources`
+  test-connection endpoint, datasource health in `/ready` (informational) (E05-011, #2).
+
+- Transactions on the adapter contract (`begin` → `query`/`execute` → `commit`/`rollback`,
+  rolled back when dropped) with a transaction-local statement timeout and `Timeout` error (E05-008, #6).
+- Schema discovery: `list_tables` (tables and views, system schemas excluded) and
+  `GET /api/v1/applications/{slug}/datasources/{name}/tables[/{table}]` (E05-005, #5).
+- Publish and rollback verify every referenced table and column against the live datasource
+  catalogue; mismatches are `catalog` issues (422) with exact paths, an unreachable datasource
+  is 503 (E05-009, #4).
+
+- `rustapex-data` crate: `FormAccess` CRUD by primary key (writable-column allowlist, primary key
+  never updated, defaults/identity values returned) and `ReportAccess` paging, sorting and filtering
+  on allowlisted columns; value coercion by catalogue type (E05-006, E05-007, #7, #8).
+- `GET /api/v1/runtime/apps/{slug}/regions/{region}/rows` — read-only report rows with `page`,
+  `page_size` (≤ 1000), `sort`, `filter=column:op:value`, `total` (E05-007).
+- `PlatformAuditSink`: application data changes recorded in `audit_logs` with old/new values (ADR-0010).
+
+- `rustapex-auth` crate: platform users (unique case-insensitively), Argon2id password hashing with
+  OWASP parameters, rehash on login, password policy, timing-equalised unknown-user checks
+  (E07-001, E07-002, #18, #19).
+- Server-side sessions: 256-bit tokens stored as SHA-256, idle and absolute expiry, rotation,
+  revocation on logout / password reset / disable / forced sign-out; `__Host-` cookie helpers;
+  `GET /api/v1/auth/session`, `POST /api/v1/auth/logout` (E07-004, #21).
+- CLI `rustapex user create|list|disable|enable|reset-password|sign-out` (passwords via stdin only);
+  one-time initial user via `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME`/`_PASSWORD`; expired sessions purged
+  at start-up.
+- Migration `20261209000001_users_sessions`.
+
+- Sign-in: `POST /api/v1/auth/login` (generic `401 invalid_credentials` for every failure, replaces
+  any existing session) and a web `/login` page; protected runtime pages redirect there and back
+  (E07-003, #20). The runtime shows the signed-in user and a sign-out button.
+- CSRF protection: session-bound `X-CSRF-Token` for state-changing requests with a session cookie,
+  Origin / `Sec-Fetch-Site` check for all state-changing requests (E07-007, #24).
+- Sign-in throttling per username and per client IP with exponential back-off, global per-IP rate
+  limit, `429` + `Retry-After`; `RUSTAPEX_TRUSTED_PROXIES`, `RUSTAPEX_ALLOWED_ORIGINS`,
+  `RUSTAPEX_RATE_LIMIT_PER_SECOND`, `RUSTAPEX_RATE_LIMIT_BURST` (E07-008, #27). ADR-0011.
+- Security event audit: `login`, `login_failed`, `logout`, `access_denied`, `session_revoked`, with
+  IP, user agent and correlation id (E07-011, #26).
+
+- RBAC (E07-005, #22): platform roles `ADMIN`, `DEVELOPER`, `AUDITOR` on the platform API and
+  Builder; application roles synchronised from the published metadata on publish and rollback
+  (retired, not deleted, when a version drops them) and assigned per user through
+  `GET/PUT/DELETE /api/v1/applications/{slug}/roles[/{role}/users/{username}]`; the last active
+  administrator cannot be removed. Migration `20261211000001_rbac_api_tokens`. ADR-0012.
+- Object authorization (E07-006, #23): pages, regions, items and buttons with an `authorization`
+  are checked against the user's application roles on every request (any-of); hidden objects are
+  stripped server-side, direct page and region-rows requests answer 401 / 403, and denials are
+  audited with the user.
+- Personal API tokens (E07-010, #25): `rpx_` tokens stored as SHA-256, scopes `apps:read`,
+  `apps:write`, `roles:manage`, effective rights = scopes ∩ the owner's platform roles, default
+  expiry 90 days (max 365), revocation; `GET/POST /api/v1/auth/tokens`,
+  `DELETE /api/v1/auth/tokens/{id}` (session + CSRF only).
+- CLI: `rustapex user grant|revoke <user> <ROLE>`, roles in `user list`,
+  `rustapex token create|list|revoke`, `rustapex app roles|assign|unassign`; `RUSTAPEX_TOKEN` /
+  `--token` for API commands.
+- `RUSTAPEX_BOOTSTRAP_API_TOKEN` registers a non-expiring automation token for the bootstrap user
+  (used by the Compose `seed` job); at every start the bootstrap user is granted `ADMIN` when no
+  active administrator exists.
+- Audit rows carry `actor_id`; events `platform_role_grant`, `platform_role_revoke`, `role_assign`,
+  `role_unassign`, `roles_sync`, `api_token_create`, `api_token_revoke`.
+
+- Validation engine (E04-012, #12): `required`, `min_length`, `max_length`, `greater_than`,
+  `less_than`, `range`, `pattern` (whole-value match, linear-time `regex`, ≤ 500 characters) and
+  `email`, with exact decimal and date comparison, one error per item and default messages in
+  English and Indonesian (`settings.locale`). The same rules are served to the browser
+  (`validation_rules`) for instant feedback.
+- Format masks for numbers (`999G999D00`, locale separators) and dates (`DD-MON-YYYY`): values are
+  formatted for display and parsed strictly on submit.
+- Item binding (E04-007, #10): `GET /api/v1/runtime/apps/{slug}/page/state?path=&key=` binds a page to
+  a record or to a new record (defaults) and keeps the canonical values server-side per session,
+  application and page. Migration `20261212000001_page_session_state`.
+- Page submit pipeline (E04-011, #11): `POST /api/v1/runtime/apps/{slug}/page/submit` with
+  `{path, button, items}`: button, page and region authorization, refusal of changes to hidden,
+  read-only, display-only or unauthorized items (403, audited), validation (`422 validation_failed`
+  with per-item errors), create / update of changed columns / delete / cancel, audit with the user,
+  redirect to the button's `target_page`. ADR-0013.
+- Runtime forms with a table source are editable in the web app (`?key=` opens a record), validate
+  in the browser and submit through a Server Action with the session's CSRF token.
+- Report regions with data (E06-009, #16): rows with paging, column sorting and a search across the
+  returned columns, state in the page URL (`{region}_page`, `{region}_sort`, `{region}_q`); report
+  rows API takes `q` and returns row `keys` for regions with a `row_link`. ADR-0014.
+- Metadata: `row_link: {page, label}` on report regions opens a row's record in a form page
+  (`?key=`); publish checks the target page has a form region with a source.
+- Table LOVs (E06-012, #17): `rustapex_data::LovAccess` (bounded, ordered by label, literal search),
+  `lovs` in the page state (with the current value's label), `GET …/page/lov?path&item&search&limit`
+  for long lists, a search box on long select/LOV items, and submit refuses values that are not in
+  the item's table or static list (`422`, validation `lov`).
+- Forms (E06-008, #15): delete is offered only for an existing record; required items carry
+  `aria-required`.
+- Runtime status codes (E04-009, #13): the web app's proxy checks every runtime document with
+  `GET /api/v1/runtime/apps/{slug}/access?path=` before it streams and answers 404, 401 (with a
+  sign-in link), 403, 500 and 503 with real status codes and a status page showing the request id.
+  Runtime responses carry `x-request-id`, shared with the Rust server's logs; in-page error panels
+  show it too.
+
+### Changed
+
+- `examples/purchase-request/app.yaml` 1.1.0: reads the real `purchase_requests` and `departments`
+  tables, department is a table LOV, roles `APP_USER`/`APPROVER`/`FINANCE`. The hidden
+  finance-approval items and their dynamic action were removed: dynamic actions arrive in Phase 3.
+
+- Applications with `security.authentication: true` are now served to signed-in users (previously
+  always 401); role-guarded objects are evaluated against the user's application roles.
+- **Breaking:** the platform API accepts a signed-in session (with CSRF for writes) or a personal
+  API token instead of the shared admin token; the Builder signs in through `/login` instead of
+  HTTP Basic auth and forwards the user's session. ADR-0009 is superseded by ADR-0012.
+- `SessionStore::revoke_user` takes the acting user (recorded in the `session_revoked` event).
+- Compose pins the web container to `172.31.250.10` on a fixed `172.31.250.0/24` network so the
+  server can trust exactly that proxy.
+- Publishing requires the draft that was verified (checksum match); a draft edited during
+  verification is refused with 409.
+- **Breaking:** publish and validate refuse validation parameters that are missing or of the wrong
+  kind (`min > max`, non-numeric limits, patterns that do not compile or use backreferences /
+  look-around), unsupported format masks or masks that do not fit the item type, duplicate button
+  names on a page (previously per region) and more than one form region with a source per page.
+- `pattern` validations match the whole value (previously undefined).
+- A database constraint violation during a data change answers 409 instead of 500.
+- **Breaking:** submitting a select or LOV item with a value that is not in its list is refused
+  (`422`, validation `lov`); previously any value the column accepted was saved.
+- Runtime documents for a missing app or page now answer 404, and protected apps 401 for anonymous
+  visitors (previously 200 with an in-page message or a redirect from inside the stream).
+
+### Removed
+
+- **Breaking:** `RUSTAPEX_ADMIN_TOKEN` (server, web, CLI) and `RUSTAPEX_BUILDER_PASSWORD`. A server
+  that still has `RUSTAPEX_ADMIN_TOKEN` set logs a warning and ignores it. Upgrade: set
+  `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` to an existing user (it becomes `ADMIN` on start) or run
+  `rustapex user grant <user> ADMIN`, then create a token with `rustapex token create`.
+
+### Fixed
+
+- `rustapex-db-postgres` now rebuilds when a migration is added (`build.rs` `rerun-if-changed`),
+  so stale builds can no longer miss new migrations.
+
+### Security
+
+- serde 1.0.229 was yanked; updated to 1.0.230.
+- Data changes are audited before commit; if the audit record cannot be written the change is
+  rolled back (ADR-0010).
+- serde_json 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650 and a map-key advisory).
+- `Dialect::quote_ident`: the single function allowed to put identifiers into generated SQL
+  (exact quoting, embedded quotes doubled, empty/NUL/over-long names rejected) (E05-009).
+- Datasource secrets must start with `RUSTAPEX_DB_` (metadata validation and server), so
+  applications can never reference platform secrets such as `DATABASE_URL`.
+
 ## [0.0.1] — WP-00 Project Foundation
 
 ### Added

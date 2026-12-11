@@ -15,7 +15,10 @@ use crate::error::{ApiError, ApiResult};
 /// Who did what, from where — attached to every audit record.
 #[derive(Debug, Clone)]
 pub struct AuditContext {
+    /// Username of the acting user.
     pub actor: String,
+    /// Id of the acting user.
+    pub actor_id: Option<Uuid>,
     pub correlation_id: Option<String>,
     pub ip_address: Option<String>,
 }
@@ -139,26 +142,49 @@ pub async fn get_version(
     row.map(VersionRow::into_record).transpose()
 }
 
-/// The definition the runtime serves for `slug`, if the application is live.
+/// The definition the runtime serves for `slug`, if the application is live, with the
+/// application's id.
 pub async fn published_definition(
     pool: &PgPool,
     workspace: Uuid,
     slug: &str,
-) -> ApiResult<Option<VersionRecord>> {
+) -> ApiResult<Option<(Uuid, VersionRecord)>> {
     let sql = sqlx::AssertSqlSafe(format!(
-        "select {VERSION_COLUMNS}, v.definition
+        "select a.id as application_id, {VERSION_COLUMNS}, v.definition
            from applications a
            join application_versions v on v.id = a.published_version_id
           where a.workspace_id = $1
             and a.slug = $2
             and a.status = 'published'"
     ));
-    let row: Option<VersionRow> = sqlx::query_as(sql)
+    let row: Option<PublishedRow> = sqlx::query_as(sql)
         .bind(workspace)
         .bind(slug)
         .fetch_optional(pool)
         .await?;
-    row.map(VersionRow::into_record).transpose()
+    row.map(|r| Ok((r.application_id, r.version.into_record()?)))
+        .transpose()
+}
+
+/// What identifies the live version of `slug` (application id, revision, checksum), without
+/// the definition: a cheap check that a cached definition is still current (E04-010).
+pub async fn published_head(
+    pool: &PgPool,
+    workspace: Uuid,
+    slug: &str,
+) -> ApiResult<Option<(Uuid, i32, String)>> {
+    Ok(sqlx::query_as(
+        "select a.id, v.revision, v.checksum
+           from applications a
+           join application_versions v on v.id = a.published_version_id
+          where a.workspace_id = $1
+            and a.slug = $2
+            and a.status = 'published'",
+    )
+    .bind(workspace)
+    .bind(slug)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Creates an application with revision 1 as its draft.
@@ -326,28 +352,51 @@ pub async fn save_draft(
     })
 }
 
+/// The open draft of an application, if any.
+pub async fn get_draft(pool: &PgPool, application_id: Uuid) -> ApiResult<Option<VersionRecord>> {
+    let sql = sqlx::AssertSqlSafe(format!(
+        "select {VERSION_COLUMNS}, v.definition from application_versions v
+          where v.application_id = $1 and v.status = 'draft'"
+    ));
+    let row: Option<VersionRow> = sqlx::query_as(sql)
+        .bind(application_id)
+        .fetch_optional(pool)
+        .await?;
+    row.map(VersionRow::into_record).transpose()
+}
+
 /// Publishes the current draft. The previously published version becomes `superseded`.
+///
+/// `expected_checksum` is the checksum of the draft the caller verified; if the draft changed
+/// in the meantime the publish is refused, so an unverified document can never go live.
 pub async fn publish(
     pool: &PgPool,
     workspace: Uuid,
     slug: &str,
+    expected_checksum: &str,
     ctx: &AuditContext,
 ) -> ApiResult<VersionInfo> {
     let mut tx = pool.begin().await?;
     let (app_id, _) = lock_application(&mut tx, workspace, slug).await?;
-    let draft: Option<(Uuid, i32)> = sqlx::query_as(
-        "select id, revision from application_versions where application_id = $1 and status = 'draft'",
+    let draft: Option<(Uuid, i32, String)> = sqlx::query_as(
+        "select id, revision, checksum from application_versions where application_id = $1 and status = 'draft'",
     )
     .bind(app_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((draft_id, revision)) = draft else {
+    let Some((draft_id, revision, checksum)) = draft else {
         return Err(ApiError::Conflict(format!(
             "application `{slug}` has no draft to publish"
         )));
     };
+    if checksum != expected_checksum {
+        return Err(ApiError::Conflict(
+            "the draft changed while it was being verified; publish again".to_owned(),
+        ));
+    }
     let previous = supersede_published(&mut tx, app_id).await?;
     let info = activate(&mut tx, app_id, draft_id).await?;
+    sync_roles(&mut tx, workspace, app_id, draft_id, slug, ctx).await?;
     audit(
         &mut tx,
         workspace,
@@ -360,6 +409,7 @@ pub async fn publish(
         Some(json!({ "revision": revision, "checksum": info.checksum, "version": info.version })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(info)
 }
@@ -392,6 +442,7 @@ pub async fn rollback(
     };
     let previous = supersede_published(&mut tx, app_id).await?;
     let info = activate(&mut tx, app_id, target_id).await?;
+    sync_roles(&mut tx, workspace, app_id, target_id, slug, ctx).await?;
     audit(
         &mut tx,
         workspace,
@@ -404,6 +455,7 @@ pub async fn rollback(
         Some(json!({ "revision": revision, "checksum": info.checksum })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(info)
 }
@@ -437,11 +489,19 @@ pub async fn archive(
         Some(json!({ "status": "archived" })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(())
 }
 
 // --- helpers ---------------------------------------------------------------------------
+
+#[derive(sqlx::FromRow)]
+struct PublishedRow {
+    application_id: Uuid,
+    #[sqlx(flatten)]
+    version: VersionRow,
+}
 
 #[derive(sqlx::FromRow)]
 struct VersionRow {
@@ -570,6 +630,59 @@ fn version_audit(info: &VersionInfo) -> serde_json::Value {
     json!({ "revision": info.revision, "version": info.version, "checksum": info.checksum })
 }
 
+/// Aligns the application's roles (E07-005) with the version that is going live, in the same
+/// transaction as the publish or rollback, and audits what changed.
+async fn sync_roles(
+    tx: &mut Transaction<'_, Postgres>,
+    workspace: Uuid,
+    app_id: Uuid,
+    version_id: Uuid,
+    slug: &str,
+    ctx: &AuditContext,
+) -> ApiResult<()> {
+    let declared: Option<serde_json::Value> = sqlx::query_scalar(
+        "select definition -> 'application' -> 'security' -> 'roles' from application_versions where id = $1",
+    )
+    .bind(version_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let declared: Vec<String> = declared
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?
+        .unwrap_or_default();
+    let sync = rustapex_auth::sync_application_roles(tx, app_id, &declared).await?;
+    if !sync.is_empty() {
+        audit(
+            tx,
+            workspace,
+            app_id,
+            ctx,
+            "roles_sync",
+            "application",
+            slug,
+            None,
+            Some(json!({
+                "added": sync.added,
+                "reactivated": sync.reactivated,
+                "retired": sync.retired,
+            })),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Id of an application in the workspace (any status).
+pub async fn application_id(pool: &PgPool, workspace: Uuid, slug: &str) -> ApiResult<Uuid> {
+    sqlx::query_scalar("select id from applications where workspace_id = $1 and slug = $2")
+        .bind(workspace)
+        .bind(slug)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("application `{slug}` not found")))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn audit(
     tx: &mut Transaction<'_, Postgres>,
@@ -584,14 +697,15 @@ async fn audit(
 ) -> ApiResult<()> {
     sqlx::query(
         "insert into audit_logs
-            (id, workspace_id, application_id, actor, action, object_type, object_id,
+            (id, workspace_id, application_id, actor, actor_id, action, object_type, object_id,
              old_data, new_data, ip_address, correlation_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::inet, $11)",
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::inet, $12)",
     )
     .bind(rustapex_core::new_id())
     .bind(workspace)
     .bind(application)
     .bind(&ctx.actor)
+    .bind(ctx.actor_id)
     .bind(action)
     .bind(object_type)
     .bind(object_id)

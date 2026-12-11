@@ -3,7 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{ActionStepType, ApplicationDefinition, ButtonAction, Lov, Page, Region};
+use crate::mask::FormatMask;
+use crate::model::{
+    ActionStepType, ApplicationDefinition, ButtonAction, Item, ItemType, Lov, Page, Query,
+    QuerySource, Region, RegionSource, RegionType, Validation, ValidationType,
+};
 use crate::{Issue, IssueKind};
 
 pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
@@ -50,6 +54,22 @@ impl Checker<'_> {
             .map(|s| s.roles.iter().map(String::as_str).collect())
             .unwrap_or_default();
         self.check_roles_declared(&declared_roles);
+
+        for (name, ds) in &self.def.datasources {
+            if !ds
+                .connection_secret
+                .starts_with(crate::DATASOURCE_SECRET_PREFIX)
+            {
+                self.push(
+                    format!("/datasources/{name}/connection_secret"),
+                    format!(
+                        "connection secret `{}` must start with `{}`; platform secrets such as DATABASE_URL can never be used by applications",
+                        ds.connection_secret,
+                        crate::DATASOURCE_SECRET_PREFIX
+                    ),
+                );
+            }
+        }
 
         if let Some(nav) = &app.navigation {
             for (i, item) in nav.items.iter().enumerate() {
@@ -160,16 +180,46 @@ impl Checker<'_> {
         let region_ids: HashSet<&str> = page.all_regions().map(|r| r.id.as_str()).collect();
 
         for region in page.all_regions() {
-            self.region(region, base);
+            self.region(page, region, base);
+        }
+
+        // Buttons are submitted by name (E04-011), so a name must identify one button.
+        let mut button_names = HashSet::new();
+        for region in page.all_regions() {
+            for button in &region.buttons {
+                if !button_names.insert(button.name.as_str()) {
+                    self.push(
+                        format!("{base}/regions[{}]/buttons[{}]", region.id, button.name),
+                        format!("duplicate button name `{}` on page", button.name),
+                    );
+                }
+            }
+        }
+
+        // One record per page: the page submit pipeline edits the record of one form region.
+        let forms: Vec<&Region> = page
+            .all_regions()
+            .filter(|r| r.kind == RegionType::Form && r.table_source().is_some())
+            .collect();
+        for extra in forms.iter().skip(1) {
+            self.push(
+                format!("{base}/regions[{}]", extra.id),
+                format!(
+                    "a page has at most one form region with a source (`{}` is the first)",
+                    forms[0].id
+                ),
+            );
         }
 
         for (i, validation) in page.validations.iter().enumerate() {
+            let vpath = format!("{base}/validations/{i}");
             if !item_names.contains(validation.item.as_str()) {
                 self.push(
-                    format!("{base}/validations/{i}/item"),
+                    format!("{vpath}/item"),
                     format!("unknown item `{}`", validation.item),
                 );
             }
+            self.validation(validation, &vpath);
         }
 
         for (ai, action) in page.actions.iter().enumerate() {
@@ -205,7 +255,7 @@ impl Checker<'_> {
         }
     }
 
-    fn region(&mut self, region: &Region, base: &str) {
+    fn region(&mut self, page: &Page, region: &Region, base: &str) {
         let rbase = format!("{base}/regions[{}]", region.id);
         match &region.source {
             None if region.kind.requires_source() => {
@@ -215,28 +265,72 @@ impl Checker<'_> {
                 );
             }
             Some(source) => {
-                if !self.def.datasources.contains_key(&source.datasource) {
+                if !self.def.datasources.contains_key(source.datasource()) {
                     self.push(
                         format!("{rbase}/source/datasource"),
-                        format!("unknown datasource `{}`", source.datasource),
+                        format!("unknown datasource `{}`", source.datasource()),
                     );
                 }
-                if !source.columns.is_empty() {
-                    for item in &region.items {
-                        if let Some(col) = &item.source
-                            && !source.columns.contains(col)
-                        {
-                            self.push(
-                                format!("{rbase}/items[{}]/source", item.name),
-                                format!(
-                                    "column `{col}` is not listed in the region source columns"
-                                ),
-                            );
+                match source {
+                    RegionSource::Table(table) if !table.columns.is_empty() => {
+                        for item in &region.items {
+                            if let Some(col) = &item.source
+                                && !table.columns.contains(col)
+                            {
+                                self.push(
+                                    format!("{rbase}/items[{}]/source", item.name),
+                                    format!(
+                                        "column `{col}` is not listed in the region source columns"
+                                    ),
+                                );
+                            }
                         }
+                    }
+                    RegionSource::Table(_) => {}
+                    RegionSource::Query(query) => {
+                        self.query_source(page, region, query, &format!("{rbase}/source"));
                     }
                 }
             }
             None => {}
+        }
+        if let Some(link) = &region.row_link {
+            let lpath = format!("{rbase}/row_link/page");
+            if !matches!(
+                region.kind,
+                RegionType::Report | RegionType::InteractiveReport
+            ) {
+                self.push(
+                    format!("{rbase}/row_link"),
+                    "only report regions may have a row link",
+                );
+            } else {
+                match self.def.page(&link.page) {
+                    None => self.push(lpath, format!("unknown page `{}`", link.page)),
+                    Some(target)
+                        if !target
+                            .all_regions()
+                            .any(|r| r.kind == RegionType::Form && r.table_source().is_some()) =>
+                    {
+                        self.push(
+                            lpath,
+                            format!(
+                                "page `{}` has no form region with a source to open the row in",
+                                link.page
+                            ),
+                        );
+                    }
+                    Some(_) => {}
+                }
+                if let Some(query) = region.query_source()
+                    && query.primary_key.is_none()
+                {
+                    self.push(
+                        format!("{rbase}/source/primary_key"),
+                        "a report with a query source needs `primary_key` to link its rows",
+                    );
+                }
+            }
         }
         if !region.regions.is_empty() && region.kind != crate::model::RegionType::Container {
             self.push(
@@ -263,6 +357,7 @@ impl Checker<'_> {
         }
 
         for item in &region.items {
+            self.format_mask(item, &format!("{rbase}/items[{}]/format_mask", item.name));
             if let Some(Lov::Table { datasource, .. }) = &item.lov
                 && !self.def.datasources.contains_key(datasource)
             {
@@ -273,6 +368,244 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+impl Checker<'_> {
+    /// Query sources (schema 1.1, ADR-0015): report regions only, valid SQL or builder, and
+    /// every bind variable names an item on the same page.
+    fn query_source(&mut self, page: &Page, region: &Region, source: &QuerySource, path: &str) {
+        if self.def.schema_version == "1.0" {
+            self.push(
+                format!("{path}/query"),
+                "query sources need `schema_version: \"1.1\"`",
+            );
+        }
+        if !matches!(
+            region.kind,
+            RegionType::Report | RegionType::InteractiveReport
+        ) {
+            self.push(
+                format!("{path}/query"),
+                format!(
+                    "a `{:?}` region cannot use a query source; only report regions can (forms need a table)",
+                    region.kind
+                ),
+            );
+        }
+        let qpath = format!("{path}/query");
+        // Output columns, when the metadata knows them (query builder).
+        let mut known_columns: Option<&[String]> = None;
+        match &source.query {
+            Query::Sql(sql) => {
+                if let Some(ds) = self.def.datasources.get(&source.datasource)
+                    && !sql.dialect.runs_on(ds.kind)
+                {
+                    self.push(
+                        format!("{qpath}/dialect"),
+                        format!(
+                            "dialect `{:?}` does not match datasource `{}`",
+                            sql.dialect, source.datasource
+                        ),
+                    );
+                }
+                match crate::sql::check(sql.dialect, &sql.statement) {
+                    Ok(checked) => {
+                        for bind in &checked.binds {
+                            self.bind(page, bind, &format!("{qpath}/statement"));
+                        }
+                    }
+                    Err(e) => self.push(format!("{qpath}/statement"), e),
+                }
+            }
+            Query::QueryBuilder(builder) => {
+                known_columns = Some(&builder.select);
+                for (i, filter) in builder.filters.iter().enumerate() {
+                    let fpath = format!("{qpath}/filters/{i}");
+                    match (filter.operator.takes_operand(), &filter.bind, &filter.value) {
+                        (true, Some(_), Some(_)) => self.push(
+                            fpath.clone(),
+                            "a filter takes either `bind` or `value`, not both",
+                        ),
+                        (true, None, None) => self.push(
+                            fpath.clone(),
+                            format!("operator `{:?}` needs `bind` or `value`", filter.operator),
+                        ),
+                        (false, None, None) => {}
+                        (false, _, _) => self.push(
+                            fpath.clone(),
+                            format!(
+                                "operator `{:?}` takes no `bind` or `value`",
+                                filter.operator
+                            ),
+                        ),
+                        _ => {}
+                    }
+                    if let Some(bind) = &filter.bind {
+                        self.bind(page, bind, &format!("{fpath}/bind"));
+                    }
+                }
+            }
+        }
+        if let Some(columns) = known_columns {
+            let unknown = |c: &String| !columns.contains(c);
+            if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
+                self.push(
+                    format!("{path}/primary_key"),
+                    format!("column `{pk}` is not selected by the query"),
+                );
+            }
+            for (i, o) in source.order_by.iter().enumerate() {
+                if unknown(&o.column) {
+                    self.push(
+                        format!("{path}/order_by/{i}/column"),
+                        format!("column `{}` is not selected by the query", o.column),
+                    );
+                }
+            }
+        }
+    }
+
+    fn bind(&mut self, page: &Page, bind: &str, path: &str) {
+        if page.item_for_bind(bind).is_none() {
+            self.push(
+                path,
+                format!(
+                    "unknown bind variable `:{}`: it must name an item on this page (P{}_<ITEM>)",
+                    bind.to_ascii_uppercase(),
+                    page.page_number
+                ),
+            );
+        }
+    }
+
+    /// Parameters each validation type needs at runtime (E04-012).
+    fn validation(&mut self, v: &Validation, vpath: &str) {
+        let value = v.value.as_ref();
+        match v.kind {
+            ValidationType::MinLength | ValidationType::MaxLength => {
+                if value.and_then(length_param).is_none() {
+                    self.push(
+                        format!("{vpath}/value"),
+                        "length validations need a whole number of characters (0 or more)",
+                    );
+                }
+            }
+            ValidationType::GreaterThan | ValidationType::LessThan => {
+                if value.and_then(comparable_param).is_none() {
+                    self.push(
+                        format!("{vpath}/value"),
+                        "comparison validations need a number or a date (YYYY-MM-DD)",
+                    );
+                }
+            }
+            ValidationType::Range => {
+                if let (Some(min), Some(max)) = (v.min, v.max)
+                    && min > max
+                {
+                    self.push(
+                        format!("{vpath}/min"),
+                        "`min` must not be greater than `max`",
+                    );
+                }
+            }
+            ValidationType::Pattern => match value {
+                Some(serde_json::Value::String(p)) => {
+                    if let Err(e) = crate::pattern::compile(p) {
+                        self.push(format!("{vpath}/value"), e);
+                    }
+                }
+                _ => self.push(
+                    format!("{vpath}/value"),
+                    "pattern validations need a regular expression as text",
+                ),
+            },
+            ValidationType::Required | ValidationType::Email => {}
+        }
+    }
+
+    /// Format masks must be supported and fit the item type (E04-007).
+    fn format_mask(&mut self, item: &Item, path: &str) {
+        let Some(text) = &item.format_mask else {
+            return;
+        };
+        let mask = match FormatMask::parse(text) {
+            Ok(m) => m,
+            Err(e) => {
+                self.push(path, e.to_string());
+                return;
+            }
+        };
+        let fits = matches!(
+            (&mask, item.kind),
+            (_, ItemType::DisplayOnly | ItemType::Hidden)
+                | (FormatMask::Number(_), ItemType::Number)
+                | (FormatMask::Date(_), ItemType::Date)
+        );
+        if !fits {
+            self.push(
+                path,
+                format!("a {mask} cannot be used on a `{:?}` item", item.kind),
+            );
+        }
+    }
+}
+
+/// A length parameter: a non-negative whole number (number or digit string).
+#[must_use]
+pub fn length_param(value: &serde_json::Value) -> Option<usize> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().and_then(|n| usize::try_from(n).ok()),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A comparable value of `greater_than`, `less_than` and `range` validations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Comparable {
+    Number(rust_decimal::Decimal),
+    Date(time::Date),
+}
+
+impl Comparable {
+    /// Reads a decimal number (plain or scientific) or a `YYYY-MM-DD` date from text.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Ok(d) = text.parse::<rust_decimal::Decimal>() {
+            return Some(Self::Number(d));
+        }
+        if let Ok(d) = rust_decimal::Decimal::from_scientific(text) {
+            return Some(Self::Number(d));
+        }
+        let date_format = time::macros::format_description!("[year]-[month]-[day]");
+        time::Date::parse(text, date_format).ok().map(Self::Date)
+    }
+
+    /// Reads a JSON number or string.
+    #[must_use]
+    pub fn from_json(value: &serde_json::Value) -> Option<Self> {
+        match value {
+            serde_json::Value::Number(n) => Self::parse(&n.to_string()),
+            serde_json::Value::String(s) => Self::parse(s),
+            _ => None,
+        }
+    }
+
+    /// The same kind of value (both numbers or both dates) can be compared.
+    #[must_use]
+    pub fn same_kind(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Number(_), Self::Number(_)) | (Self::Date(_), Self::Date(_))
+        )
+    }
+}
+
+/// A comparison parameter: a decimal number or a `YYYY-MM-DD` date.
+#[must_use]
+pub fn comparable_param(value: &serde_json::Value) -> Option<Comparable> {
+    Comparable::from_json(value)
 }
 
 fn collect_unknown(

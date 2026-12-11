@@ -1,0 +1,17 @@
+{ "page": { "id": "requests", "page_number": 10, "name": "Requests", "path": "/requests",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" }, { "name": "min_amount", "type": "number" },
+      { "name": "search", "type": "text" } ] } ] },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": ["id"],
+             "filters": [
+               { "column": "status", "operator": "equals", "value": "OPEN" },
+               { "column": "status", "operator": "not_equals", "value": "CANCELLED" },
+               { "column": "amount", "operator": "greater_than", "value": 100 },
+               { "column": "amount", "operator": "greater_than_or_equal", "value": 100.5 },
+               { "column": "amount", "operator": "less_than", "value": 1e6 },
+               { "column": "amount", "operator": "less_than_or_equal", "bind": "P10_MIN_AMOUNT" },
+               { "column": "urgent", "operator": "equals", "value": true },
+               { "column": "title", "operator": "contains", "bind": "P10_SEARCH" },
+               { "column": "approved_at", "operator": "is_null" },
+               { "column": "created_at", "operator": "is_not_null" } ] } }

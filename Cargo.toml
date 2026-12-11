@@ -13,26 +13,34 @@ authors = ["RustAPEX contributors"]
 
 [workspace.dependencies]
 # Internal crates
+rustapex-auth = { path = "crates/rustapex-auth", version = "0.0.1" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.0.1" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.0.1" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.0.1" }
+rustapex-data = { path = "crates/rustapex-data", version = "0.0.1" }
 rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.0.1" }
 rustapex-server = { path = "crates/rustapex-server", version = "0.0.1" }
 
 # External crates
 anyhow = "1"
+argon2 = "0.6"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.4"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 http-body-util = "0.1"
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.65", default-features = false }
+rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 sha2 = "0.11"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "json", "migrate", "macros"] }
+sqlparser = { version = "0.64", features = ["visitor"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "time", "json", "migrate", "macros", "rust_decimal"] }
 subtle = "2"
 thiserror = "2"
 time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
@@ -57,3 +65,10 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Password hashing is deliberately expensive; optimise it even in debug builds so tests stay fast.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

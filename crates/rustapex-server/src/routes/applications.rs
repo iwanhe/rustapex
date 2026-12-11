@@ -9,6 +9,19 @@
 //! POST   /api/v1/applications/{slug}/publish          publish the draft
 //! POST   /api/v1/applications/{slug}/rollback         {"revision": n} → make n live again
 //! GET    /api/v1/applications/{slug}/export           ?format=yaml|json&revision=n
+//! GET    /api/v1/applications/{slug}/datasources      test each datasource connection
+//! GET    /api/v1/applications/{slug}/datasources/{name}/tables          ?schema=
+//! GET    /api/v1/applications/{slug}/datasources/{name}/tables/{table}  ?schema=
+//! GET    /api/v1/applications/{slug}/roles                         roles and their holders
+//! PUT    /api/v1/applications/{slug}/roles/{role}/users/{username} assign (ADMIN)
+//! DELETE /api/v1/applications/{slug}/roles/{role}/users/{username} remove (ADMIN)
+//!
+//! Callers authenticate with a personal API token or a session (see `authz`). Reading needs
+//! `apps:read` (ADMIN, DEVELOPER, AUDITOR), changing metadata and reading datasource
+//! catalogues `apps:write` (ADMIN, DEVELOPER), role assignment `roles:manage` (ADMIN).
+//!
+//! Publish and rollback first verify every referenced table and column against the
+//! datasource catalogue (E05-009); mismatches are returned as `catalog` issues (422).
 //! POST   /api/v1/metadata/validate                    validate without saving
 //! ```
 
@@ -17,11 +30,12 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router, middleware};
+use rustapex_auth::Permission;
 use rustapex_metadata::{Format, ValidatedDefinition};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::Audit;
+use crate::authz::{Audit, Caller};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store;
@@ -34,9 +48,16 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/{slug}/publish", post(publish))
         .route("/{slug}/rollback", post(rollback))
         .route("/{slug}/export", get(export))
+        .route("/{slug}/datasources", get(datasources))
+        .route("/{slug}/datasources/{name}/tables", get(list_tables))
+        .route(
+            "/{slug}/datasources/{name}/tables/{table}",
+            get(describe_table),
+        )
+        .merge(super::roles::router())
         .route_layer(middleware::from_fn_with_state(
             state,
-            crate::auth::require_admin,
+            crate::authz::require_platform,
         ))
 }
 
@@ -53,13 +74,13 @@ async fn detail(State(state): State<AppState>, Path(slug): Path<String>) -> ApiR
     Ok(Json(json!({ "application": app, "versions": versions })))
 }
 
-/// `POST /api/v1/metadata/validate` — admin-protected dry run used by the CLI and CI.
+/// `POST /api/v1/metadata/validate` — dry run used by the CLI and CI (`apps:write`).
 pub fn validate_router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/validate", post(validate))
         .route_layer(middleware::from_fn_with_state(
             state,
-            crate::auth::require_admin,
+            crate::authz::require_platform,
         ))
 }
 
@@ -115,7 +136,17 @@ async fn publish(
     Path(slug): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
-    let version = store::publish(state.pool(), ws, &slug, &ctx).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let draft = store::get_draft(state.pool(), app.id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Conflict(format!("application `{slug}` has no draft to publish"))
+        })?;
+    verify_catalog(&state, &draft.definition).await?;
+    let version = store::publish(state.pool(), ws, &slug, &draft.info.checksum, &ctx).await?;
+    // Other replicas hear about it through `pg_notify` (sent on commit); this one drops its
+    // entry now, so the next request here sees the new revision (E04-010).
+    state.metadata_cache().invalidate(ws, &slug);
     tracing::info!(%slug, revision = version.revision, "application published");
     Ok(Json(json!({ "slug": slug, "version": version })))
 }
@@ -132,7 +163,13 @@ async fn rollback(
     Json(req): Json<RollbackRequest>,
 ) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    // The target was valid when it was published, but the database may have changed since.
+    if let Some(target) = store::get_version(state.pool(), app.id, Some(req.revision)).await? {
+        verify_catalog(&state, &target.definition).await?;
+    }
     let version = store::rollback(state.pool(), ws, &slug, req.revision, &ctx).await?;
+    state.metadata_cache().invalidate(ws, &slug);
     tracing::info!(%slug, revision = version.revision, "application rolled back");
     Ok(Json(json!({ "slug": slug, "version": version })))
 }
@@ -144,6 +181,7 @@ async fn archive(
 ) -> ApiResult<StatusCode> {
     let ws = store::default_workspace(state.pool()).await?;
     store::archive(state.pool(), ws, &slug, &ctx).await?;
+    state.metadata_cache().invalidate(ws, &slug);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -194,6 +232,145 @@ async fn export(
         text,
     )
         .into_response())
+}
+
+/// Tests every datasource of the application (published version, else latest draft) —
+/// the platform's "test connection". Always 200; each entry carries its own status.
+/// Needs `apps:write`: it reaches out to application databases.
+async fn datasources(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let record = store::get_version(state.pool(), app.id, None)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("version not found".to_owned()))?;
+    let mut out = Vec::new();
+    for (name, ds) in &record.definition.datasources {
+        let status = match state.datasources().adapter(ds) {
+            Err(e) => json!({ "status": "unavailable", "message": e.to_string() }),
+            Ok(adapter) => match crate::datasources::check(adapter.as_ref()).await {
+                Ok(h) => json!({
+                    "status": "ok",
+                    "adapter": h.adapter,
+                    "database": h.database,
+                    "server_version": h.server_version,
+                }),
+                Err(e) => {
+                    tracing::warn!(%slug, datasource = %name, error = %e, "datasource check failed");
+                    json!({ "status": "unavailable", "message": "cannot connect to the datasource" })
+                }
+            },
+        };
+        out.push(json!({
+            "name": name,
+            "type": ds.kind,
+            "connection_secret": ds.connection_secret,
+            "health": status,
+        }));
+    }
+    Ok(Json(
+        json!({ "slug": slug, "revision": record.info.revision, "datasources": out }),
+    ))
+}
+
+/// Re-reads the catalogue of every datasource the definition uses and rejects references to
+/// tables or columns that do not exist. Query sources are refused before that: they validate
+/// in drafts but the runtime does not execute them yet (ADR-0015).
+async fn verify_catalog(
+    state: &AppState,
+    definition: &rustapex_metadata::ApplicationDefinition,
+) -> ApiResult<()> {
+    let unserved = crate::catalog::unserved_query_sources(definition);
+    if !unserved.is_empty() {
+        return Err(ApiError::Invalid(unserved));
+    }
+    crate::catalog::invalidate(definition, state.datasources());
+    let issues = crate::catalog::verify(definition, state.datasources()).await?;
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Invalid(issues))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SchemaQuery {
+    schema: Option<String>,
+}
+
+/// Resolves datasource `name` of the application's latest version (published, else draft).
+async fn app_datasource(
+    state: &AppState,
+    slug: &str,
+    name: &str,
+) -> ApiResult<rustapex_metadata::model::Datasource> {
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, slug).await?;
+    let record = store::get_version(state.pool(), app.id, None)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("version not found".to_owned()))?;
+    record
+        .definition
+        .datasources
+        .get(name)
+        .cloned()
+        .ok_or_else(|| {
+            ApiError::NotFound(format!("application `{slug}` has no datasource `{name}`"))
+        })
+}
+
+/// Schema discovery (E05-005): tables and views the datasource user can see.
+async fn list_tables(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    Path((slug, name)): Path<(String, String)>,
+    Query(q): Query<SchemaQuery>,
+) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
+    let ds = app_datasource(&state, &slug, &name).await?;
+    let adapter = state.datasources().adapter(&ds)?;
+    let tables = adapter
+        .list_tables(q.schema.as_deref())
+        .await
+        .map_err(discovery_error)?;
+    Ok(Json(json!({ "datasource": name, "tables": tables })))
+}
+
+/// Schema discovery (E05-005): columns of one table or view. Always read fresh.
+async fn describe_table(
+    State(state): State<AppState>,
+    Caller(caller): Caller,
+    Path((slug, name, table)): Path<(String, String, String)>,
+    Query(q): Query<SchemaQuery>,
+) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsWrite)?;
+    let ds = app_datasource(&state, &slug, &name).await?;
+    state.datasources().invalidate(&ds.connection_secret);
+    let meta = state
+        .datasources()
+        .describe(&ds, q.schema.as_deref(), &table)
+        .await
+        .map_err(|e| match e {
+            crate::datasources::CatalogError::Datasource(e) => e.into(),
+            crate::datasources::CatalogError::Database(e) => discovery_error(e),
+        })?;
+    Ok(Json(json!({ "datasource": name, "table": *meta })))
+}
+
+fn discovery_error(e: rustapex_db::DatabaseError) -> ApiError {
+    match e {
+        rustapex_db::DatabaseError::NotFound(what) => {
+            ApiError::NotFound(format!("`{what}` not found"))
+        }
+        other => {
+            tracing::warn!(error = %other, "schema discovery failed");
+            ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
+        }
+    }
 }
 
 /// Picks the parser from `Content-Type` and validates the document.

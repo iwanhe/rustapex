@@ -16,12 +16,15 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 reqwest.workspace = true
+rustapex-auth.workspace = true
 rustapex-core.workspace = true
 rustapex-db-postgres.workspace = true
 rustapex-metadata.workspace = true
 rustapex-server.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

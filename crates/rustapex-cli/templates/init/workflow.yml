@@ -1,0 +1,51 @@
+name: RustAPEX metadata
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Import and publish app.yaml to RUSTAPEX_URL
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Pin a released version (`--tag vX.Y.Z`) or a commit (`--rev …`) once one fits your server.
+  RUSTAPEX_CLI_INSTALL: cargo install --locked --git https://github.com/iwanhe/rustapex rustapex-cli
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rustapex
+          key: rustapex-cli-${{ runner.os }}-{{version}}
+      - name: Install the rustapex CLI
+        run: command -v rustapex || $RUSTAPEX_CLI_INSTALL
+      - name: Validate metadata
+        run: rustapex app validate app.yaml
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rustapex
+          key: rustapex-cli-${{ runner.os }}-{{version}}
+      - name: Install the rustapex CLI
+        run: command -v rustapex || $RUSTAPEX_CLI_INSTALL
+      - name: Import and publish
+        env:
+          RUSTAPEX_URL: ${{ vars.RUSTAPEX_URL }}
+          RUSTAPEX_TOKEN: ${{ secrets.RUSTAPEX_TOKEN }}
+        run: rustapex app import app.yaml --publish

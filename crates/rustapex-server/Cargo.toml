@@ -11,14 +11,16 @@ authors.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+async-trait.workspace = true
+rustapex-auth.workspace = true
 rustapex-core.workspace = true
+rustapex-data.workspace = true
 rustapex-db.workspace = true
 rustapex-db-postgres.workspace = true
 rustapex-metadata.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
-subtle.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
@@ -29,7 +31,9 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustapex-auth.workspace = true
 http-body-util.workspace = true
+rustapex-db.workspace = true
 
 [lints]
 workspace = true

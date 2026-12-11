@@ -6,7 +6,7 @@ Single node, Docker Compose: **PostgreSQL** + **RustAPEX server** + **web app** 
 `seed` job that imports the sample application).
 
 ```bash
-cp .env.example .env    # set POSTGRES_PASSWORD, RUSTAPEX_ADMIN_TOKEN, RUSTAPEX_BUILDER_PASSWORD
+cp .env.example .env    # set POSTGRES_PASSWORD, RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD, RUSTAPEX_BOOTSTRAP_API_TOKEN
 docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build
 docker compose -f deploy/compose/compose.yaml --env-file .env ps
 ```
@@ -30,31 +30,51 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `DATABASE_URL` | — (required) | Platform database URL. Never logged. |
 | `RUSTAPEX_BIND` | `0.0.0.0:8080` | Listen address. |
 | `RUSTAPEX_MIGRATE` | `false` | Apply migrations at start-up (`--migrate`). |
-| `RUSTAPEX_ADMIN_TOKEN` | unset | Platform API bearer token (≥ 32 chars). Unset disables the platform API. |
 | `RUSTAPEX_LOG_FORMAT` | `pretty` (`json` in the image) | Log format. |
+| `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` / `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | unset | Initial user created on first start when no users exist. Password from a secret, never logged. Empty values count as unset; a password without a username is a startup error. At every start, if no active user holds ADMIN, the bootstrap user (if it exists and is active) is granted ADMIN; this is also the upgrade path from the interim admin token. |
+| `RUSTAPEX_BOOTSTRAP_API_TOKEN` | unset | Personal API token (`rpx_` + 64 hex) registered for the bootstrap user with scopes `apps:read`, `apps:write` and no expiry, for automation such as the Compose `seed` job. Stored as SHA-256 only; never logged. Revoke it with `rustapex token revoke` and unset it once no longer needed. |
+| `RUSTAPEX_TRUSTED_PROXIES` | empty | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is believed (the web app, load balancers). Without it, every user behind a proxy shares one address for rate limits and audit. Compose sets the Docker network range. |
+| `RUSTAPEX_ALLOWED_ORIGINS` | empty | Extra browser origins allowed to send state-changing requests directly to the server (same-host is always allowed). |
+| `RUSTAPEX_RATE_LIMIT_PER_SECOND` / `RUSTAPEX_RATE_LIMIT_BURST` | `50` / `100` | Global per-client-IP request limit (`429` + `Retry-After`); `0` disables. Per instance. |
+| `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
+
+### Application datasources
+
+Each datasource in metadata names a secret, e.g. `connection_secret: RUSTAPEX_DB_PRIMARY`. Set
+that variable on the **server** to a PostgreSQL URL. Only names starting with `RUSTAPEX_DB_` are
+accepted. Pools are created lazily on first use (a database that is down never blocks start-up)
+and shared per secret; a changed value takes effect after a restart.
+
+```bash
+RUSTAPEX_DB_PRIMARY=postgres://app_user:***@db.internal:5432/purchasing
+```
+
+Publishing an application verifies its tables and columns against the datasource, so the
+datasource must be reachable at publish time (otherwise 503 `datasource_unavailable`).
+
+Check connectivity with `GET /api/v1/applications/{slug}/datasources` (platform role ADMIN or DEVELOPER), which reports each
+datasource as `ok` (with database name and server version) or `unavailable` — never the secret value.
 
 ### Web app
 
 | Variable | Default | Description |
 |---|---|---|
-| `RUSTAPEX_API_URL` | `http://localhost:8080` | Rust server URL (server-side only). |
-| `RUSTAPEX_ADMIN_TOKEN` | unset | Used server-side for Builder reads. |
-| `RUSTAPEX_BUILDER_PASSWORD` | unset | Basic-auth password for `/builder`; unset disables the Builder. |
+| `RUSTAPEX_API_URL` | `http://localhost:8080` | Rust server URL (server-side only). The Builder uses the signed-in user's session; the web app holds no platform credential. |
 
 ### CLI
 
 | Variable | Description |
 |---|---|
 | `RUSTAPEX_URL` | Server base URL for `app` and `doctor` commands. |
-| `RUSTAPEX_ADMIN_TOKEN` | Platform API token. |
+| `RUSTAPEX_TOKEN` | Personal API token for `app` commands (create one with `rustapex token create`). |
 
 ## Probes
 
 | Endpoint | Meaning | Use for |
 |---|---|---|
 | `GET /health` | Process is up; never touches the DB | liveness |
-| `GET /ready` | DB reachable **and** all migrations applied | readiness, load-balancer checks |
+| `GET /ready` | DB reachable **and** all migrations applied; also lists application datasource pools (informational, never affects readiness) | readiness, load-balancer checks |
 
 ## Environment configuration and secrets
 
