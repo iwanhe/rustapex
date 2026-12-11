@@ -10,12 +10,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use rustapex_server::{AdminToken, AppState, router};
+use rustapex_server::{AppState, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
+mod common;
+use common::TOKEN;
+
 const HELLO: &str = include_str!("../../../examples/hello-world/app.yaml");
 
 struct TestApp {
@@ -35,14 +37,15 @@ impl Reply {
 }
 
 impl TestApp {
-    fn new(pool: PgPool) -> Self {
-        Self::with_token(pool, Some(TOKEN))
+    /// The app plus an ADMIN user whose API token is [`TOKEN`].
+    async fn new(pool: PgPool) -> Self {
+        Self::bare(common::seeded(pool).await)
     }
 
-    fn with_token(pool: PgPool, token: Option<&str>) -> Self {
-        let token = token.map(|t| AdminToken::new(t).unwrap());
+    /// The app without any user (for databases without the platform schema).
+    fn bare(pool: PgPool) -> Self {
         Self {
-            router: router(AppState::new(pool, token)),
+            router: router(AppState::new(pool)),
         }
     }
 
@@ -105,7 +108,7 @@ async fn audit_actions(pool: &PgPool) -> Vec<String> {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn health_and_ready(pool: PgPool) {
-    let app = TestApp::new(pool);
+    let app = TestApp::new(pool).await;
     let health = app.get("/health").await;
     assert_eq!(health.status, StatusCode::OK);
     assert_eq!(health.json()["status"], "ok");
@@ -118,7 +121,7 @@ async fn health_and_ready(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn not_ready_without_migrations(pool: PgPool) {
-    let app = TestApp::new(pool);
+    let app = TestApp::bare(pool);
     let ready = app.get("/ready").await;
     assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(ready.json()["status"], "not_ready");
@@ -126,7 +129,7 @@ async fn not_ready_without_migrations(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn responses_carry_security_headers_and_request_id(pool: PgPool) {
-    let app = TestApp::new(pool);
+    let app = TestApp::new(pool).await;
     let res = app.get("/health").await;
     for name in [
         "x-content-type-options",
@@ -142,8 +145,8 @@ async fn responses_carry_security_headers_and_request_id(pool: PgPool) {
 // --- platform API security --------------------------------------------------------------
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
-async fn platform_api_requires_admin_token(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+async fn platform_api_requires_credentials(pool: PgPool) {
+    let app = TestApp::new(pool.clone()).await;
     let anonymous = app.get("/api/v1/applications").await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     assert_eq!(anonymous.headers[header::WWW_AUTHENTICATE], "Bearer");
@@ -155,14 +158,7 @@ async fn platform_api_requires_admin_token(pool: PgPool) {
         .unwrap();
     assert_eq!(app.send(wrong).await.status, StatusCode::UNAUTHORIZED);
 
-    let disabled = TestApp::with_token(pool.clone(), None);
-    assert_eq!(
-        disabled.get("/api/v1/applications").await.status,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-
-    // Rejected calls write nothing but an `access_denied` security event each (AC-08);
-    // the disabled API (503) is a configuration state, not a denial.
+    // Rejected calls write nothing but an `access_denied` security event each (AC-08).
     assert_eq!(
         audit_actions(&pool).await,
         ["access_denied", "access_denied"]
@@ -188,7 +184,7 @@ async fn platform_api_requires_admin_token(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn full_lifecycle_create_publish_draft_isolation_rollback(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+    let app = TestApp::new(pool.clone()).await;
 
     // Create → draft revision 1, not yet visible to the runtime.
     let created = app.create_yaml(HELLO).await;
@@ -302,7 +298,7 @@ async fn full_lifecycle_create_publish_draft_isolation_rollback(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn export_round_trips_with_same_checksum(pool: PgPool) {
-    let app = TestApp::new(pool);
+    let app = TestApp::new(pool).await;
     let created = app.create_yaml(HELLO).await.json();
     let checksum = created["version"]["checksum"].as_str().unwrap().to_owned();
 
@@ -335,7 +331,7 @@ async fn export_round_trips_with_same_checksum(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn rejects_invalid_and_conflicting_documents(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+    let app = TestApp::new(pool.clone()).await;
     assert_eq!(app.create_yaml(HELLO).await.status, StatusCode::CREATED);
     let duplicate = app.create_yaml(HELLO).await;
     assert_eq!(duplicate.status, StatusCode::CONFLICT);
@@ -394,7 +390,7 @@ async fn rejects_invalid_and_conflicting_documents(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn published_versions_and_audit_log_are_immutable(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+    let app = TestApp::new(pool.clone()).await;
     app.create_yaml(HELLO).await;
     app.publish("hello").await;
 
@@ -427,7 +423,7 @@ async fn published_versions_and_audit_log_are_immutable(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn runtime_refuses_apps_that_require_authentication(pool: PgPool) {
-    let app = TestApp::new(pool);
+    let app = TestApp::new(pool).await;
     // Same app as hello, but declaring that it needs signed-in users.
     let secured = HELLO
         .replace("authentication: false", "authentication: true")
@@ -464,7 +460,7 @@ async fn runtime_strips_role_protected_objects_server_side(pool: PgPool) {
               "authorization": { "roles": ["ADMIN"] } }
         ]
     });
-    let app = TestApp::new(pool);
+    let app = TestApp::new(pool).await;
     let created = app
         .admin(
             Method::POST,
@@ -499,7 +495,7 @@ async fn runtime_strips_role_protected_objects_server_side(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn archived_apps_disappear_from_runtime(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+    let app = TestApp::new(pool.clone()).await;
     app.create_yaml(HELLO).await;
     app.publish("hello").await;
     assert_eq!(
@@ -529,7 +525,7 @@ async fn archived_apps_disappear_from_runtime(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn reimporting_the_live_version_is_idempotent(pool: PgPool) {
-    let app = TestApp::new(pool.clone());
+    let app = TestApp::new(pool.clone()).await;
     app.create_yaml(HELLO).await;
     app.publish("hello").await;
     for _ in 0..3 {

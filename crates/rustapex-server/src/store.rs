@@ -15,7 +15,10 @@ use crate::error::{ApiError, ApiResult};
 /// Who did what, from where — attached to every audit record.
 #[derive(Debug, Clone)]
 pub struct AuditContext {
+    /// Username of the acting user.
     pub actor: String,
+    /// Id of the acting user.
+    pub actor_id: Option<Uuid>,
     pub correlation_id: Option<String>,
     pub ip_address: Option<String>,
 }
@@ -370,6 +373,7 @@ pub async fn publish(
     }
     let previous = supersede_published(&mut tx, app_id).await?;
     let info = activate(&mut tx, app_id, draft_id).await?;
+    sync_roles(&mut tx, workspace, app_id, draft_id, slug, ctx).await?;
     audit(
         &mut tx,
         workspace,
@@ -414,6 +418,7 @@ pub async fn rollback(
     };
     let previous = supersede_published(&mut tx, app_id).await?;
     let info = activate(&mut tx, app_id, target_id).await?;
+    sync_roles(&mut tx, workspace, app_id, target_id, slug, ctx).await?;
     audit(
         &mut tx,
         workspace,
@@ -592,6 +597,59 @@ fn version_audit(info: &VersionInfo) -> serde_json::Value {
     json!({ "revision": info.revision, "version": info.version, "checksum": info.checksum })
 }
 
+/// Aligns the application's roles (E07-005) with the version that is going live, in the same
+/// transaction as the publish or rollback, and audits what changed.
+async fn sync_roles(
+    tx: &mut Transaction<'_, Postgres>,
+    workspace: Uuid,
+    app_id: Uuid,
+    version_id: Uuid,
+    slug: &str,
+    ctx: &AuditContext,
+) -> ApiResult<()> {
+    let declared: Option<serde_json::Value> = sqlx::query_scalar(
+        "select definition -> 'application' -> 'security' -> 'roles' from application_versions where id = $1",
+    )
+    .bind(version_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let declared: Vec<String> = declared
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?
+        .unwrap_or_default();
+    let sync = rustapex_auth::sync_application_roles(tx, app_id, &declared).await?;
+    if !sync.is_empty() {
+        audit(
+            tx,
+            workspace,
+            app_id,
+            ctx,
+            "roles_sync",
+            "application",
+            slug,
+            None,
+            Some(json!({
+                "added": sync.added,
+                "reactivated": sync.reactivated,
+                "retired": sync.retired,
+            })),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Id of an application in the workspace (any status).
+pub async fn application_id(pool: &PgPool, workspace: Uuid, slug: &str) -> ApiResult<Uuid> {
+    sqlx::query_scalar("select id from applications where workspace_id = $1 and slug = $2")
+        .bind(workspace)
+        .bind(slug)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("application `{slug}` not found")))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn audit(
     tx: &mut Transaction<'_, Postgres>,
@@ -606,14 +664,15 @@ async fn audit(
 ) -> ApiResult<()> {
     sqlx::query(
         "insert into audit_logs
-            (id, workspace_id, application_id, actor, action, object_type, object_id,
+            (id, workspace_id, application_id, actor, actor_id, action, object_type, object_id,
              old_data, new_data, ip_address, correlation_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::inet, $11)",
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::inet, $12)",
     )
     .bind(rustapex_core::new_id())
     .bind(workspace)
     .bind(application)
     .bind(&ctx.actor)
+    .bind(ctx.actor_id)
     .bind(action)
     .bind(object_type)
     .bind(object_id)

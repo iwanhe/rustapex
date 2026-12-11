@@ -23,6 +23,8 @@ rustapex-metadata.workspace = true
 rustapex-server.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

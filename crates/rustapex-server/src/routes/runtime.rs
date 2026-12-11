@@ -13,19 +13,28 @@
 //!
 //! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
 //! (the default) need a signed-in session (E07-003); without one the answer is
-//! `401 authentication_required`. Until roles arrive (E07-005), every object guarded by an
-//! `authorization` block is removed server-side before the response is built, and opening a
-//! guarded page directly answers 401 (anonymous) or 403 (signed in).
+//! `401 authentication_required`.
+//!
+//! Authorization (E07-006) uses one function, [`crate::authz::allows`], with the viewer's
+//! application roles read fresh for every request. Pages, regions, items and buttons the
+//! viewer may not use are removed server-side before the response is built (the UI never sees
+//! them). Opening a forbidden page or the data endpoint of a forbidden region directly answers
+//! `401 authentication_required` to anonymous viewers (signing in may help) and
+//! `403 forbidden` to signed-in ones; both are audited as `access_denied`. Objects that do not
+//! exist answer 404. Role names in metadata are not secret, so 403 is not disguised as 404.
+
+use std::collections::HashSet;
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
 use rustapex_metadata::ApplicationDefinition;
-use rustapex_metadata::model::{Page, Region, RegionType};
+use rustapex_metadata::model::{Authorization, Page, Region, RegionType};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::authz::allows;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store::{self, VersionRecord};
@@ -42,18 +51,18 @@ async fn app_shell(
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let (record, _) = load(&state, &slug, &headers).await?;
+    let (record, viewer) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let pages: Vec<Value> = def
         .pages
         .iter()
-        .filter(|p| p.authorization.is_none())
+        .filter(|p| viewer.may(p.authorization.as_ref()))
         .map(
             |p| json!({ "id": p.id, "name": p.name, "path": p.path, "page_number": p.page_number }),
         )
         .collect();
     Ok(Json(json!({
-        "application": shell(def),
+        "application": shell(def, &viewer),
         "pages": pages,
         "revision": record.info.revision,
         "checksum": record.info.checksum,
@@ -71,19 +80,19 @@ async fn page(
     Query(q): Query<PageQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let (record, signed_in) = load(&state, &slug, &headers).await?;
+    let (record, viewer) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let page = match q.path.as_deref() {
         None | Some("") => def.home_page(),
         Some(path) => def.page_by_path(path),
     }
     .ok_or_else(|| ApiError::NotFound("page not found".to_owned()))?;
-    if page.authorization.is_some() {
-        return Err(role_required(signed_in, "page"));
+    if !viewer.may(page.authorization.as_ref()) {
+        return Err(viewer.denied("page"));
     }
     Ok(Json(json!({
-        "application": shell(def),
-        "page": public_page(page),
+        "application": shell(def, &viewer),
+        "page": visible_page(page, &viewer),
         "revision": record.info.revision,
         "checksum": record.info.checksum,
     })))
@@ -97,15 +106,15 @@ async fn region_rows(
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let (record, signed_in) = load(&state, &slug, &headers).await?;
+    let (record, viewer) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
     let (page, region) = def
         .pages
         .iter()
         .find_map(|p| p.all_regions().find(|r| r.id == region_id).map(|r| (p, r)))
         .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` not found")))?;
-    if page.authorization.is_some() || region.authorization.is_some() {
-        return Err(role_required(signed_in, "region"));
+    if !viewer.may(page.authorization.as_ref()) || !region_visible(page, &region_id, &viewer) {
+        return Err(viewer.denied("region"));
     }
     if !matches!(
         region.kind,
@@ -206,23 +215,36 @@ fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::Repor
     Ok(req)
 }
 
-/// 401 for anonymous callers (sign in first), 403 for signed-in ones (no role yet).
-fn role_required(signed_in: bool, what: &str) -> ApiError {
-    if signed_in {
-        ApiError::Forbidden(format!("this {what} requires an authorized role"))
-    } else {
-        ApiError::AuthenticationRequired(format!(
-            "this {what} requires a signed-in user with an authorized role"
-        ))
+/// Who is looking at the application: signed in or not, and their roles in it.
+#[derive(Debug, Default)]
+struct Viewer {
+    signed_in: bool,
+    roles: HashSet<String>,
+}
+
+impl Viewer {
+    fn may(&self, authorization: Option<&Authorization>) -> bool {
+        allows(&self.roles, authorization)
+    }
+
+    /// 401 for anonymous viewers (signing in may help), 403 for signed-in ones.
+    fn denied(&self, what: &str) -> ApiError {
+        if self.signed_in {
+            ApiError::Forbidden(format!("you do not have a role that allows this {what}"))
+        } else {
+            ApiError::AuthenticationRequired(format!(
+                "this {what} requires a signed-in user with an authorized role"
+            ))
+        }
     }
 }
 
-/// The published version, plus whether the caller is signed in.
+/// The published version and the viewer (with their roles in this application).
 async fn load(
     state: &AppState,
     slug: &str,
     headers: &HeaderMap,
-) -> ApiResult<(VersionRecord, bool)> {
+) -> ApiResult<(VersionRecord, Viewer)> {
     let ws = store::default_workspace(state.pool()).await?;
     let record = store::published_definition(state.pool(), ws, slug)
         .await?
@@ -234,18 +256,35 @@ async fn load(
         .as_ref()
         .and_then(|s| s.authentication)
         .unwrap_or(true);
-    let signed_in = super::auth::signed_in(state, headers).await?.is_some();
-    if requires_auth && !signed_in {
-        return Err(ApiError::AuthenticationRequired(format!(
-            "sign in to open application `{slug}`"
-        )));
-    }
-    Ok((record, signed_in))
+    let user = super::auth::signed_in(state, headers)
+        .await?
+        .map(|(u, _, _)| u);
+    let Some(user) = user else {
+        if requires_auth {
+            return Err(ApiError::AuthenticationRequired(format!(
+                "sign in to open application `{slug}`"
+            )));
+        }
+        return Ok((record, Viewer::default()));
+    };
+    let app_id = store::application_id(state.pool(), ws, slug).await?;
+    let roles = state
+        .roles()
+        .application_roles(user.id, app_id)
+        .await
+        .map_err(super::auth::auth_error)?;
+    Ok((
+        record,
+        Viewer {
+            signed_in: true,
+            roles,
+        },
+    ))
 }
 
-/// Application-level data the runtime shell needs. Navigation entries pointing at
-/// role-protected pages are dropped.
-fn shell(def: &ApplicationDefinition) -> Value {
+/// Application-level data the runtime shell needs. Navigation entries pointing at pages the
+/// viewer may not open are dropped.
+fn shell(def: &ApplicationDefinition, viewer: &Viewer) -> Value {
     let app = &def.application;
     let navigation = app.navigation.as_ref().map(|nav| {
         let items: Vec<Value> = nav
@@ -253,8 +292,8 @@ fn shell(def: &ApplicationDefinition) -> Value {
             .iter()
             .filter_map(|item| {
                 let page = def.page(&item.page)?;
-                page.authorization
-                    .is_none()
+                viewer
+                    .may(page.authorization.as_ref())
                     .then(|| json!({ "label": item.label, "page": item.page, "path": page.path, "icon": item.icon }))
             })
             .collect();
@@ -272,23 +311,38 @@ fn shell(def: &ApplicationDefinition) -> Value {
     })
 }
 
-/// Removes every region, item and button that carries an `authorization` block,
-/// because the current request is anonymous. The UI never sees what it may not render.
-fn public_page(page: &Page) -> Page {
+/// The page as this viewer may see it: every region, item and button they are not authorized
+/// for is removed (with everything nested inside a removed region).
+fn visible_page(page: &Page, viewer: &Viewer) -> Page {
     let mut page = page.clone();
-    page.regions = strip_regions(std::mem::take(&mut page.regions));
+    page.regions = visible_regions(std::mem::take(&mut page.regions), viewer);
     page
 }
 
-fn strip_regions(regions: Vec<Region>) -> Vec<Region> {
+fn visible_regions(regions: Vec<Region>, viewer: &Viewer) -> Vec<Region> {
     regions
         .into_iter()
-        .filter(|r| r.authorization.is_none())
+        .filter(|r| viewer.may(r.authorization.as_ref()))
         .map(|mut r| {
-            r.items.retain(|i| i.authorization.is_none());
-            r.buttons.retain(|b| b.authorization.is_none());
-            r.regions = strip_regions(std::mem::take(&mut r.regions));
+            r.items.retain(|i| viewer.may(i.authorization.as_ref()));
+            r.buttons.retain(|b| viewer.may(b.authorization.as_ref()));
+            r.regions = visible_regions(std::mem::take(&mut r.regions), viewer);
             r
         })
         .collect()
+}
+
+/// Whether region `id` and every region enclosing it are allowed for the viewer.
+fn region_visible(page: &Page, id: &str, viewer: &Viewer) -> bool {
+    fn walk(regions: &[Region], id: &str, viewer: &Viewer) -> Option<bool> {
+        regions.iter().find_map(|r| {
+            let allowed = viewer.may(r.authorization.as_ref());
+            if r.id == id {
+                Some(allowed)
+            } else {
+                walk(&r.regions, id, viewer).map(|inner| allowed && inner)
+            }
+        })
+    }
+    walk(&page.regions, id, viewer).unwrap_or(false)
 }

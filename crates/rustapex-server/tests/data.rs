@@ -10,16 +10,17 @@ use http_body_util::BodyExt;
 use rustapex_data::FormAccess;
 use rustapex_db::{DatabaseAdapter, TableRef};
 use rustapex_db_postgres::PostgresAdapter;
-use rustapex_server::{AdminToken, AppState, PlatformAuditSink, StaticSecrets, router};
+use rustapex_server::{AppState, PlatformAuditSink, StaticSecrets, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
+
+mod common;
+use common::TOKEN;
 use uuid::Uuid;
 
 /// (action, object_id, old_data, new_data, ip, correlation_id)
 type AuditRow = (String, String, Option<Value>, Option<Value>, String, String);
-
-const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
 
 fn url_for(database: &str) -> String {
     let base = std::env::var("DATABASE_URL").unwrap();
@@ -45,8 +46,7 @@ async fn setup(pool: &PgPool) -> Router {
         .unwrap();
     let secrets = StaticSecrets::new([("RUSTAPEX_DB_PRIMARY", url_for(&db))]);
     let app = router(AppState::with_secrets(
-        pool.clone(),
-        Some(AdminToken::new(TOKEN).unwrap()),
+        common::seeded(pool.clone()).await,
         Arc::new(secrets),
     ));
 

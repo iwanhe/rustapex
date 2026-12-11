@@ -78,7 +78,7 @@ async fn call(
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn session_is_unusable_after_logout(pool: PgPool) {
     let (_, token) = user_and_session(&pool, SessionConfig::default()).await;
-    let app = router(AppState::new(pool, None));
+    let app = router(AppState::new(pool));
 
     let (s, _, body) = call(&app, Method::GET, "/api/v1/auth/session", Some(&token)).await;
     assert_eq!(s, StatusCode::OK, "{body}");
@@ -153,7 +153,7 @@ async fn expired_sessions_and_disabled_users_get_401(pool: PgPool) {
         .create(user.id, &ClientInfo::default())
         .await
         .unwrap();
-    let app = router(AppState::new(pool, None));
+    let app = router(AppState::new(pool));
     assert_eq!(
         call(&app, Method::GET, "/api/v1/auth/session", Some(&fresh))
             .await
@@ -174,7 +174,7 @@ async fn expired_sessions_and_disabled_users_get_401(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn missing_malformed_and_forged_cookies_get_401(pool: PgPool) {
-    let app = router(AppState::new(pool, None));
+    let app = router(AppState::new(pool));
     assert_eq!(
         call(&app, Method::GET, "/api/v1/auth/session", None)
             .await
@@ -227,7 +227,7 @@ async fn session_tokens_never_appear_in_logs(pool: PgPool) {
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let (_, token) = user_and_session(&pool, SessionConfig::default()).await;
-    let app = router(AppState::new(pool, None));
+    let app = router(AppState::new(pool));
     call(&app, Method::GET, "/api/v1/auth/session", Some(&token)).await;
     call(&app, Method::POST, "/api/v1/auth/logout", Some(&token)).await;
     call(&app, Method::GET, "/api/v1/auth/session", Some(&token)).await;

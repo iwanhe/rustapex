@@ -17,8 +17,6 @@ pub enum ApiError {
     Invalid(Vec<Issue>),
     #[error("missing or invalid credentials")]
     Unauthorized,
-    #[error("the platform API is disabled because no admin token is configured")]
-    AdminDisabled,
     #[error("{0}")]
     UnsupportedMediaType(String),
     #[error("{0}")]
@@ -48,7 +46,6 @@ impl ApiError {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Invalid(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_metadata"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::AdminDisabled => (StatusCode::SERVICE_UNAVAILABLE, "admin_api_disabled"),
             Self::UnsupportedMediaType(_) => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }

@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use rustapex_auth::{SessionConfig, SessionStore, UserStore};
+use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
 use rustapex_db_postgres::PostgresAdapter;
 use sqlx::PgPool;
 
-use crate::config::AdminToken;
 use crate::datasources::{DatasourceRegistry, EnvSecrets, SecretResolver};
 use crate::security::{LoginThrottle, RateLimiter, SecurityConfig};
 
@@ -17,9 +16,10 @@ pub struct AppState {
 #[derive(Debug)]
 struct Inner {
     db: PostgresAdapter,
-    admin_token: Option<AdminToken>,
     datasources: DatasourceRegistry,
     users: UserStore,
+    roles: RoleStore,
+    tokens: ApiTokenStore,
     sessions: SessionStore,
     security: SecurityConfig,
     login_throttle: LoginThrottle,
@@ -30,7 +30,6 @@ struct Inner {
 #[derive(Debug)]
 pub struct AppStateBuilder {
     pool: PgPool,
-    admin_token: Option<AdminToken>,
     secrets: Arc<dyn SecretResolver>,
     session_config: SessionConfig,
     security: SecurityConfig,
@@ -41,12 +40,6 @@ impl AppStateBuilder {
     #[must_use]
     pub fn security(mut self, config: SecurityConfig) -> Self {
         self.security = config;
-        self
-    }
-
-    #[must_use]
-    pub fn admin_token(mut self, token: Option<AdminToken>) -> Self {
-        self.admin_token = token;
         self
     }
 
@@ -68,9 +61,10 @@ impl AppStateBuilder {
         AppState {
             inner: Arc::new(Inner {
                 db: PostgresAdapter::new(self.pool.clone()),
-                admin_token: self.admin_token,
                 datasources: DatasourceRegistry::new(self.secrets),
                 users: UserStore::new(self.pool.clone()),
+                roles: RoleStore::new(self.pool.clone()),
+                tokens: ApiTokenStore::new(self.pool.clone()),
                 sessions: SessionStore::new(self.pool, self.session_config),
                 login_throttle: LoginThrottle::new(self.security.login_throttle),
                 rate_limiter: RateLimiter::new(self.security.rate_limit),
@@ -85,7 +79,6 @@ impl AppState {
     pub fn builder(pool: PgPool) -> AppStateBuilder {
         AppStateBuilder {
             pool,
-            admin_token: None,
             secrets: Arc::new(EnvSecrets),
             session_config: SessionConfig::default(),
             security: SecurityConfig::default(),
@@ -94,21 +87,14 @@ impl AppState {
 
     /// State whose application datasource secrets come from environment variables.
     #[must_use]
-    pub fn new(pool: PgPool, admin_token: Option<AdminToken>) -> Self {
-        Self::builder(pool).admin_token(admin_token).build()
+    pub fn new(pool: PgPool) -> Self {
+        Self::builder(pool).build()
     }
 
     /// State with a custom secret resolver (tests, embedding, external secret stores).
     #[must_use]
-    pub fn with_secrets(
-        pool: PgPool,
-        admin_token: Option<AdminToken>,
-        secrets: Arc<dyn SecretResolver>,
-    ) -> Self {
-        Self::builder(pool)
-            .admin_token(admin_token)
-            .secrets(secrets)
-            .build()
+    pub fn with_secrets(pool: PgPool, secrets: Arc<dyn SecretResolver>) -> Self {
+        Self::builder(pool).secrets(secrets).build()
     }
 
     pub(crate) fn datasources(&self) -> &DatasourceRegistry {
@@ -123,8 +109,12 @@ impl AppState {
         &self.inner.db
     }
 
-    pub(crate) fn admin_token(&self) -> Option<&AdminToken> {
-        self.inner.admin_token.as_ref()
+    pub(crate) fn roles(&self) -> &RoleStore {
+        &self.inner.roles
+    }
+
+    pub(crate) fn tokens(&self) -> &ApiTokenStore {
+        &self.inner.tokens
     }
 
     pub(crate) fn sessions(&self) -> &SessionStore {
