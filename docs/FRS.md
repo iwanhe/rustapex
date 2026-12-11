@@ -152,7 +152,7 @@ publish, rollback and archive audited with actor, IP and request ID in an append
 | ID | Requirement | Target | Status |
 |---|---|---|---|
 | NFR-001 | Runtime performance | p95 < 300 ms excluding DB workload | ☐ benchmark |
-| NFR-002 | Metadata load | Cache application definitions | ☐ (E04-010) |
+| NFR-002 | Metadata load | Cache application definitions | ✅ per-replica cache, notified on publish, TTL-bounded; benchmark in CI (E04-010, ADR-0016) |
 | NFR-003 | Availability | 99.9 % deployment target | ☐ |
 | NFR-004 | Security | OWASP ASVS-oriented controls | ◐ |
 | NFR-005 | Encryption | TLS + encrypted secrets | ◐ secrets by reference |
@@ -173,16 +173,16 @@ Performance targets must be measured with benchmarks, not claimed.
 
 | Epic | Scope | WP-00 status |
 |---|---|---|
-| E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning (P0); release pipeline, SBOM (P1) | ✅ P0 done |
+| E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning, browser E2E tests (P0); release pipeline, SBOM (P1) | ✅ P0 done; Playwright suite in the compose job (E01-009) |
 | E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
 | E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done |
-| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012); status pages 401/403/404/5xx with request id ✅ (E04-009) |
+| E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012); status pages 401/403/404/5xx with request id ✅ (E04-009); metadata cache ✅ (E04-010); Purchase Request reference app ✅ (E04-014) |
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
 | E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
-| E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅ except init); package, promotion, rollback (P1, rollback ✅) | ◐ |
+| E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅, `init` E10-001); package, promotion, rollback (P1, rollback ✅) | ◐ P0 done |
 
 ## MVP acceptance criteria (Definition of Done for 0.5)
 
@@ -190,11 +190,11 @@ Performance targets must be measured with benchmarks, not claimed.
 |---|---|---|
 | AC-01 | Developer creates an application: unique ID and slug, stored, reopenable, valid, ≥ 1 page | ✅ via API/CLI (`pages` minItems 1) |
 | AC-02 | Page Designer: add text item, appears on canvas and tree, editable, persists after reload | ☐ Phase 2 |
-| AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ✅ runtime forms (E04-007/011/012) |
-| AC-04 | Report with pagination, sorting, filtering, authorization | ✅ runtime reports (E06-009); no rows for unauthorized viewers |
-| AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ✅ redirect, session, logout (E07-003/004); role-based access (E07-005/006) |
+| AC-03 | CRUD on PostgreSQL with validation, transaction and audit | ✅ runtime forms (E04-007/011/012); Purchase Request demo in the browser (E04-014, E01-009) |
+| AC-04 | Report with pagination, sorting, filtering, authorization | ✅ runtime reports (E06-009); no rows for unauthorized viewers; Purchase Request demo in the browser |
+| AC-05 | Authentication: redirect to login, session, permission-based access, logout invalidates | ✅ redirect, session, logout (E07-003/004); role-based access (E07-005/006); Playwright sign-in/sign-out tests (E01-009) |
 | AC-06 | Export/import: readable, version-controllable, equivalent on import, IDs consistent, validated first | ✅ (checksum-equal round trip) |
 | AC-07 | Publish: immutable published version, runtime uses it, drafts do not affect runtime, rollback | ✅ (DB-enforced immutability) |
-| AC-08 | Direct API call without permission is rejected and audited | ✅ rejected + `access_denied` audit with the user (E07-011, E07-006) |
-| AC-09 | Docker Compose: runtime + DB start, migrations run, health passes, builder accessible, sample opens | ✅ CI smoke test |
+| AC-08 | Direct API call without permission is rejected and audited | ✅ rejected + `access_denied` audit with the user (E07-011, E07-006); Purchase Request API test |
+| AC-09 | Docker Compose: runtime + DB start, migrations run, health passes, builder accessible, sample opens | ✅ CI smoke test; Purchase Request demo set up and tested in the browser in the same job |
 | AC-10 | CI: fmt, clippy, Rust tests, frontend lint, typecheck, build, integration tests, security checks | ✅ |

@@ -19,9 +19,8 @@ const TABLE: &str = "create table purchase_requests (
     request_date     date not null,
     department       varchar(10) not null,
     amount           numeric(18,2) not null check (amount > 0),
-    status           varchar(20) not null default 'DRAFT',
-    finance_approval boolean not null default false,
-    approval_level   varchar(60)
+    description      varchar(200),
+    status           varchar(20) not null default 'DRAFT'
 )";
 
 #[derive(Default)]
@@ -100,19 +99,13 @@ async fn create_read_update_delete_with_audit(pool: PgPool) {
     let writable: Vec<_> = form.writable_items().collect();
     assert_eq!(
         writable,
-        [
-            "amount",
-            "approval_level",
-            "department",
-            "finance_approval",
-            "request_date"
-        ]
+        ["amount", "department", "description", "request_date"]
     );
 
     let values = form
         .coerce_input(&input(json!({
             "request_date": "2026-12-08", "department": "IT", "amount": "15000000.50",
-            "finance_approval": true, "approval_level": "FINANCE"
+            "description": "Laptops"
         })))
         .unwrap();
     let created = form.create(&db, &audit, &values).await.unwrap();
@@ -131,16 +124,14 @@ async fn create_read_update_delete_with_audit(pool: PgPool) {
     assert_eq!(fetched, created);
 
     let changes = form
-        .coerce_input(&input(
-            json!({ "amount": 9_000_000, "approval_level": null }),
-        ))
+        .coerce_input(&input(json!({ "amount": 9_000_000, "description": null })))
         .unwrap();
     let updated = form.update(&db, &audit, &id, &changes).await.unwrap();
     assert_eq!(
         updated["amount"],
         Value::Decimal("9000000".parse().unwrap())
     );
-    assert_eq!(updated["approval_level"], Value::Null);
+    assert_eq!(updated["description"], Value::Null);
     assert_eq!(
         updated["department"],
         Value::Text("IT".into()),
@@ -283,16 +274,16 @@ async fn injection_payloads_are_stored_as_data(pool: PgPool) {
     let audit = MemoryAudit::default();
     let payload = "IT'); delete from purchase_requests; --";
     let values = form
-        .coerce_input(&input(json!({ "request_date": "2026-12-08", "department": "IT", "amount": 1, "approval_level": payload })))
+        .coerce_input(&input(json!({ "request_date": "2026-12-08", "department": "IT", "amount": 1, "description": payload })))
         .unwrap();
     let row = form.create(&db, &audit, &values).await.unwrap();
-    assert_eq!(row["approval_level"], Value::Text(payload.into()));
+    assert_eq!(row["description"], Value::Text(payload.into()));
     assert_eq!(count(&db).await, 1);
 }
 
 #[sqlx::test(migrations = false)]
 async fn tables_without_a_usable_key_are_rejected(pool: PgPool) {
-    sqlx::raw_sql("create table no_pk (request_number text, request_date date, department text, amount numeric, finance_approval boolean, approval_level text)")
+    sqlx::raw_sql("create table no_pk (request_number text, request_date date, department text, amount numeric, description text)")
         .execute(&pool)
         .await
         .unwrap();

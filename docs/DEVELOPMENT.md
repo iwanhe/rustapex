@@ -72,7 +72,11 @@ npm run lint
 | RBAC | `crates/rustapex-server/tests/rbac.rs` | role matrix for pages/regions/items/buttons, assignment changes, roles per published version, platform roles, last administrator, bootstrap, token scopes/expiry/revocation, Builder session + CSRF |
 | API | `crates/rustapex-server/tests/api.rs` | probes, token auth, full lifecycle with draft isolation and rollback, export round trip, idempotent import, DB-enforced immutability, append-only audit, runtime auth and server-side filtering |
 | Renderer | `apps/web/src/components/renderer/*.test.tsx` | registry allowlist, HTML escaping, items/LOV/report/buttons/layout |
+| Metadata cache | `crates/rustapex-server/tests/metadata_cache.rs` | cache hits, invalidation on publish/rollback/archive, other replicas (notification and TTL bound), statement-count benchmark |
+| Purchase Request | `crates/rustapex-server/tests/purchase_request.rs` | the reference app end to end at the API level: report, LOV, validation, CRUD with audit, role-based 403 with audit, sign-out |
+| CLI | `crates/rustapex-cli/tests/init.rs` | `rustapex init` output validates; a second run refuses to overwrite |
 | Compose | `.github/workflows/ci.yml` (`compose` job) | full stack start-up, seed idempotency, runtime and builder reachable |
+| Browser E2E | `tests/e2e` (Playwright, run in the `compose` job) | Purchase Request in Chromium: sign-in/out, report, create/update/delete, roles. See [`tests/e2e/README.md`](../tests/e2e/README.md) |
 
 ## Working on the metadata schema
 

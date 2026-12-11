@@ -20,6 +20,10 @@ pub struct ServerConfig {
     pub bootstrap_api_token: Option<rustapex_auth::ApiToken>,
     /// Trusted proxies, allowed origins, rate limits, sign-in throttling.
     pub security: crate::security::SecurityConfig,
+    /// How long a replica trusts a cached published definition without checking (E04-010):
+    /// the bound on serving a superseded revision when a change notification is lost.
+    /// Zero disables the cache.
+    pub metadata_cache_ttl: std::time::Duration,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

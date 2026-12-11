@@ -19,6 +19,7 @@ async fn setup(pool: PgPool) -> (PostgresAdapter, ReportAccess) {
             request_number varchar(30) not null,
             request_date date not null,
             department varchar(10) not null,
+            description varchar(200) not null,
             amount numeric(18,2) not null,
             status varchar(20) not null,
             secret_note text
@@ -28,6 +29,7 @@ async fn setup(pool: PgPool) -> (PostgresAdapter, ReportAccess) {
                 'PR-' || lpad(g::text, 5, '0'),
                 date '2026-01-01' + (g % 365),
                 (array['FIN','IT','OPS','HR'])[1 + g % 4],
+                'Item ' || g,
                 (g * 1000)::numeric / 3,
                 case when g % 10 = 0 then 'APPROVED' else 'DRAFT' end,
                 'hidden'
@@ -110,14 +112,15 @@ async fn default_page_uses_metadata_order_and_size(pool: PgPool) {
         )
         .await
         .unwrap();
-    // Metadata: columns [request_number, request_date, department, amount, status], page_size 25,
-    // order_by request_date desc (then primary key for a stable order).
+    // Metadata: columns [request_number, request_date, department, description, amount, status],
+    // page_size 25, order_by request_date desc, request_number desc (then the primary key).
     assert_eq!(
         p.columns,
         [
             "request_number",
             "request_date",
             "department",
+            "description",
             "amount",
             "status"
         ]
@@ -197,9 +200,9 @@ async fn sorts_and_filters_on_allowlisted_columns(pool: PgPool) {
     assert!(p.total.unwrap() > 0);
     for row in &p.rows {
         assert_eq!(text(&row[2]), "FIN");
-        assert_eq!(text(&row[4]), "APPROVED");
+        assert_eq!(text(&row[5]), "APPROVED");
     }
-    let amounts: Vec<_> = p.rows.iter().map(|r| r[3].clone()).collect();
+    let amounts: Vec<_> = p.rows.iter().map(|r| r[4].clone()).collect();
     let mut sorted = amounts.clone();
     sorted.sort_by(|a, b| match (a, b) {
         (Value::Decimal(x), Value::Decimal(y)) => y.cmp(x),
@@ -400,7 +403,7 @@ async fn row_keys_are_returned_only_on_request(pool: PgPool) {
         ])
     );
     // The key column is not added to the returned columns or rows.
-    assert_eq!(keyed.columns.len(), 5);
-    assert!(keyed.rows.iter().all(|r| r.len() == 5));
+    assert_eq!(keyed.columns.len(), 6);
+    assert!(keyed.rows.iter().all(|r| r.len() == 6));
     assert_eq!(text(&keyed.rows[0][0]), "PR-00001");
 }

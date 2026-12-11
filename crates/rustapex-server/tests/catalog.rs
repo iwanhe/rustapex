@@ -17,15 +17,16 @@ use common::TOKEN;
 
 const PURCHASE_REQUEST: &str = include_str!("../../../examples/purchase-request/app.yaml");
 
-const PURCHASE_TABLE: &str = "create table purchase_requests (
+const PURCHASE_TABLE: &str =
+    "create table departments (code varchar(10) primary key, name varchar(100) not null);
+create table purchase_requests (
     id               bigint generated always as identity primary key,
     request_number   varchar(30) not null,
     request_date     date not null,
     department       varchar(10) not null,
     amount           numeric(18,2) not null,
     status           varchar(20) not null default 'DRAFT',
-    finance_approval boolean not null default false,
-    approval_level   varchar(20)
+    description      varchar(200)
 )";
 
 fn url_for(database: &str) -> String {
@@ -124,6 +125,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
         issue_paths(&b),
         [
             "/pages/0/regions[request_report]/source/table",
+            "/pages/1/regions[request_header]/items[department]/lov/table",
             "/pages/1/regions[request_header]/source/table",
         ]
     );
@@ -136,7 +138,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
                 "    status           varchar(20) not null default 'DRAFT',\n",
                 "",
             )
-            .replace("    approval_level   varchar(20)\n", "    unused int\n"),
+            .replace("    description      varchar(200)\n", "    unused int\n"),
     ))
     .execute(&pool)
     .await
@@ -146,14 +148,15 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
     assert_eq!(
         issue_paths(&b),
         [
-            "/pages/0/regions[request_report]/source/columns/4",
-            "/pages/1/regions[request_header]/items[approval_level]/source",
-            "/pages/1/regions[request_header]/source/columns/5",
+            "/pages/0/regions[request_report]/source/columns/3",
+            "/pages/0/regions[request_report]/source/columns/5",
+            "/pages/1/regions[request_header]/items[description]/source",
+            "/pages/1/regions[request_header]/items[status]/source",
         ]
     );
 
     // Fix the database: the same draft now publishes (the catalogue was re-read, not cached).
-    sqlx::raw_sql("alter table purchase_requests add column status varchar(20), add column approval_level varchar(20)")
+    sqlx::raw_sql("alter table purchase_requests add column status varchar(20), add column description varchar(200)")
         .execute(&pool)
         .await
         .unwrap();
@@ -177,7 +180,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.0.0", "version: 1.0.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.1.0", "version: 1.1.1");
     call(
         &app,
         Method::PUT,
@@ -189,8 +192,8 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    // r1 referenced `approval_level`; after it is dropped, rolling back to r1 is refused.
-    sqlx::raw_sql("alter table purchase_requests drop column approval_level")
+    // r1 referenced `description`; after it is dropped, rolling back to r1 is refused.
+    sqlx::raw_sql("alter table purchase_requests drop column description")
         .execute(&pool)
         .await
         .unwrap();
@@ -207,7 +210,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     assert!(
         issue_paths(&b)
             .iter()
-            .any(|p| p.ends_with("items[approval_level]/source"))
+            .any(|p| p.ends_with("items[description]/source"))
     );
 }
 
@@ -302,7 +305,7 @@ async fn schema_discovery_lists_and_describes_tables(pool: PgPool) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["name"] == "approval_level")
+        .find(|c| c["name"] == "description")
         .unwrap();
     assert_eq!(
         (level["data_type"].as_str(), level["nullable"].as_bool()),

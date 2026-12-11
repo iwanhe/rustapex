@@ -65,6 +65,9 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
+      - name: Browser test sources typecheck
+        working-directory: tests/e2e
+        run: npm ci --no-audit --no-fund && npm run lint
 
   security:
     name: Security · dependencies & secrets
@@ -102,6 +105,8 @@ jobs:
             echo "RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin"
             echo "RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)"
             echo "RUSTAPEX_BOOTSTRAP_API_TOKEN=rpx_$(openssl rand -hex 32)"
+            # Password of the Purchase Request demo users (read by setup.sh and the browser tests).
+            echo "DEMO_PASSWORD=$(openssl rand -hex 16)"
           } > .env
       - name: Build and start the stack
         run: docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build --wait --wait-timeout 300 postgres server web
@@ -260,6 +265,42 @@ jobs:
           for secret in "$RUSTAPEX_BOOTSTRAP_API_TOKEN" "$admin_token" "$budi_pw"; do
             if grep -qF -- "${secret#rpx_}" <<<"$all_logs"; then echo "::error::a secret leaked to the logs"; exit 1; fi
           done
+      - name: Purchase Request demo (E04-014; twice, to prove it can run again)
+        run: |
+          set -euo pipefail
+          set -a; source .env; set +a
+          examples/purchase-request/setup.sh
+          examples/purchase-request/setup.sh | tee demo2.log
+          grep -q "andi exists" demo2.log
+          rows=$(docker compose -f deploy/compose/compose.yaml --env-file .env exec -T postgres \
+            psql -U rustapex -d rustapex -tAc "select count(*) from purchase_requests")
+          test "$rows" = 40 || { echo "::error::expected 40 demo rows, found $rows"; exit 1; }
+          # The setup token is revoked; only the bootstrap token stays active.
+          active=$(docker compose -f deploy/compose/compose.yaml --env-file .env exec -T postgres \
+            psql -U rustapex -d rustapex -tAc "select count(*) from api_tokens where name = 'purchase-request-setup' and revoked_at is null")
+          test "$active" = 0 || { echo "::error::setup token left active"; exit 1; }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - name: Browser end-to-end tests (E01-009)
+        working-directory: tests/e2e
+        run: |
+          set -a; source ../../.env; set +a
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Logs
         if: always()
         run: docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color

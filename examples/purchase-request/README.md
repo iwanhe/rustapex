@@ -1,0 +1,61 @@
+# Purchase Request — Phase 1 reference application
+
+The Phase 1 acceptance demo (E04-014): a small but real business application built only from
+metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
+
+| Capability | Where |
+| --- | --- |
+| Sign-in, sessions, CSRF, sign-out | every page (`security.authentication: true`) |
+| Application roles and page/button authorization | `APP_USER`, `APPROVER`, `FINANCE` |
+| Navigation that only shows what the viewer may open | `navigation` |
+| Interactive report: paging (25 rows), sorting, search, row links | page `request_list` |
+| Form bound to a table: create, update, delete, audit | page `request_form` |
+| Server-side validation, required items, format mask | `validations`, `required`, `format_mask` |
+| Table list of values (values outside the list are refused) | item `department` |
+
+## Run it
+
+On the Docker Compose stack (see `docs/DEPLOYMENT.md`), with `RUSTAPEX_DB_PRIMARY` in `.env`
+pointing at the stack's database:
+
+```bash
+docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build --wait
+DEMO_PASSWORD='choose-a-long-password' examples/purchase-request/setup.sh
+```
+
+`setup.sh` creates the tables and 40 sample requests, imports and publishes the application,
+creates the users `andi`, `rina` and `fajar` with `DEMO_PASSWORD` (at least 12 characters, and it
+must not contain a user name) and assigns their roles. It is safe to run again.
+
+Open <http://localhost:3000/apps/purchase-request>.
+
+## Walkthrough
+
+1. Sign in as **andi** (`APP_USER`). The report lists 40 requests, newest first, 25 per page.
+   Sort by a column, search for `server rack`, page to the second page.
+2. Press **New Request**. Leave the description empty and enter `-5` as amount, then **Save**: each
+   item shows its error and nothing is stored. Pick a department, fix the values, **Save**: the
+   request gets the next number (`PR-00041`) and you are back on the report.
+3. Open the new request with its row link, change the amount, **Save**. Then **Delete** it.
+   Each change is in `audit_logs` with `andi` as actor.
+4. Sign out, sign in as **rina** (`APPROVER`). The report is there, but without the **New Request**
+   button, the **New Request** menu entry and the row links. Opening
+   `/apps/purchase-request/requests/edit` directly answers **403** and is audited as
+   `access_denied`; so is a direct API call to the submit endpoint.
+5. Sign out: the old session cookie no longer works.
+
+The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
+and in the browser (`tests/e2e`).
+
+## What it does not show yet
+
+These are known Phase 1 limits, not configuration you can switch on:
+
+- **Dynamic actions** (Phase 3). The earlier draft of this demo set a hidden "finance approval"
+  flag from the amount with a dynamic action; it was removed because the runtime has no dynamic
+  actions and refuses changes to hidden items.
+- **Approval workflow and row ownership.** `status` is display-only and stays `DRAFT`; any
+  `APP_USER` may edit any request.
+- **Optimistic locking.** The last save wins when two people edit the same request.
+- **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
+- **Cascading or SQL-query lists of values.** `department` is a plain table LOV.

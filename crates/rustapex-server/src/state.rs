@@ -5,6 +5,7 @@ use rustapex_db_postgres::PostgresAdapter;
 use sqlx::PgPool;
 
 use crate::datasources::{DatasourceRegistry, EnvSecrets, SecretResolver};
+use crate::metadata_cache::{self, MetadataCache};
 use crate::security::{LoginThrottle, RateLimiter, SecurityConfig};
 
 /// Shared, cheaply clonable application state.
@@ -17,6 +18,7 @@ pub struct AppState {
 struct Inner {
     db: PostgresAdapter,
     datasources: DatasourceRegistry,
+    metadata: Arc<MetadataCache>,
     users: UserStore,
     roles: RoleStore,
     tokens: ApiTokenStore,
@@ -33,9 +35,18 @@ pub struct AppStateBuilder {
     secrets: Arc<dyn SecretResolver>,
     session_config: SessionConfig,
     security: SecurityConfig,
+    metadata_cache_ttl: std::time::Duration,
 }
 
 impl AppStateBuilder {
+    /// How long a cached published definition is trusted without checking the database
+    /// (E04-010; default 5 s, `Duration::ZERO` disables the cache).
+    #[must_use]
+    pub fn metadata_cache_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.metadata_cache_ttl = ttl;
+        self
+    }
+
     /// Trusted proxies, allowed origins, rate limits and sign-in throttling.
     #[must_use]
     pub fn security(mut self, config: SecurityConfig) -> Self {
@@ -62,6 +73,7 @@ impl AppStateBuilder {
             inner: Arc::new(Inner {
                 db: PostgresAdapter::new(self.pool.clone()),
                 datasources: DatasourceRegistry::new(self.secrets),
+                metadata: Arc::new(MetadataCache::new(self.metadata_cache_ttl)),
                 users: UserStore::new(self.pool.clone()),
                 roles: RoleStore::new(self.pool.clone()),
                 tokens: ApiTokenStore::new(self.pool.clone()),
@@ -82,6 +94,7 @@ impl AppState {
             secrets: Arc::new(EnvSecrets),
             session_config: SessionConfig::default(),
             security: SecurityConfig::default(),
+            metadata_cache_ttl: metadata_cache::DEFAULT_TTL,
         }
     }
 
@@ -99,6 +112,19 @@ impl AppState {
 
     pub(crate) fn datasources(&self) -> &DatasourceRegistry {
         &self.inner.datasources
+    }
+
+    /// The runtime metadata cache (E04-010).
+    #[must_use]
+    pub fn metadata_cache(&self) -> &MetadataCache {
+        &self.inner.metadata
+    }
+
+    /// Starts listening for metadata changes made by other replicas (`pg_notify`), so their
+    /// publishes reach this replica's cache at once. [`crate::serve`] does this; embedders
+    /// that run several replicas should too. The task ends when the pool closes.
+    pub fn spawn_metadata_listener(&self) -> tokio::task::JoinHandle<()> {
+        metadata_cache::spawn_listener(self.pool().clone(), self.inner.metadata.clone())
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

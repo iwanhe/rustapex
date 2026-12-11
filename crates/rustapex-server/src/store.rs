@@ -142,26 +142,49 @@ pub async fn get_version(
     row.map(VersionRow::into_record).transpose()
 }
 
-/// The definition the runtime serves for `slug`, if the application is live.
+/// The definition the runtime serves for `slug`, if the application is live, with the
+/// application's id.
 pub async fn published_definition(
     pool: &PgPool,
     workspace: Uuid,
     slug: &str,
-) -> ApiResult<Option<VersionRecord>> {
+) -> ApiResult<Option<(Uuid, VersionRecord)>> {
     let sql = sqlx::AssertSqlSafe(format!(
-        "select {VERSION_COLUMNS}, v.definition
+        "select a.id as application_id, {VERSION_COLUMNS}, v.definition
            from applications a
            join application_versions v on v.id = a.published_version_id
           where a.workspace_id = $1
             and a.slug = $2
             and a.status = 'published'"
     ));
-    let row: Option<VersionRow> = sqlx::query_as(sql)
+    let row: Option<PublishedRow> = sqlx::query_as(sql)
         .bind(workspace)
         .bind(slug)
         .fetch_optional(pool)
         .await?;
-    row.map(VersionRow::into_record).transpose()
+    row.map(|r| Ok((r.application_id, r.version.into_record()?)))
+        .transpose()
+}
+
+/// What identifies the live version of `slug` (application id, revision, checksum), without
+/// the definition: a cheap check that a cached definition is still current (E04-010).
+pub async fn published_head(
+    pool: &PgPool,
+    workspace: Uuid,
+    slug: &str,
+) -> ApiResult<Option<(Uuid, i32, String)>> {
+    Ok(sqlx::query_as(
+        "select a.id, v.revision, v.checksum
+           from applications a
+           join application_versions v on v.id = a.published_version_id
+          where a.workspace_id = $1
+            and a.slug = $2
+            and a.status = 'published'",
+    )
+    .bind(workspace)
+    .bind(slug)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Creates an application with revision 1 as its draft.
@@ -386,6 +409,7 @@ pub async fn publish(
         Some(json!({ "revision": revision, "checksum": info.checksum, "version": info.version })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(info)
 }
@@ -431,6 +455,7 @@ pub async fn rollback(
         Some(json!({ "revision": revision, "checksum": info.checksum })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(info)
 }
@@ -464,11 +489,19 @@ pub async fn archive(
         Some(json!({ "status": "archived" })),
     )
     .await?;
+    crate::metadata_cache::notify_changed(&mut tx, workspace, slug).await?;
     tx.commit().await?;
     Ok(())
 }
 
 // --- helpers ---------------------------------------------------------------------------
+
+#[derive(sqlx::FromRow)]
+struct PublishedRow {
+    application_id: Uuid,
+    #[sqlx(flatten)]
+    version: VersionRow,
+}
 
 #[derive(sqlx::FromRow)]
 struct VersionRow {

@@ -23,7 +23,8 @@ schema-validated metadata**; a single Rust runtime serves any number of them.
 | Next.js runtime UI rendering pages from metadata via an allowlisted component registry | `apps/web` → `/apps/{slug}` |
 | Read-only Builder dashboard (applications, version history), behind sign-in | `apps/web` → `/builder` |
 | Users, sessions, CSRF, rate limits; platform and application roles; personal API tokens | `rustapex user …`, `rustapex token …`, [`docs/SECURITY.md`](docs/SECURITY.md) |
-| `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test | [`deploy/`](deploy), [`.github/workflows`](.github/workflows) |
+| Purchase Request reference application: report, form, table LOV, validation, roles, audit | [`examples/purchase-request`](examples/purchase-request/README.md) |
+| `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test and Playwright browser tests | [`deploy/`](deploy), [`.github/workflows`](.github/workflows), [`tests/e2e`](tests/e2e) |
 
 ## Quick start (Docker)
 
@@ -65,6 +66,7 @@ See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for tests, conventions and the 
 ```text
 rustapex server [--migrate]                 run the HTTP server
 rustapex db migrate                         apply platform migrations
+rustapex init <dir> [--slug s] [--name n]   scaffold an application project (app.yaml, Compose, CI)
 rustapex app validate <files…>              validate metadata offline (exit 1 on errors)
 rustapex app import <file> [--publish]      create or update an application (idempotent)
 rustapex app export <slug> [-o file]        export published (or latest draft) metadata

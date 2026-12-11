@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Runtime metadata cache (E04-010, #14, ADR-0016): published definitions are cached per server
+  process; publish, rollback and archive notify every replica through `pg_notify`, entries older
+  than `RUSTAPEX_METADATA_CACHE_TTL_MS` (default 5000) are revalidated against the published
+  checksum. A cached page request needs no metadata query (benchmark: 51 → 2 statements for 50
+  requests).
+- `rustapex init <dir>` scaffolds an application project: `app.yaml`, Compose file, `.env.example`,
+  README and a GitHub Actions workflow that validates the metadata (E10-001, #28).
+- Purchase Request reference application (E04-014, #102, Phase 1 acceptance):
+  `examples/purchase-request/{schema.sql,setup.sh,README.md}` with 40 demo requests, three roles
+  and demo users; API acceptance test `tests/purchase_request.rs`.
+- Browser end-to-end tests with Playwright in `tests/e2e` (sign-in/out, report paging/sorting/search,
+  create/update/delete with validation, role-based 403), run in the compose CI job with traces and
+  screenshots uploaded on failure (E01-009, #29).
+
 - Metadata schema 1.1: report regions can read from a query source, either SQL text
   (`type: sql`, PostgreSQL dialect) or the database-neutral `query_builder`. SQL is parsed and
   refused unless it is a single safe query; `:P{n}_{ITEM}` binds must name an item on the page;
@@ -116,6 +130,10 @@ All notable changes to this project are documented here. The format follows
   show it too.
 
 ### Changed
+
+- `examples/purchase-request/app.yaml` 1.1.0: reads the real `purchase_requests` and `departments`
+  tables, department is a table LOV, roles `APP_USER`/`APPROVER`/`FINANCE`. The hidden
+  finance-approval items and their dynamic action were removed: dynamic actions arrive in Phase 3.
 
 - Applications with `security.authentication: true` are now served to signed-in users (previously
   always 401); role-guarded objects are evaluated against the user's application roles.
