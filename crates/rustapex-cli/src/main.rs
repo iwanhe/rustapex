@@ -1,6 +1,7 @@
 //! `rustapex` — one binary for the server, migrations and metadata tooling.
 
 mod client;
+mod init;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -27,6 +28,18 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Create a metadata repository: app.yaml, .env.example, compose.yaml, README, CI workflow.
+    /// Never overwrites existing files.
+    Init {
+        /// Directory to create the project in (created if missing).
+        dir: PathBuf,
+        /// Application slug (default: derived from the directory name).
+        #[arg(long)]
+        slug: Option<String>,
+        /// Application display name (default: derived from the slug).
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Run the HTTP server (platform API, runtime API, probes).
     Server(ServerArgs),
     /// Platform database operations.
@@ -104,6 +117,11 @@ struct ServerArgs {
     /// Burst size per client IP.
     #[arg(long, env = "RUSTAPEX_RATE_LIMIT_BURST", default_value_t = 100)]
     rate_limit_burst: u32,
+    /// Milliseconds a replica trusts a cached published definition without checking the
+    /// database (0 disables the cache). Publishes reach every replica at once through
+    /// PostgreSQL notifications; this is the bound when a notification is lost.
+    #[arg(long, env = "RUSTAPEX_METADATA_CACHE_TTL_MS", default_value_t = 5000)]
+    metadata_cache_ttl_ms: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -379,6 +397,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     },
                     ..Default::default()
                 },
+                metadata_cache_ttl: std::time::Duration::from_millis(args.metadata_cache_ttl_ms),
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -387,6 +406,19 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let pool = rustapex_db_postgres::connect(&database_url, &Default::default()).await?;
             rustapex_db_postgres::migrate(&pool).await?;
             println!("platform migrations are up to date");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Init { dir, slug, name } => {
+            let options = init::InitOptions { dir, slug, name };
+            let written = init::run(&options)?;
+            println!("✔ created a RustAPEX project in {}", options.dir.display());
+            for file in written {
+                println!("    {}", file.display());
+            }
+            println!(
+                "next: cd {} && rustapex app validate app.yaml (see README.md)",
+                options.dir.display()
+            );
             Ok(ExitCode::SUCCESS)
         }
         Command::Schema => {

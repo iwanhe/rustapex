@@ -1,0 +1,40 @@
+# {{name}} — RustAPEX application metadata.
+#
+# Validate:  rustapex app validate app.yaml
+# Deploy:    rustapex app import app.yaml --publish   (needs RUSTAPEX_URL and RUSTAPEX_TOKEN)
+#
+# The JSON Schema for editor completion: `rustapex schema > application.schema.json`.
+# Reference: https://github.com/iwanhe/rustapex/blob/main/docs/METADATA-SCHEMA.md
+schema_version: "1.0"
+application:
+  id: {{app_id}}
+  name: {{name_yaml}}
+  slug: {{slug}}
+  version: 0.1.0
+  home_page: home
+  settings:
+    timezone: UTC
+    locale: en-US
+  security:
+    # Every page needs a signed-in user; roles below are assigned with `rustapex app assign`.
+    authentication: true
+    roles: [APP_USER]
+  navigation:
+    type: side_menu
+    items:
+      - label: Home
+        page: home
+pages:
+  - id: home
+    page_number: 1
+    name: Home
+    path: /
+    authorization:
+      roles: [APP_USER]
+    regions:
+      - id: welcome
+        type: region
+        title: {{title_yaml}}
+        text: >-
+          This page is rendered from app.yaml. Add a datasource, a report and a form to work
+          with your own tables (see examples/purchase-request in the RustAPEX repository).

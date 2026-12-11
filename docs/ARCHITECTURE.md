@@ -109,7 +109,10 @@ Web  ─► Rust GET …/page/state (form binding, table LOV entries) and …/re
 Web  ─► PageRenderer → componentRegistry[region.type] → React (text always escaped)
 ```
 
-A per-revision metadata cache (the checksum is the cache key) is still to come.
+Published definitions are cached in each server process ([ADR-0016](adr/0016-runtime-metadata-cache.md)):
+publish, rollback and archive notify every replica through `pg_notify`, and an entry older than
+`RUSTAPEX_METADATA_CACHE_TTL_MS` is revalidated against the published checksum. Sessions and roles
+are still read per request.
 
 ## Data engine (`rustapex-data`)
 

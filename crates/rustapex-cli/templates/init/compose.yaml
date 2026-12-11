@@ -1,0 +1,83 @@
+# {{name}} on RustAPEX: PostgreSQL + runtime server + web app, and a one-shot `seed` that
+# imports and publishes app.yaml.
+#
+#   cp .env.example .env            # then fill in the secrets
+#   docker compose up -d --wait
+#   docker compose run --rm seed    # after every change to app.yaml
+#
+# Ports are bound to 127.0.0.1. Put a TLS-terminating reverse proxy in front for anything
+# beyond a laptop.
+
+name: {{slug}}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rustapex
+      POSTGRES_USER: rustapex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rustapex -d rustapex"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    image: ${RUSTAPEX_IMAGE:-rustapex/runtime:dev}
+    restart: unless-stopped
+    command: ["server", "--migrate"]
+    environment:
+      DATABASE_URL: postgres://rustapex:${POSTGRES_PASSWORD}@postgres:5432/rustapex
+      RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME: ${RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD: ${RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD:-}
+      RUSTAPEX_BOOTSTRAP_API_TOKEN: ${RUSTAPEX_BOOTSTRAP_API_TOKEN:?set RUSTAPEX_BOOTSTRAP_API_TOKEN in .env}
+      # Only the web app may tell the server who the browser is (X-Forwarded-For).
+      RUSTAPEX_TRUSTED_PROXIES: 172.31.251.10
+      RUSTAPEX_DB_PRIMARY: ${RUSTAPEX_DB_PRIMARY:-}
+    ports:
+      - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    image: ${RUSTAPEX_WEB_IMAGE:-rustapex/web:dev}
+    restart: unless-stopped
+    environment:
+      RUSTAPEX_API_URL: http://server:8080
+    networks:
+      default:
+        ipv4_address: 172.31.251.10
+    ports:
+      - "127.0.0.1:${RUSTAPEX_WEB_PORT:-3000}:3000"
+    depends_on:
+      server:
+        condition: service_healthy
+
+  # Imports app.yaml and publishes it. Idempotent: an unchanged file is left alone.
+  seed:
+    image: ${RUSTAPEX_IMAGE:-rustapex/runtime:dev}
+    profiles: [tools]
+    restart: "no"
+    command: ["app", "import", "/work/app.yaml", "--publish"]
+    environment:
+      RUSTAPEX_URL: http://server:8080
+      RUSTAPEX_TOKEN: ${RUSTAPEX_BOOTSTRAP_API_TOKEN}
+    volumes:
+      - ./app.yaml:/work/app.yaml:ro
+    depends_on:
+      server:
+        condition: service_healthy
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.251.0/24
+
+volumes:
+  pgdata:

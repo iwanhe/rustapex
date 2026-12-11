@@ -1,0 +1,39 @@
+import { expect, type Page } from "@playwright/test";
+
+export const APP = "/apps/purchase-request";
+export const REPORT = `${APP}/requests`;
+export const FORM = `${APP}/requests/edit`;
+/** The server API (for direct calls that bypass the web app). */
+export const API = process.env.E2E_API_URL ?? "http://127.0.0.1:8080/api/v1";
+
+/** Password of the demo users andi, rina and fajar (the one given to setup.sh). */
+export function demoPassword(): string {
+  const password = process.env.DEMO_PASSWORD;
+  if (!password) throw new Error("Set DEMO_PASSWORD to the password given to setup.sh");
+  return password;
+}
+
+/** Signs in through the sign-in page and waits for the page behind it. */
+export async function signIn(page: Page, username: string, next: string = REPORT): Promise<void> {
+  await page.goto(`/login?${new URLSearchParams({ next }).toString()}`);
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(demoPassword());
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByTestId("signed-in-user")).toHaveText(username);
+}
+
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+}
+
+/** The text of the report's row counter, e.g. "Rows 1–25 of 40". */
+export function rowCounter(page: Page) {
+  return page.getByRole("navigation", { name: "Purchase Requests pages" }).getByText(/^Rows /);
+}
+
+export async function search(page: Page, text: string): Promise<void> {
+  await page.getByRole("searchbox", { name: "Search Purchase Requests" }).fill(text);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`request_report_q=`));
+}

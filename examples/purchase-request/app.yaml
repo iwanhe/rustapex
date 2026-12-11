@@ -1,12 +1,15 @@
-# Purchase Request — the "first killer feature" reference application.
-# In WP-00 this file exercises the metadata schema (forms, reports, LOVs, validations,
-# dynamic actions, authorization). Data binding and CRUD arrive in Phase 1.
+# Purchase Request — the Phase 1 reference application (E04-014, definition of done for 0.2.0).
+#
+# Uses every Phase 1 runtime capability: sign-in and application roles, role-guarded pages,
+# navigation and buttons, a report with paging, sorting, search and row links, a form bound to a
+# table with validations, a format mask and a table LOV, create / update / delete with audit.
+# Data model: schema.sql. Walkthrough: README.md.
 schema_version: "1.0"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.0.0
+  version: 1.1.0
   home_page: request_list
   settings:
     theme: default
@@ -20,6 +23,7 @@ application:
     items:
       - label: Requests
         page: request_list
+      # Shown only to roles that may open the form page.
       - label: New Request
         page: request_form
 datasources:
@@ -42,12 +46,15 @@ pages:
           datasource: primary
           table: purchase_requests
           primary_key: id
-          columns: [request_number, request_date, department, amount, status]
+          columns: [request_number, request_date, department, description, amount, status]
           order_by:
             - column: request_date
               direction: desc
+            - column: request_number
+              direction: desc
           page_size: 25
-        # Each row opens its request in the form page (`?key=<id>`).
+        # Each row opens its request in the form page (`?key=<id>`); viewers who may not open
+        # that page get no link.
         row_link:
           page: request_form
           label: Open
@@ -57,6 +64,8 @@ pages:
             action: navigate
             target_page: request_form
             style: primary
+            authorization:
+              roles: [APP_USER]
 
   - id: request_form
     page_number: 10
@@ -75,7 +84,6 @@ pages:
           datasource: primary
           table: purchase_requests
           primary_key: id
-          columns: [request_number, request_date, department, amount, finance_approval, approval_level]
         items:
           - name: request_number
             type: display_only
@@ -88,37 +96,45 @@ pages:
             source: request_date
             required: true
           - name: department
-            type: select
+            type: lov
             label: Department
             source: department
             required: true
+            # Loaded from a table; a value that is not in it is refused on the server.
             lov:
-              static:
-                - { value: FIN, label: Finance }
-                - { value: IT, label: Information Technology }
-                - { value: OPS, label: Operations }
+              datasource: primary
+              table: departments
+              value_column: code
+              label_column: name
+          - name: description
+            type: text
+            label: Description
+            source: description
+            required: true
           - name: amount
             type: number
             label: Amount (IDR)
             source: amount
             required: true
             format_mask: "999G999G999G990"
-          - name: finance_approval
-            type: checkbox
-            label: Requires Finance Approval
-            source: finance_approval
-            hidden: true
-          - name: approval_level
-            type: hidden
-            source: approval_level
+          - name: status
+            type: display_only
+            label: Status
+            source: status
+            read_only: true
         buttons:
           - name: SAVE
             label: Save
             action: save
             style: primary
-          - name: SUBMIT
-            label: Submit for Approval
-            action: submit
+            target_page: request_list
+          - name: DELETE
+            label: Delete
+            action: delete
+            style: danger
+            target_page: request_list
+            authorization:
+              roles: [APP_USER]
           - name: CANCEL
             action: navigate
             target_page: request_list
@@ -128,19 +144,8 @@ pages:
         item: amount
         value: 0
         message: Amount must be greater than zero.
-      - id: department_required
-        type: required
-        item: department
-    actions:
-      - id: finance_threshold
-        event: change
-        target: amount
-        condition:
-          operator: greater_than
-          value: 10000000
-        execute:
-          - type: show
-            target: finance_approval
-          - type: set_value
-            target: approval_level
-            value: FINANCE
+      - id: description_length
+        type: max_length
+        item: description
+        value: 200
+        message: Description must be at most 200 characters.

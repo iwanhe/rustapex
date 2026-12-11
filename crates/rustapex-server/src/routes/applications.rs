@@ -144,6 +144,9 @@ async fn publish(
         })?;
     verify_catalog(&state, &draft.definition).await?;
     let version = store::publish(state.pool(), ws, &slug, &draft.info.checksum, &ctx).await?;
+    // Other replicas hear about it through `pg_notify` (sent on commit); this one drops its
+    // entry now, so the next request here sees the new revision (E04-010).
+    state.metadata_cache().invalidate(ws, &slug);
     tracing::info!(%slug, revision = version.revision, "application published");
     Ok(Json(json!({ "slug": slug, "version": version })))
 }
@@ -166,6 +169,7 @@ async fn rollback(
         verify_catalog(&state, &target.definition).await?;
     }
     let version = store::rollback(state.pool(), ws, &slug, req.revision, &ctx).await?;
+    state.metadata_cache().invalidate(ws, &slug);
     tracing::info!(%slug, revision = version.revision, "application rolled back");
     Ok(Json(json!({ "slug": slug, "version": version })))
 }
@@ -177,6 +181,7 @@ async fn archive(
 ) -> ApiResult<StatusCode> {
     let ws = store::default_workspace(state.pool()).await?;
     store::archive(state.pool(), ws, &slug, &ctx).await?;
+    state.metadata_cache().invalidate(ws, &slug);
     Ok(StatusCode::NO_CONTENT)
 }
 

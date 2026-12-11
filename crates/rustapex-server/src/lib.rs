@@ -15,6 +15,7 @@ mod config;
 mod data_audit;
 mod datasources;
 mod error;
+mod metadata_cache;
 mod page_state;
 mod routes;
 pub mod security;
@@ -34,6 +35,7 @@ use tower_http::trace::TraceLayer;
 pub use config::{BootstrapAdmin, LogFormat, ServerConfig};
 pub use data_audit::PlatformAuditSink;
 pub use datasources::{EnvSecrets, SecretResolver, StaticSecrets};
+pub use metadata_cache::{CacheStats, MetadataCache};
 pub use state::{AppState, AppStateBuilder};
 
 /// Maximum accepted request body (metadata documents included).
@@ -138,7 +140,15 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
 
     let state = AppState::builder(pool)
         .security(config.security.clone())
+        .metadata_cache_ttl(config.metadata_cache_ttl)
         .build();
+    if !config.metadata_cache_ttl.is_zero() {
+        state.spawn_metadata_listener();
+    }
+    tracing::info!(
+        ttl_ms = config.metadata_cache_ttl.as_millis() as u64,
+        "runtime metadata cache configured"
+    );
     match state
         .sessions()
         .purge_expired(std::time::Duration::from_secs(7 * 24 * 3600))

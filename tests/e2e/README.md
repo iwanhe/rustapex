@@ -1,0 +1,33 @@
+# Browser end-to-end tests (E01-009)
+
+Playwright tests that drive the web app in Chromium against a running stack with the
+Purchase Request demo set up. CI runs them in the compose job after the smoke test.
+
+```bash
+# 1. the stack (see docs/DEPLOYMENT.md) and the demo
+docker compose -f deploy/compose/compose.yaml --env-file .env up -d --build --wait
+DEMO_PASSWORD='choose-a-long-password' examples/purchase-request/setup.sh
+# 2. the tests
+cd tests/e2e
+npm ci
+npx playwright install --with-deps chromium
+DEMO_PASSWORD='choose-a-long-password' npx playwright test
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DEMO_PASSWORD` | (required) | password of the demo users `andi`, `rina`, `fajar` |
+| `E2E_BASE_URL` | `http://localhost:3000` | the web app (keep `localhost`: the session cookie is `Secure`) |
+| `E2E_API_URL` | `http://127.0.0.1:8080/api/v1` | the server API, for direct calls |
+
+The specs change the demo data, so they run one at a time in file order, and the request
+lifecycle test removes what it creates. Run them against a fresh demo (`docker compose down -v`
+first) when a run was interrupted. On failure CI uploads the HTML report with traces and
+screenshots as the `playwright-report` artifact.
+
+| Spec | Covers |
+| --- | --- |
+| `01-sign-in` | redirect to sign-in, wrong password, sign-in, sign-out kills the session |
+| `02-report` | paging, sorting, search on the interactive report |
+| `03-request-lifecycle` | create with validation errors, update, delete (with confirmation) |
+| `04-roles` | `APPROVER` and `FINANCE`: no create/edit links, 403 page, 403 from the API |

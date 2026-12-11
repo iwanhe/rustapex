@@ -32,6 +32,7 @@
 //! exist answer 404. Role names in metadata are not secret, so 403 is not disguised as 404.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -44,8 +45,8 @@ use serde_json::{Value, json};
 
 use crate::authz::allows;
 use crate::error::{ApiError, ApiResult};
+use crate::metadata_cache::PublishedApp;
 use crate::state::AppState;
-use crate::store::{self, VersionRecord};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -294,17 +295,20 @@ impl Viewer {
     }
 }
 
-/// The published version and the viewer (with their roles in this application).
+/// The published version (from the metadata cache, E04-010) and the viewer (with their roles
+/// in this application).
 pub(super) async fn load(
     state: &AppState,
     slug: &str,
     headers: &HeaderMap,
-) -> ApiResult<(VersionRecord, Viewer)> {
-    let ws = store::default_workspace(state.pool()).await?;
-    let record = store::published_definition(state.pool(), ws, slug)
+) -> ApiResult<(Arc<PublishedApp>, Viewer)> {
+    let app = state
+        .metadata_cache()
+        .published(state.pool(), slug)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("application `{slug}` is not published")))?;
-    let requires_auth = record
+    let requires_auth = app
+        .record
         .definition
         .application
         .security
@@ -318,26 +322,26 @@ pub(super) async fn load(
                 "sign in to open application `{slug}`"
             )));
         }
-        return Ok((record, Viewer::default()));
+        return Ok((app, Viewer::default()));
     };
-    let app_id = store::application_id(state.pool(), ws, slug).await?;
     let roles = state
         .roles()
-        .application_roles(user.id, app_id)
+        .application_roles(user.id, app.application_id)
         .await
         .map_err(super::auth::auth_error)?;
+    let identity = Identity {
+        user_id: user.id,
+        username: user.username,
+        session_id: session.id,
+        workspace_id: app.workspace_id,
+        application_id: app.application_id,
+    };
     Ok((
-        record,
+        app,
         Viewer {
             signed_in: true,
             roles,
-            identity: Some(Identity {
-                user_id: user.id,
-                username: user.username,
-                session_id: session.id,
-                workspace_id: ws,
-                application_id: app_id,
-            }),
+            identity: Some(identity),
         },
     ))
 }
