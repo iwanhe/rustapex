@@ -10,7 +10,7 @@ test("anonymous visitors are sent to sign-in and back", async ({ page }) => {
   // A wrong password is refused without saying which part was wrong.
   await submitSignIn(page, "andi", `${demoPassword()}-wrong`);
   await expect(page).toHaveURL(/\/login\?error=/);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Invalid username or password." })).toBeVisible();
 
   await submitSignIn(page, "andi", demoPassword());
   await expect(page).toHaveURL(REPORT);
