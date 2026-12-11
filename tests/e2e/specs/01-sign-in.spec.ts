@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { API, REPORT, demoPassword, signIn, signOut } from "./support";
+import { API, REPORT, demoPassword, signIn, signOut, submitSignIn } from "./support";
 
 test("anonymous visitors are sent to sign-in and back", async ({ page }) => {
   await page.goto(REPORT);
@@ -8,15 +8,11 @@ test("anonymous visitors are sent to sign-in and back", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   // A wrong password is refused without saying which part was wrong.
-  await page.getByLabel("Username").fill("andi");
-  await page.getByLabel("Password").fill(`${demoPassword()}-wrong`);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await submitSignIn(page, "andi", `${demoPassword()}-wrong`);
+  await expect(page).toHaveURL(/\/login\?error=/);
   await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page).toHaveURL(/\/login/);
 
-  await page.getByLabel("Username").fill("andi");
-  await page.getByLabel("Password").fill(demoPassword());
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await submitSignIn(page, "andi", demoPassword());
   await expect(page).toHaveURL(REPORT);
   await expect(page.getByRole("heading", { name: "Purchase Requests", level: 1 })).toBeVisible();
 });

@@ -13,12 +13,26 @@ export function demoPassword(): string {
   return password;
 }
 
+/**
+ * Fills and sends the sign-in form on the current page. The form streams in after the page
+ * shell (a Suspense boundary), so wait until the final form, the one carrying `next`, is the
+ * only one in the document before typing.
+ */
+export async function submitSignIn(page: Page, username: string, password: string, next: string = REPORT): Promise<void> {
+  await expect(page.locator('input[name="username"]')).toHaveCount(1);
+  await expect(page.locator('input[name="next"]')).toHaveValue(next);
+  const username_ = page.getByLabel("Username");
+  const password_ = page.getByLabel("Password");
+  await username_.fill(username);
+  await password_.fill(password);
+  await expect(username_).toHaveValue(username);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
 /** Signs in through the sign-in page and waits for the page behind it. */
 export async function signIn(page: Page, username: string, next: string = REPORT): Promise<void> {
   await page.goto(`/login?${new URLSearchParams({ next }).toString()}`);
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Password").fill(demoPassword());
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await submitSignIn(page, username, demoPassword(), next);
   await expect(page.getByTestId("signed-in-user")).toHaveText(username);
 }
 

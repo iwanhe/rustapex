@@ -7,7 +7,8 @@ test("a requester creates, edits and deletes a purchase request", async ({ page 
   await signIn(page, "andi");
 
   // Create: from the report's button to an empty form.
-  await page.getByRole("link", { name: "New Request" }).click();
+  // (The menu has a "New Request" entry too; use the report's button.)
+  await page.getByRole("region", { name: "Purchase Requests" }).getByRole("link", { name: "New Request" }).click();
   await expect(page).toHaveURL(FORM);
   const form = page.getByRole("form", { name: "Request Header" });
   const save = form.getByRole("button", { name: "Save" });
