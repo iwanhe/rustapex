@@ -7,10 +7,10 @@ RustAPEX is a low-code / high-productivity platform inspired by Oracle APEX, red
 modern, open, database-agnostic and AI-ready architecture. Applications are **versioned,
 schema-validated metadata**; a single Rust runtime serves any number of them.
 
-> **Status: `0.0.1` — WP-00 Project Foundation.** The metadata engine, platform database,
-> versioned publish/rollback lifecycle, runtime API and metadata-driven rendering work end to end.
-> Forms and reports render their structure; data binding, CRUD and sign-in arrive in the
-> [Runtime MVP](ROADMAP.md). Not for production use yet.
+> **Status: `0.2.0` — Runtime MVP (Phase 1).** Sign-in, roles, forms and reports with real
+> PostgreSQL data, validation, table LOVs, CRUD with audit and a runtime metadata cache work end to
+> end; the Purchase Request reference application runs from metadata alone. The visual Builder is
+> next ([Phase 2](ROADMAP.md)). Not for production use yet.
 
 ## What works today
 

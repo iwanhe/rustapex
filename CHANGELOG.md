@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-11 — Runtime MVP (Phase 1)
+
 ### Added
 
 - Runtime metadata cache (E04-010, #14, ADR-0016): published definitions are cached per server
@@ -155,6 +157,8 @@ All notable changes to this project are documented here. The format follows
   (`422`, validation `lov`); previously any value the column accepted was saved.
 - Runtime documents for a missing app or page now answer 404, and protected apps 401 for anonymous
   visitors (previously 200 with an in-page message or a redirect from inside the stream).
+- Rust toolchain 1.100 (`rust-toolchain.toml`, server Dockerfile); unused `subtle` workspace
+  dependency removed. Workspace and web package version 0.2.0.
 
 ### Removed
 
@@ -201,3 +205,6 @@ All notable changes to this project are documented here. The format follows
 - GitHub Actions CI with an end-to-end Docker Compose smoke test; cargo-deny; Dependabot.
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
+
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.2.0

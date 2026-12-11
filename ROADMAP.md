@@ -7,8 +7,8 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | Release | Meaning |
 |---|---|
 | 0.0.1 | Hello Application — WP-00 foundation ✅ |
-| 0.1.0 | Architecture prototype |
-| 0.2.0 | Runtime alpha (Phase 1) |
+| 0.1.0 | Architecture prototype (folded into 0.2.0) |
+| 0.2.0 | Runtime alpha (Phase 1) ✅ |
 | 0.3.0 | Builder alpha (Phase 2) |
 | 0.5.0 | Feature-complete MVP |
 | 0.8.0 | Beta |
@@ -39,7 +39,7 @@ no hardcoded application page, Docker Compose runs on a laptop/server, CI green.
 > the Builder HTTP Basic auth ([ADR-0009](docs/adr/0009-interim-admin-authentication.md)), replaced
 > in Phase 1 by sign-in, roles and personal API tokens ([ADR-0012](docs/adr/0012-rbac-and-personal-api-tokens.md)).
 
-## Phase 1 — Runtime MVP `0.2.0`
+## Phase 1 — Runtime MVP ✅ `0.2.0`
 
 Target: build and run basic metadata-driven applications with real data.
 
@@ -50,6 +50,15 @@ validations · metadata export/import · runtime metadata cache.
 
 Acceptance: user can create an application, define a page, create a form and a report from a table,
 the application runs dynamically, export/import works, CRUD authorization is verified.
+
+Delivered in 0.2.0 (milestone closed with 40 issues). The acceptance criteria are covered by the
+Purchase Request reference application (`examples/purchase-request`), its API acceptance test and
+the Playwright browser tests in CI. Carried forward:
+
+- dynamic actions (#49), approval workflow (#42–#48), row-level access (#55) and per-column report
+  filters (#50) are Phase 3; `save` and `submit` stay identical until the workflow engine exists;
+- optimistic locking, cascading and SQL-query LOVs and runtime execution of query sources
+  (ADR-0015) have their own follow-up issues.
 
 ## Phase 2 — Visual Builder MVP `0.3.0`
 
