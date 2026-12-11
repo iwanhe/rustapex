@@ -197,6 +197,13 @@ export interface Region {
   column?: number;
   source?: TableSource;
   authorization?: Authorization;
+  /**
+   * Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).
+   */
+  row_link?: {
+    page: Identifier;
+    label?: Label;
+  };
   items?: Item[];
   buttons?: Button[];
   /**

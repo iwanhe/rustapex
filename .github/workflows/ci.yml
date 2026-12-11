@@ -123,6 +123,7 @@ jobs:
           }
           status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           dc() { docker compose -f deploy/compose/compose.yaml --env-file .env "$@"; }
+          app_sql() { dc exec -T postgres psql -U rustapex -d rustapex -v ON_ERROR_STOP=1 "$@"; }
           api=http://127.0.0.1:8080/api/v1
           bearer=(-H "Authorization: Bearer $RUSTAPEX_BOOTSTRAP_API_TOKEN")
           expect '"ok"' http://127.0.0.1:8080/health
@@ -201,6 +202,48 @@ jobs:
           test "$record_audit" = "create:admin:true" || { echo "::error::unexpected record audit: $record_audit"; exit 1; }
           # The runtime UI renders the form bound to the new record.
           expect 'Smoke' -H "Cookie: $cookie" "http://127.0.0.1:3000/apps/form-demo?key=$(jq -r .key <<<"$result")"
+          # E06-008/009/012, E04-009: a table LOV, a report with a row link, real status codes.
+          app_sql -c "create table smoke_departments (id bigint primary key, name text not null);
+            insert into smoke_departments select g, 'Dept ' || lpad(g::text, 3, '0') from generate_series(1, 150) g;
+            create table smoke_orders (id bigint generated always as identity primary key, order_number text not null,
+              department_id bigint not null references smoke_departments(id));
+            insert into smoke_orders (order_number, department_id) select 'SO-' || lpad(g::text, 3, '0'), g from generate_series(1, 30) g"
+          shop_app='{"schema_version":"1.0","application":{"id":"app_shop","name":"Shop","slug":"shop","version":"0.1.0","security":{"authentication":true}},"datasources":{"primary":{"type":"postgres","connection_secret":"RUSTAPEX_DB_PRIMARY"}},"pages":[{"id":"orders","page_number":1,"name":"Orders","path":"/","regions":[{"id":"orders","type":"interactive_report","title":"Orders","source":{"datasource":"primary","table":"smoke_orders","primary_key":"id","columns":["order_number","department_id"],"order_by":[{"column":"order_number"}],"page_size":10},"row_link":{"page":"order_edit"}}]},{"id":"order_edit","page_number":2,"name":"Order","path":"/edit","regions":[{"id":"order_form","type":"form","source":{"datasource":"primary","table":"smoke_orders","primary_key":"id"},"items":[{"name":"order_number","type":"text","source":"order_number","required":true},{"name":"department_id","type":"lov","label":"Department","source":"department_id","required":true,"lov":{"datasource":"primary","table":"smoke_departments","value_column":"id","label_column":"name"}}],"buttons":[{"name":"SAVE","action":"save"},{"name":"DELETE","action":"delete","target_page":"orders"}]}]}]}'
+          test "$(status "${bearer[@]}" -H 'content-type: application/json' -d "$shop_app" $api/applications)" = 201
+          test "$(status "${bearer[@]}" -X POST $api/applications/shop/publish)" = 200
+          web=http://127.0.0.1:3000
+          # The report pages, sorts and searches through the web page, and links rows to the form.
+          expect 'Rows 1–10 of 30' -H "Cookie: $cookie" "$web/apps/shop"
+          expect 'SO-020' -H "Cookie: $cookie" "$web/apps/shop?orders_page=2"
+          expect 'SO-030' -H "Cookie: $cookie" "$web/apps/shop?orders_sort=-order_number"
+          expect 'Rows 1–1 of 1' -H "Cookie: $cookie" "$web/apps/shop?orders_q=so-017"
+          expect 'href="/apps/shop/edit?key=17"' -H "Cookie: $cookie" "$web/apps/shop?orders_q=so-017"
+          # The form creates, updates and deletes a record; values outside the LOV are refused.
+          shop=$api/runtime/apps/shop/page
+          send() { curl -sS -H "Cookie: $cookie" -H "x-csrf-token: $csrf" -H 'content-type: application/json' -d "$1" "$shop/submit"; }
+          expect '"Dept 100"' -H "Cookie: $cookie" "$shop/state?path=/edit"
+          expect '"Dept 145"' -H "Cookie: $cookie" "$shop/lov?path=/edit&item=P2_DEPARTMENT_ID&search=145"
+          refused=$(send '{"path":"/edit","button":"SAVE","items":{"P2_ORDER_NUMBER":"SO-100","P2_DEPARTMENT_ID":"999"}}')
+          test "$(jq -r '.error.items[0].validation' <<<"$refused")" = lov || { echo "::error::LOV not enforced: $refused"; exit 1; }
+          created=$(send '{"path":"/edit","button":"SAVE","items":{"P2_ORDER_NUMBER":"SO-100","P2_DEPARTMENT_ID":"140"}}')
+          test "$(jq -r .operation <<<"$created")" = create || { echo "::error::create failed: $created"; exit 1; }
+          key=$(jq -r .key <<<"$created")
+          expect 'Dept 140' -H "Cookie: $cookie" "$web/apps/shop/edit?key=$key"
+          updated=$(send '{"path":"/edit","button":"SAVE","items":{"P2_ORDER_NUMBER":"SO-101","P2_DEPARTMENT_ID":"7"}}')
+          test "$(jq -r .operation <<<"$updated")" = update || { echo "::error::update failed: $updated"; exit 1; }
+          test "$(app_sql -tAc "select order_number || ':' || department_id from smoke_orders where id = $key")" = "SO-101:7"
+          deleted=$(send '{"path":"/edit","button":"DELETE","items":{}}')
+          test "$(jq -r '.operation + ":" + .redirect' <<<"$deleted")" = "delete:/" || { echo "::error::delete failed: $deleted"; exit 1; }
+          test "$(app_sql -tAc "select count(*) from smoke_orders")" = 30
+          # Runtime documents answer with real status codes and a request id (E04-009).
+          test "$(curl -s -o /dev/null -w '%{http_code}' -I "$web/apps/unknown")" = 404
+          test "$(status "$web/apps/shop")" = 401
+          test "$(status -H "Cookie: $budi" "$web/apps/rbac-demo")" = 403
+          test "$(status -H "Cookie: $cookie" "$web/apps/shop/nope")" = 404
+          missing=$(curl -sS -D missing.txt "$web/apps/unknown")
+          request_id=$(grep -i '^x-request-id:' missing.txt | tr -d '\r' | awk '{print $2}')
+          [[ "$request_id" =~ ^[0-9a-f-]{36}$ ]] && grep -qF "$request_id" <<<"$missing" || { echo "::error::request id missing"; exit 1; }
+          grep -qF 'href="/login?next=%2Fapps%2Fshop"' <<<"$(curl -sS "$web/apps/shop")"
           test "$(status -H "Cookie: $cookie" -X POST http://127.0.0.1:8080/api/v1/auth/logout)" = 403
           test "$(status -H "Cookie: $cookie" -X POST -H 'Origin: https://evil.example' -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 403
           test "$(status -H "Cookie: $cookie" -X POST -H "x-csrf-token: $csrf" http://127.0.0.1:8080/api/v1/auth/logout)" = 204

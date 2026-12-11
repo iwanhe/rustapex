@@ -403,6 +403,16 @@ pub fn invalid_value_message(locale: Option<&str>, label: &str, reason: &str) ->
     }
 }
 
+/// Message for a value that is not one of the item's list of values (E06-012).
+#[must_use]
+pub fn not_in_list_message(locale: Option<&str>, label: &str) -> String {
+    if indonesian(locale) {
+        format!("{label} harus dipilih dari daftar.")
+    } else {
+        format!("{label} must be a value from the list.")
+    }
+}
+
 /// The display label of an item (its `label`, or its humanized name).
 #[must_use]
 pub fn item_label(item: &Item) -> String {

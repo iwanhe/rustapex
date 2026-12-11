@@ -20,7 +20,8 @@
 //! 3. Item binding: unknown items are refused (400); a value for an item the viewer may not
 //!    change — hidden, read-only, display-only or not authorized — is tampering and refused
 //!    (403, audited). Those items keep their server-side value.
-//! 4. Format masks are parsed; validations run on the merged values (server authoritative).
+//! 4. Format masks are parsed; validations run on the merged values (server authoritative);
+//!    a select/LOV value must be in the item's list of values (E06-012, see `lov`).
 //!    Any failure answers `422 validation_failed` with one error per item and writes nothing.
 //! 5. `save`/`submit` insert (no record key yet) or update the changed writable columns;
 //!    `delete` deletes the bound record; `cancel` forgets the page state. Every data change is
@@ -34,15 +35,18 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Extension, Json as Body, Router};
-use rustapex_data::validate::{RuleSet, invalid_value_message, item_label};
+use rustapex_data::validate::{RuleSet, invalid_value_message, item_label, not_in_list_message};
 use rustapex_data::{DataError, FormAccess, Record};
 use rustapex_db::DatabaseAdapter;
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::mask::FormatMask;
-use rustapex_metadata::model::{Button, ButtonAction, Item, ItemType, Page, Region, RegionType};
+use rustapex_metadata::model::{
+    Button, ButtonAction, Item, ItemType, Lov, Page, Region, RegionType,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
+use super::lov::{Lovs, has_list};
 use super::runtime::{Viewer, load, open_page, region_visible};
 use crate::PlatformAuditSink;
 use crate::error::{ApiError, ApiResult, ItemError};
@@ -100,10 +104,24 @@ async fn page_state(
         page_state::save(state.pool(), state_key(id, page), &saved).await?;
     }
     let rules = RuleSet::for_page(page, |i| items.visible(&i.name)).client_rules(page, locale);
+    // First entries of every table list on the page (E06-012), each list read once.
+    let mut lovs = Lovs::new(&state, def);
+    let mut lov_options = Map::new();
+    for (item, visible) in items.iter() {
+        if let (true, Some(lov @ Lov::Table { .. })) = (*visible && has_list(item), &item.lov) {
+            let current = values.get(&item.name).cloned().unwrap_or(Json::Null);
+            let options = lovs.options(lov, &current).await?;
+            lov_options.insert(
+                page.qualified_item_name(&item.name),
+                json!({ "entries": options.entries, "has_more": options.has_more }),
+            );
+        }
+    }
     Ok(Body(json!({
         "key": record_key,
         "items": display(page, &items, &values, locale),
         "validation_rules": rules,
+        "lovs": lov_options,
         "revision": record.info.revision,
     })))
 }
@@ -220,6 +238,11 @@ async fn submit(
             .or_insert_with(|| item.default.clone().unwrap_or(Json::Null));
     }
     let mut errors = Errors::new(page, locale);
+    let listed: Vec<&Item> = submitted
+        .iter()
+        .map(|(i, _)| *i)
+        .filter(|i| has_list(i))
+        .collect();
     for (item, raw) in submitted {
         match normalize(item, raw, locale) {
             Ok(v) => {
@@ -231,6 +254,23 @@ async fn submit(
     let rules = RuleSet::for_page(page, |i| items.visible(&i.name));
     for e in rules.validate(&values, locale) {
         errors.push(&e.item, e.validation, e.message);
+    }
+    // A submitted select/LOV value must be one of the list's values (E06-012).
+    let mut lovs = Lovs::new(&state, def);
+    for item in listed {
+        let value = values.get(&item.name).cloned().unwrap_or(Json::Null);
+        if value.is_null() || errors.has(&item.name) {
+            continue;
+        }
+        if let Some(lov) = &item.lov
+            && !lovs.contains(lov, &value).await?
+        {
+            errors.push(
+                &item.name,
+                "lov".to_owned(),
+                not_in_list_message(locale, &item_label(item)),
+            );
+        }
     }
 
     let Some(region) = form else {
@@ -317,7 +357,7 @@ async fn submit(
 
 /// The page's items and whether the viewer may see them (the item and every enclosing region
 /// authorized).
-struct PageItems<'a> {
+pub(super) struct PageItems<'a> {
     items: Vec<(&'a Item, bool)>,
 }
 
@@ -326,12 +366,12 @@ impl<'a> PageItems<'a> {
         self.items.iter().any(|(i, v)| *v && i.name == name)
     }
 
-    fn iter(&self) -> impl Iterator<Item = &(&'a Item, bool)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &(&'a Item, bool)> {
         self.items.iter()
     }
 }
 
-fn page_items<'a>(page: &'a Page, viewer: &Viewer) -> PageItems<'a> {
+pub(super) fn page_items<'a>(page: &'a Page, viewer: &Viewer) -> PageItems<'a> {
     fn walk<'a>(
         regions: &'a [Region],
         allowed: bool,
@@ -477,6 +517,10 @@ impl<'a> Errors<'a> {
     fn invalid(&mut self, item: &Item, reason: &str) {
         let message = invalid_value_message(self.locale, &item_label(item), reason);
         self.push(&item.name, "invalid_value".to_owned(), message);
+    }
+
+    fn has(&self, item: &str) -> bool {
+        self.seen.contains(item)
     }
 
     fn push(&mut self, item: &str, validation: String, message: String) {

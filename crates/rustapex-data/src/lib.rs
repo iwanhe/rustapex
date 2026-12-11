@@ -4,7 +4,8 @@
 //! safe SQL:
 //!
 //! - [`FormAccess`] — fetch / create / update / delete one record by primary key (E05-006).
-//! - [`ReportAccess`] — paged, sorted, filtered rows for report regions (E05-007).
+//! - [`ReportAccess`] — paged, sorted, filtered rows for report regions (E05-007, E06-009).
+//! - [`LovAccess`] — bounded, searchable table lists of values (E06-012).
 //!
 //! Safety rules (ADR-0008): identifiers come only from metadata that was verified against the
 //! catalogue and are emitted through [`rustapex_db::Dialect::quote_ident`]; every value is a
@@ -15,6 +16,7 @@
 
 mod coerce;
 mod crud;
+mod lov;
 mod report;
 pub mod validate;
 
@@ -24,7 +26,10 @@ use serde::Serialize;
 
 pub use coerce::{coerce_json, coerce_str};
 pub use crud::{FormAccess, Record};
-pub use report::{Filter, FilterOp, ReportAccess, ReportPage, ReportRequest, SortSpec};
+pub use lov::{DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, MAX_LOV_ROWS, MAX_LOV_SEARCH};
+pub use report::{
+    Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
+};
 
 /// Largest page a report may return.
 pub const MAX_PAGE_SIZE: u32 = 1000;

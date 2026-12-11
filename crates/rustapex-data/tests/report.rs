@@ -324,3 +324,83 @@ async fn page_size_is_capped(pool: PgPool) {
         .unwrap();
     assert_eq!((p.page_size, p.rows.len()), (1000, 1000));
 }
+
+#[sqlx::test(migrations = false)]
+async fn search_matches_any_returned_column_literally(pool: PgPool) {
+    let (db, report) = setup(pool).await;
+    let search = |q: &str| ReportRequest {
+        search: Some(q.to_owned()),
+        include_total: true,
+        ..Default::default()
+    };
+    // Matches `request_number` (PR-00420 … PR-00429).
+    let p = report.fetch(&db, &search("pr-0042")).await.unwrap();
+    assert_eq!(p.total, Some(10));
+    // Matches `status` only, case-insensitively.
+    let approved = report.fetch(&db, &search("aPpRoVeD")).await.unwrap();
+    assert_eq!(approved.total, Some(1000));
+    // A column that is not in `source.columns` is never searched.
+    let hidden = report.fetch(&db, &search("hidden")).await.unwrap();
+    assert_eq!((hidden.total, hidden.rows.len()), (Some(0), 0));
+    // LIKE wildcards in the search text are literal.
+    let wild = report.fetch(&db, &search("%")).await.unwrap();
+    assert_eq!(wild.total, Some(0));
+    // Search combines with filters (AND).
+    let mut both = search("approved");
+    both.filters.push(Filter {
+        column: "department".into(),
+        op: FilterOp::Eq,
+        value: "FIN".into(),
+    });
+    let p = report.fetch(&db, &both).await.unwrap();
+    assert_eq!(p.total, Some(500));
+    // Over-long search text is refused.
+    let err = report
+        .fetch(&db, &search(&"x".repeat(201)))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DataError::InvalidValue { .. }), "{err:?}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn row_keys_are_returned_only_on_request(pool: PgPool) {
+    let (db, report) = setup(pool).await;
+    let plain = report
+        .fetch(
+            &db,
+            &ReportRequest {
+                page_size: Some(3),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain.keys, None);
+    let keyed = report
+        .fetch(
+            &db,
+            &ReportRequest {
+                page_size: Some(3),
+                sort: vec![SortSpec {
+                    column: "request_number".into(),
+                    descending: false,
+                }],
+                include_keys: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        keyed.keys,
+        Some(vec![
+            Some("1".to_owned()),
+            Some("2".to_owned()),
+            Some("3".to_owned())
+        ])
+    );
+    // The key column is not added to the returned columns or rows.
+    assert_eq!(keyed.columns.len(), 5);
+    assert!(keyed.rows.iter().all(|r| r.len() == 5));
+    assert_eq!(text(&keyed.rows[0][0]), "PR-00001");
+}

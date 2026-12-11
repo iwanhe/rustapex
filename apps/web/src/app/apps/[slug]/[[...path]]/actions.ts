@@ -1,7 +1,7 @@
 "use server";
 
-import { ApiError, getSession, submitPage } from "@/lib/api";
-import type { SubmitOutcome } from "@/lib/types";
+import { ApiError, getLov, getSession, submitPage } from "@/lib/api";
+import type { LovSearchOutcome, SubmitOutcome } from "@/lib/types";
 
 /**
  * Submits a runtime page (E04-011). Runs on the Next.js server: it forwards the browser's
@@ -38,5 +38,33 @@ export async function submitPageAction(
     if (error instanceof ApiError) return { ok: false, errors: [], message: error.message };
     console.error("page submit failed", error);
     return { ok: false, errors: [], message: "The page could not be submitted. Try again." };
+  }
+}
+
+/**
+ * Searches an item's list of values (E06-012). The Rust server checks that the viewer may
+ * see the page and the item; this action only forwards the session and the search text.
+ */
+export async function searchLovAction(
+  slug: string,
+  path: string,
+  item: string,
+  search: string,
+): Promise<LovSearchOutcome> {
+  if (
+    typeof slug !== "string" ||
+    typeof path !== "string" ||
+    typeof item !== "string" ||
+    typeof search !== "string" ||
+    search.length > 200
+  ) {
+    return { ok: false, message: "The search is not valid." };
+  }
+  try {
+    return { ok: true, lov: await getLov(slug, path, item, search.trim()) };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    console.error("list of values search failed", error);
+    return { ok: false, message: "The list could not be searched. Try again." };
   }
 }

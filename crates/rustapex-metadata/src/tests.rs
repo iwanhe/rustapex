@@ -389,3 +389,53 @@ fn buttons_are_unique_per_page_and_one_form_per_page() {
             .any(|i| i.path == "/pages/0/regions[f2]" && i.message.contains("at most one form"))
     );
 }
+
+#[test]
+fn report_row_links_must_open_a_form_page() {
+    let doc = |link: serde_json::Value, kind: &str| {
+        serde_json::json!({
+            "schema_version": "1.0",
+            "application": { "id": "app_l", "name": "L", "slug": "links", "version": "0.1.0" },
+            "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+            "pages": [
+                { "id": "list", "page_number": 1, "name": "List", "path": "/", "regions": [
+                    { "id": "r", "type": kind,
+                      "source": { "datasource": "primary", "table": "t" }, "row_link": link } ] },
+                { "id": "edit", "page_number": 2, "name": "Edit", "path": "/edit", "regions": [
+                    { "id": "f", "type": "form", "source": { "datasource": "primary", "table": "t" } } ] },
+                { "id": "about", "page_number": 3, "name": "About", "path": "/about" }
+            ]
+        })
+    };
+    validate(&doc(
+        serde_json::json!({ "page": "edit", "label": "Open" }),
+        "report",
+    ))
+    .unwrap();
+    validate(&doc(
+        serde_json::json!({ "page": "edit" }),
+        "interactive_report",
+    ))
+    .unwrap();
+
+    let found = issues(&doc(serde_json::json!({ "page": "ghost" }), "report"));
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "unknown page `ghost`"
+    ));
+    let found = issues(&doc(serde_json::json!({ "page": "about" }), "report"));
+    assert!(has_issue(&found, IssueKind::Semantic, "has no form region"));
+    let found = issues(&doc(serde_json::json!({ "page": "edit" }), "form"));
+    assert!(has_issue(
+        &found,
+        IssueKind::Semantic,
+        "only report regions"
+    ));
+    // Unknown fields are refused by the schema.
+    let found = issues(&doc(
+        serde_json::json!({ "page": "edit", "href": "https://x" }),
+        "report",
+    ));
+    assert!(found.iter().any(|i| i.kind == IssueKind::Schema));
+}

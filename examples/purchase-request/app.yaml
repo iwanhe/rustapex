@@ -47,6 +47,10 @@ pages:
             - column: request_date
               direction: desc
           page_size: 25
+        # Each row opens its request in the form page (`?key=<id>`).
+        row_link:
+          page: request_form
+          label: Open
         buttons:
           - name: CREATE
             label: New Request

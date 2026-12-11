@@ -288,6 +288,36 @@ impl Checker<'_> {
             }
             None => {}
         }
+        if let Some(link) = &region.row_link {
+            let lpath = format!("{rbase}/row_link/page");
+            if !matches!(
+                region.kind,
+                RegionType::Report | RegionType::InteractiveReport
+            ) {
+                self.push(
+                    format!("{rbase}/row_link"),
+                    "only report regions may have a row link",
+                );
+            } else {
+                match self.def.page(&link.page) {
+                    None => self.push(lpath, format!("unknown page `{}`", link.page)),
+                    Some(target)
+                        if !target
+                            .all_regions()
+                            .any(|r| r.kind == RegionType::Form && r.source.is_some()) =>
+                    {
+                        self.push(
+                            lpath,
+                            format!(
+                                "page `{}` has no form region with a source to open the row in",
+                                link.page
+                            ),
+                        );
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
         if !region.regions.is_empty() && region.kind != crate::model::RegionType::Container {
             self.push(
                 format!("{rbase}/regions"),

@@ -8,6 +8,7 @@
 └───────────────────────────────┬──────────────────────────────────┘
                                 │ HTML / RSC
 ┌───────────────────── Next.js web app (apps/web) ─────────────────┐
+│  Proxy: status pages for runtime documents (ADR-0014).           │
 │  Server Components fetch from the Rust server, forwarding the    │
 │  user's session cookie. Allowlisted component registry.          │
 └───────────────────────────────┬──────────────────────────────────┘
@@ -18,6 +19,7 @@
 │  ├─ Platform API  /api/v1/applications   /api/v1/metadata        │
 │  └─ Runtime API   /api/v1/runtime/apps/{slug}[/page?path=]       │
 │                   …/page/state  …/page/submit  (ADR-0013)        │
+│                   …/page/lov  …/regions/{id}/rows  …/access      │
 ├───────────────────────────────────────────────────────────────────┤
 │  Metadata engine (rustapex-metadata): parse → JSON Schema →       │
 │  semantic checks → canonical document + SHA-256                   │
@@ -94,25 +96,27 @@ YAML/JSON ──parse──► JSON value ──JSON Schema──► typed model
 ## Runtime request lifecycle
 
 ```text
-User ─► Web  GET /apps/hello/about
+User  ─► Web proxy  GET /apps/hello/about                 (x-request-id: kept or new UUID)
+Proxy ─► Rust GET /api/v1/runtime/apps/hello/access?path=/about
+     ◄─ 204 → render  |  401 / 403 / 404 / 5xx → status page with the request id (ADR-0014)
 Web  ─► Rust GET /api/v1/runtime/apps/hello              (shell: navigation, page index)
 Web  ─► Rust GET /api/v1/runtime/apps/hello/page?path=/about
-Rust ─► resolve workspace + slug → published version only
-     ─► application requires authentication? → 401 until E07
-     ─► page has authorization? → 401
-     ─► strip role-guarded regions/items/buttons (anonymous request)
+Rust ─► resolve slug → published version only
+     ─► session → application roles; application and page authorization (401 / 403)
+     ─► strip regions, items and buttons the viewer's roles do not allow
      ◄─ page definition + revision + checksum
+Web  ─► Rust GET …/page/state (form binding, table LOV entries) and …/regions/{id}/rows (reports)
 Web  ─► PageRenderer → componentRegistry[region.type] → React (text always escaped)
 ```
 
-Phase 1 inserts session validation, RBAC checks, datasource resolution, component queries and item
-binding into this flow, plus a per-revision metadata cache (the checksum is the cache key).
+A per-revision metadata cache (the checksum is the cache key) is still to come.
 
 ## Data engine (`rustapex-data`)
 
 ```text
 region source + items + catalogue ──► FormAccess   fetch / create / update / delete by primary key
-                                  └─► ReportAccess  page · sort · filter (allowlisted columns only)
+                                  ├─► ReportAccess  page · sort · filter · search (allowlisted columns only)
+item lov + catalogue ─────────────└─► LovAccess     bounded entries by label · search · exact lookup
 ```
 
 - Writable columns = items with a `source` that are neither `read_only` nor `display_only`; the

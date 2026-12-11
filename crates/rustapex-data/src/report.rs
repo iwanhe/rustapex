@@ -1,4 +1,4 @@
-//! Paged, sorted, filtered rows for report regions (E05-007).
+//! Paged, sorted, filtered and searched rows for report regions (E05-007, E06-009).
 
 use std::collections::BTreeMap;
 
@@ -50,7 +50,16 @@ pub struct ReportRequest {
     /// Also count all matching rows (an extra query; off by default for large tables).
     #[serde(default)]
     pub include_total: bool,
+    /// Simple search: rows where any returned column contains this text (case-insensitive).
+    #[serde(default)]
+    pub search: Option<String>,
+    /// Also return each row's primary key (for row links to a form page).
+    #[serde(default)]
+    pub include_keys: bool,
 }
+
+/// Longest search text a report accepts (characters).
+pub const MAX_SEARCH_LEN: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReportPage {
@@ -61,6 +70,9 @@ pub struct ReportPage {
     pub has_more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
+    /// Primary key of each row as text, when requested and the source has a single-column key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<Option<String>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +94,8 @@ pub struct ReportAccess {
     default_sort: Vec<SortSpec>,
     /// Primary key columns, appended to every ORDER BY so pages are stable.
     tiebreak: Vec<String>,
+    /// Quoted single-column primary key, returned as the row key for row links.
+    key_column: Option<String>,
     page_size: u32,
 }
 
@@ -132,6 +146,10 @@ impl ReportAccess {
                 )));
             }
         }
+        let key_column = match tiebreak.as_slice() {
+            [one] => Some(dialect.quote_ident(one)?),
+            _ => None,
+        };
         if tiebreak.is_empty() {
             // Views without a key: order by every returned column for a deterministic page order.
             tiebreak.clone_from(&columns);
@@ -151,6 +169,7 @@ impl ReportAccess {
             allowed,
             default_sort,
             tiebreak,
+            key_column,
             page_size: source
                 .page_size
                 .unwrap_or(DEFAULT_PAGE_SIZE)
@@ -170,12 +189,14 @@ impl ReportAccess {
             .clamp(1, MAX_PAGE_SIZE);
 
         let mut params = Vec::new();
-        let where_sql = self.where_clause(&req.filters, &mut params)?;
+        let where_sql = self.where_clause(&req.filters, req.search.as_deref(), &mut params)?;
         let order_sql = self.order_clause(&req.sort)?;
+        let key_column = self.key_column.as_deref().filter(|_| req.include_keys);
         let select = self
             .columns
             .iter()
             .map(|c| self.allowed[c].quoted.as_str())
+            .chain(key_column)
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -196,6 +217,15 @@ impl ReportAccess {
         let mut rows = result.rows;
         let has_more = rows.len() > page_size as usize;
         rows.truncate(page_size as usize);
+        let keys = key_column.map(|_| {
+            rows.iter_mut()
+                .map(|row| match row.pop().map(|v| v.to_json()) {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(s)) => Some(s),
+                    Some(other) => Some(other.to_string()),
+                })
+                .collect()
+        });
 
         let total = if req.include_total {
             let sql = format!("select count(*) from {}{where_sql}", self.table_sql);
@@ -220,6 +250,7 @@ impl ReportAccess {
             page_size,
             has_more,
             total,
+            keys,
         })
     }
 
@@ -232,9 +263,26 @@ impl ReportAccess {
     fn where_clause(
         &self,
         filters: &[Filter],
+        search: Option<&str>,
         params: &mut Vec<Value>,
     ) -> Result<String, DataError> {
         let mut parts = Vec::new();
+        if let Some(search) = search.map(str::trim).filter(|s| !s.is_empty()) {
+            if search.chars().count() > MAX_SEARCH_LEN {
+                return Err(DataError::InvalidValue {
+                    column: "search".to_owned(),
+                    message: format!("search text is longer than {MAX_SEARCH_LEN} characters"),
+                });
+            }
+            params.push(Value::Text(format!("%{}%", escape_like(search))));
+            let p = self.dialect.placeholder(params.len());
+            let any: Vec<String> = self
+                .columns
+                .iter()
+                .map(|c| format!("{}::text ilike {p} escape '\\'", self.allowed[c].quoted))
+                .collect();
+            parts.push(format!("({})", any.join(" or ")));
+        }
         for f in filters {
             let col = self.col(&f.column)?;
             match f.op {
@@ -295,7 +343,7 @@ impl ReportAccess {
 }
 
 /// Escapes `\`, `%` and `_` so user input is matched literally by LIKE/ILIKE.
-fn escape_like(raw: &str) -> String {
+pub(crate) fn escape_like(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         if matches!(ch, '\\' | '%' | '_') {
