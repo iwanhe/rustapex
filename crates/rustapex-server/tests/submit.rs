@@ -667,3 +667,56 @@ async fn cancel_forgets_the_bound_record(pool: PgPool) {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].2, "100.00");
 }
+
+/// FR-DATA-012: two sessions open the same record; the second save and a delete of the changed
+/// row are refused with 409 and audited, and the row keeps the first save.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_record_changed_since_it_was_opened_is_not_overwritten(pool: PgPool) {
+    let app = App::new(pool).await;
+    sqlx::query(
+        "insert into purchase_requests (request_date, department, amount)
+         values ('2026-11-30', 'FIN', 100)",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    app.user("ana", &["APP_USER"]).await;
+    app.user("boss", &["APP_USER", "APPROVER"]).await;
+    let ana = app.login("ana").await;
+    let boss = app.login("boss").await;
+    app.state(&ana, Some("1")).await;
+    app.state(&boss, Some("1")).await;
+
+    let first = app
+        .submit(&ana, "SAVE", json!({ "P10_AMOUNT": "250,00" }))
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.json);
+
+    let second = app
+        .submit(&boss, "SAVE", json!({ "P10_NOTE": "mine" }))
+        .await;
+    assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.json);
+    assert_eq!(second.code(), "conflict");
+    let delete = app.submit(&boss, "DELETE", json!({})).await;
+    assert_eq!(delete.status, StatusCode::CONFLICT, "{}", delete.json);
+
+    let rows = app.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].2, "250.00", "the row keeps the first save");
+    assert_eq!(rows[0].4, None);
+
+    let audit = app.record_audit().await;
+    let actions: Vec<_> = audit.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(actions, ["update", "conflict", "conflict"]);
+    assert_eq!(audit[1].1, "boss");
+    assert_eq!(audit[1].4.as_ref().unwrap()["amount"], "250.00");
+    assert_eq!(audit[1].5.as_ref().unwrap()["note"], "mine");
+
+    // After reloading, the change goes through.
+    app.state(&boss, Some("1")).await;
+    let again = app
+        .submit(&boss, "SAVE", json!({ "P10_NOTE": "mine" }))
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.json);
+    assert_eq!(app.rows().await[0].4.as_deref(), Some("mine"));
+}

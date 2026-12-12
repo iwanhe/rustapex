@@ -76,7 +76,9 @@ impl Checker<'_> {
         {
             self.push(
                 "/application/settings/timezone",
-                format!("unknown time zone `{tz}`; use an IANA name such as `Asia/Jakarta` or `UTC`"),
+                format!(
+                    "unknown time zone `{tz}`; use an IANA name such as `Asia/Jakarta` or `UTC`"
+                ),
             );
         }
 

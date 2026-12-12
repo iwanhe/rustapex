@@ -719,7 +719,12 @@ fn application_time_zone_must_be_an_iana_name() {
         doc["application"]["settings"] = serde_json::json!({ "timezone": tz });
         doc
     };
-    for good in ["Asia/Jakarta", "UTC", "Europe/Amsterdam", "America/Argentina/Buenos_Aires"] {
+    for good in [
+        "Asia/Jakarta",
+        "UTC",
+        "Europe/Amsterdam",
+        "America/Argentina/Buenos_Aires",
+    ] {
         validate(&with_tz(good)).unwrap_or_else(|e| panic!("{good}: {e:?}"));
     }
     for bad in ["Mars/Olympus", "asia/jakarta", "+07:00", "WIB", ""] {

@@ -223,7 +223,9 @@ async fn submit(
             .ok_or_else(|| ApiError::BadRequest("there is no record to delete".to_owned()))?;
         let (access, db) = form_access(&state, def, region).await?;
         let pk = access.primary_key(&record_key)?;
-        access.delete(db.as_ref(), &audit, &pk).await?;
+        access
+            .delete(db.as_ref(), &audit, &pk, Some(&stored.values))
+            .await?;
         page_state::clear(state.pool(), key).await?;
         return Ok(Body(json!({
             "status": "ok", "operation": "delete", "key": record_key, "redirect": redirect,
@@ -327,7 +329,9 @@ async fn submit(
             let pk = access.primary_key(record_key)?;
             (
                 "update",
-                access.update(db.as_ref(), &audit, &pk, &write).await?,
+                access
+                    .update(db.as_ref(), &audit, &pk, &write, Some(&stored.values))
+                    .await?,
             )
         }
         None => ("create", access.create(db.as_ref(), &audit, &write).await?),

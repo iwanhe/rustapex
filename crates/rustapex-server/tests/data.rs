@@ -254,10 +254,10 @@ async fn data_changes_are_audited_in_the_platform_audit_log(pool: PgPool) {
     let change = form
         .coerce_input(json!({ "body": "edited" }).as_object().unwrap())
         .unwrap();
-    form.update(&db, &sink, &created["id"], &change)
+    form.update(&db, &sink, &created["id"], &change, None)
         .await
         .unwrap();
-    form.delete(&db, &sink, &created["id"]).await.unwrap();
+    form.delete(&db, &sink, &created["id"], None).await.unwrap();
 
     let audit: Vec<AuditRow> = sqlx::query_as(
         "select action, object_id, old_data, new_data, host(ip_address), correlation_id
