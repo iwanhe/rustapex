@@ -3,13 +3,14 @@
 # Uses every Phase 1 runtime capability: sign-in and application roles, role-guarded pages,
 # navigation and buttons, a report with paging, sorting, search and row links, a form bound to a
 # table with validations, a format mask and a table LOV, create / update / delete with audit.
+# Phase 3 adds a dynamic action: a large amount shows the finance-review notice (E04-006).
 # Data model: schema.sql. Walkthrough: README.md.
 schema_version: "1.0"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.1.0
+  version: 1.2.0
   home_page: request_list
   settings:
     theme: default
@@ -138,6 +139,22 @@ pages:
           - name: CANCEL
             action: navigate
             target_page: request_list
+      # Hidden until the amount passes the finance threshold (the `finance_threshold` action).
+      - id: finance_notice
+        type: alert
+        variant: warning
+        text: Requests over IDR 50.000.000 are reviewed by Finance before approval.
+    actions:
+      # Runs on load and on every change of the amount, in the browser and again on the server.
+      - id: finance_threshold
+        event: change
+        target: amount
+        condition:
+          operator: greater_than
+          value: 50000000
+        execute:
+          - type: show
+            target: finance_notice
     validations:
       - id: amount_positive
         type: greater_than

@@ -84,18 +84,46 @@ ADR-0020). The acceptance criteria are covered by the Playwright tests `05-build
 - theme choices beyond `default` arrive with theme definitions (#70), AI component generation
   stays in the backlog (#81).
 
-## Phase 3 — Enterprise Essentials
+## Phase 3 — Enterprise Essentials `0.4.0`
 
-RBAC hardening · audit viewer · workflow engine (sequential + conditional approval) · file upload ·
+RBAC hardening · audit viewer · workflow engine (sequential + conditional approval) ·
 interactive report · dynamic actions · REST API with OpenAPI · background jobs · notifications.
 
 Acceptance: approval workflow runs end-to-end, audit is generated, permissions are tested, OpenAPI
 is published, dynamic actions execute.
 
+Plan (milestone `0.4.0 — Phase 3: Enterprise Essentials`), one pull request per session:
+
+| Session | Issues | Scope |
+| --- | --- | --- |
+| 14 | #49, #121, #129 | dynamic actions run in the browser and are re-checked on submit (ADR-0021); optimistic locking (409); stricter publish checks |
+| 15 | #123, #124, #122 | query sources at runtime; SQL-query LOVs; cascading LOVs |
+| 16 | #55, #50, #56 | row-level access policies; interactive report features; audit viewer |
+| 17 | #42, #43, #44 | workflow metadata, state engine, task inbox |
+| 18 | #45, #46, #47 | approve/reject/return/cancel; conditional routing and sequential approval; approval history |
+| 19 | #60, #61, #48 | background jobs; email notifications; delegation and SLA |
+| 20 | #57, #58, #59 | generated CRUD REST API with OpenAPI; custom REST APIs; webhooks with SSRF protection |
+
+Decisions taken when planning (Dec 12, 2026):
+
+- approval conditions are structured JSON (`all` / `any` groups over item comparisons), the same
+  shape as dynamic action conditions and query-builder filters; an expression language (CEL) only
+  if that proves too narrow;
+- background jobs run in the same binary: in-process by default, or in a separate
+  `rustapex worker` process; the queue is a PostgreSQL table read with `FOR UPDATE SKIP LOCKED`;
+  Mailpit receives mail in development and CI;
+- publish keeps failing when an application datasource cannot be reached; application datasources
+  are PostgreSQL only until the Oracle adapter (#73, Phase 5).
+
+Editable grid, charts and KPIs, tabs/cards/modals and file upload (#51 to #54) and the Builder
+follow-ups #130 to #134 moved to Phase 4.
+
 ## Phase 4 — Developer Ecosystem
 
 CLI completeness · Git-based metadata workflow · CI deployment · application packaging · plugins
-(HTTP/webhook first, WASM later) · themes · multiple environments · test automation.
+(HTTP/webhook first, WASM later) · themes · multiple environments · test automation. Carried in
+from Phase 3: editable grid (#51), charts and KPI regions (#52), tabs, cards and modals (#53), file
+upload and storage (#54), and the Builder follow-ups #130 to #134.
 
 Acceptance: an application deploys from Git, CI validates metadata, QA and production support
 versioned deployment, rollback works.

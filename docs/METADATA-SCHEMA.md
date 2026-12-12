@@ -51,7 +51,7 @@ pages: [ … ]                   # required, at least one
 | `version` | semver | Your release number, e.g. `1.0.0`. |
 | `description` | text | Optional. |
 | `home_page` | page id | Defaults to the first page. |
-| `settings` | `{theme, timezone, locale}` | e.g. `Asia/Jakarta`, `id-ID`. |
+| `settings` | `{theme, timezone, locale}` | e.g. `Asia/Jakarta`, `id-ID`. `timezone` must be an IANA name exactly as the tz database spells it (`Asia/Jakarta`, `UTC`; not `WIB`, `+07:00` or `asia/jakarta`). |
 | `security` | `{authentication, roles[]}` | `authentication` defaults to **true**. Roles are `UPPER_SNAKE`. |
 | `navigation` | `{type, items[]}` | `side_menu` \| `top_menu` \| `none`; items `{label, page, icon?}`. |
 
@@ -105,7 +105,7 @@ source:
   schema: public             # optional
   table: purchase_requests
   primary_key: id
-  columns: [request_number, amount]   # if set, item `source` columns must be listed here
+  columns: [request_number, amount]   # if set, item `source` and report `order_by` columns must be listed here
   order_by: [{ column: request_date, direction: desc }]
   page_size: 25
 ```
@@ -251,7 +251,27 @@ actions:
 ```
 
 Steps: show, hide, set_value, enable, disable, refresh, navigate (target = page id), submit,
-alert, execute_query. Steps that act on something must have a `target`.
+alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dynamic-actions-and-optimistic-locking.md)):
+
+- **State, not toggles.** A `condition` is tested on the value of the action's `target` item (no
+  condition: it always holds). `show`/`enable` set the state to *holds*, `hide`/`disable` to *not
+  holds*, so the page is the same however often the value changes. `set_value` applies only while
+  the condition holds, and the item it sets cannot be edited. Actions run in page order.
+- **Comparisons.** A blank value (empty or only spaces) matches nothing: `is_null` and
+  `not_equals` hold, `equals`, `greater_than` and the other comparisons do not. Two numbers (or texts that are plain decimal numbers)
+  compare as numbers, anything else as text.
+- **Where.** `change` and `load` actions run in the browser when the page opens and on every change;
+  on submit the server runs them again on the submitted values, refuses (403) an item that is hidden
+  or disabled, and skips the validations of items an action hides. `submit` and `before_save`
+  actions run on the server on submit. `click` actions run in the browser.
+- **Allowed steps per event** (publish refuses others): `change`/`load`: show, hide, enable,
+  disable, set_value, alert; `click`: alert, navigate, submit, refresh; `submit`/`before_save`:
+  set_value. `execute_query` is refused until runtime query sources (#123).
+- **Targets.** A `change` action and any action with a `condition` target an item; `click` needs a
+  target. `set_value`, `enable` and `disable` target items, `refresh` a region, `navigate` a page;
+  `alert` and `submit` take none. `alert` needs its message in `value`, `submit` the name of a
+  button that is not `navigate` or `cancel`. `is_null`/`is_not_null` take no `value`; the other
+  operators need one.
 
 ## Validation pipeline
 
@@ -265,7 +285,9 @@ alert, execute_query. Steps that act on something must have a `target`.
    a number or date, `min > max`, or a pattern that does not compile; format masks that are not
    supported or do not fit the item type; query sources in a 1.0 document, on regions that are
    not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
-   query; unknown bind variables; query builder filters with a missing or superfluous operand.
+   query; unknown bind variables; query builder filters with a missing or superfluous operand;
+   table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
+   name; dynamic actions the runtime cannot run (see above).
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
