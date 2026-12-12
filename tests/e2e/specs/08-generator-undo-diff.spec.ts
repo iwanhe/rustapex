@@ -115,7 +115,7 @@ test("a developer generates CRUD pages from a table, undoes an edit and compares
   const list = `/apps/${slug}/purchase-requests`;
   const description = `E2E generated ${stamp}`;
   await page.goto(list);
-  await page.getByRole("region", { name: "Purchase Requests" }).getByRole("link", { name: "Create" }).click();
+  await page.getByRole("region", { name: "Purchase Requests" }).getByRole("link", { name: "Create", exact: true }).click();
   await expect(page).toHaveURL(`${list}/edit`);
   const form = page.getByRole("form", { name: "Purchase Requests" });
   // The foreign key to departments is a list of values showing the department names.

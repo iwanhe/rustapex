@@ -15,6 +15,9 @@ const PREVIEW = "/preview/purchase-request/request_form";
  * Purchase Request demo and removes the added item again.
  */
 test("a developer drags a text item in, edits it in the inspector and previews the page", async ({ page }) => {
+  // Tall enough that palette and drop target are both in view: a drag that has to scroll the
+  // page midway is not delivered reliably by the emulated pointer.
+  await page.setViewportSize({ width: 1280, height: 1100 });
   await signInAdmin(page, DESIGNER);
   await expect(page.getByRole("heading", { level: 1, name: "Page 10: Purchase Request" })).toBeVisible();
 
