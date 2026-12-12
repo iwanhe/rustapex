@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
 use rustapex_auth::{
     AuthError, ClientInfo, NewUser, Password, SessionConfig, SessionRejection, SessionStore,
-    UserStatus, UserStore,
+    UserStatus, UserStore, password,
 };
 use sqlx::PgPool;
 
@@ -131,27 +131,35 @@ async fn authenticate_checks_password_status_and_counts_failures(pool: PgPool) {
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn unknown_users_take_as_long_as_wrong_passwords(pool: PgPool) {
+    // An unknown user must cost at least one real password verification, so the response time
+    // does not reveal whether a username exists. Compare against a bare Argon2 verification
+    // rather than a whole wrong-password login: that one also writes `failed_logins`, and a
+    // database write stalled by parallel tests made the comparison flaky.
     let users = UserStore::new(pool);
     users.create(&new_user("timing"), "test").await.unwrap();
     let wrong = Password::new("definitely-not-it-123");
+    let reference = password::hash(&Password::new("reference-password-456")).unwrap();
     // Warm up (dummy hash creation, connection pool).
     let _ = users.authenticate("ghost", &wrong).await;
-    let _ = users.authenticate("timing", &wrong).await;
+    let _ = password::verify(&wrong, &reference);
 
-    let mut known = Duration::ZERO;
+    let mut verify = Duration::ZERO;
     let mut unknown = Duration::ZERO;
     for _ in 0..6 {
         let t = Instant::now();
-        let _ = users.authenticate("timing", &wrong).await;
-        known += t.elapsed();
+        assert!(!password::verify(&wrong, &reference));
+        verify += t.elapsed();
         let t = Instant::now();
-        let _ = users.authenticate("ghost-user", &wrong).await;
+        assert!(matches!(
+            users.authenticate("ghost-user", &wrong).await,
+            Err(AuthError::InvalidCredentials)
+        ));
         unknown += t.elapsed();
     }
-    let ratio = unknown.as_secs_f64() / known.as_secs_f64();
+    let ratio = unknown.as_secs_f64() / verify.as_secs_f64();
     assert!(
-        (0.5..2.0).contains(&ratio),
-        "unknown {unknown:?} vs known {known:?} (ratio {ratio:.2})"
+        ratio >= 0.75,
+        "unknown {unknown:?} vs one verification {verify:?} (ratio {ratio:.2})"
     );
 }
 
