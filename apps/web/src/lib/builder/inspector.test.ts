@@ -368,6 +368,35 @@ describe("property edits (E08-007)", () => {
     expect(component(none, ref("item", "status"))).not.toHaveProperty("lov");
   });
 
+  it("keeps a query list and the parents of a cascading list it cannot edit yet (#122, #124)", () => {
+    const withLov = (lov: NonNullable<Page["regions"]>[number]["items"]) => {
+      const d = app();
+      const header = d.pages[0].regions?.[0];
+      if (header?.items) header.items[2] = { ...header.items[2], ...(lov ?? [])[0] };
+      return d;
+    };
+    const query = {
+      datasource: "primary",
+      query: { type: "sql" as const, dialect: "postgres" as const, statement: "select name, code from status" },
+    };
+    const q = withLov([{ name: "status", type: "select", lov: query }]);
+    const lovField = inspectorFields(q, q.pages[0], ref("item", "status")).find((f) => f.name === "lov");
+    expect(lovField?.editor.kind).toBe("readonly");
+    const kept = ok(submit(q, ref("item", "status"), "source", { source: "status_code" })).definition;
+    expect(component(kept, ref("item", "status")).lov).toEqual(query);
+
+    const cascading = {
+      datasource: "primary",
+      table: "status",
+      value_column: "code",
+      label_column: "name",
+      parents: [{ item: "amount", column: "amount" }] as [{ item: string; column: string }],
+    };
+    const t = withLov([{ name: "status", type: "select", lov: cascading }]);
+    const relabelled = ok(submit(t, ref("item", "status"), "source", { "lov.label_column": "title" })).definition;
+    expect(component(relabelled, ref("item", "status")).lov).toEqual({ ...cascading, label_column: "title" });
+  });
+
   it("sets and clears roles", () => {
     const d = app();
     const set = ok(submit(d, ref("region", "note"), "security", { "authorization.roles": "APPROVER FINANCE" })).definition;

@@ -66,7 +66,7 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 | Select | P0 | ✅ | | JSON | P2 | ☐ |
 | Hidden | P0 | ✅ | | | | |
 | Display only | P0 | ✅ | | | | |
-| LOV | P0 | ✅ static and table lists, server search for long lists, submitted values checked (E06-012) | | | | |
+| LOV | P0 | ✅ static, table and query lists, cascading lists, server search for long lists, submitted values checked (E06-012, #122, #124, ADR-0022) | | | | |
 
 Item properties: name, label, type, source, default, required, read-only, hidden, format mask,
 validation, LOV, value binding, authorization, CSS class, help text. Items are addressed in
@@ -80,8 +80,8 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 | FR-DATA-002 | Database connection | P0 | ✅ lazy pools per `RUSTAPEX_DB_*` secret, test-connection API (E05-011) |
 | FR-DATA-003 | Table/column discovery | P0 | ✅ tables, views, columns, PKs via platform API (E05-005) |
 | FR-DATA-004 | CRUD | P0 | ✅ `FormAccess` with audit; runtime create/update/delete through `POST …/page/submit` (E04-011) |
-| FR-DATA-005 | SQL query source | P0 | ◐ schema 1.1, SQL validation, query builder, golden SQL; runtime execution pending |
-| FR-DATA-006 | Bind variables | P0 | ◐ typed binds + `:NAME` variables in the adapter (E05-004); runtime use in E05-006/007 |
+| FR-DATA-005 | SQL query source | P0 | ✅ schema 1.1, SQL validation, query builder; described on publish and run by report regions with paging, sorting and search (#123, ADR-0022) |
+| FR-DATA-006 | Bind variables | P0 | ✅ `:P{page}_{ITEM}` binds from the page state, typed by the described statement, and `:APP_USER` (#123, ADR-0022) |
 | FR-DATA-007 | Transaction management | P0 | ✅ adapter transactions with statement timeout (E05-008); each submit change is one transaction, audited before commit |
 | FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ✅ `ReportAccess` + `GET …/regions/{id}/rows` (allowlisted columns, bound values) |
 | FR-DATA-011 | Data validation | P0 | ✅ required, min/max length, greater/less than, range, pattern (linear-time), email; enforced on submit (422 per item) and repeated in the browser (E04-012) |
@@ -96,8 +96,9 @@ before_save. Actions: show, hide, set_value, enable, disable, refresh, navigate,
 execute_query. **Status:** schema + reference validation ✅; execution ✅ (E04-013, #49,
 ADR-0021): the browser runs the actions and the server repeats the state rules on submit, so a
 hidden or disabled item cannot be submitted and `set_value` results are applied on the server.
-Publish refuses steps the runtime cannot run for an event; `execute_query` arrives with runtime
-query sources (#123).
+Publish refuses steps the runtime cannot run for an event; `execute_query` is not supported,
+because a report reads its query again on page load, after a filter is applied, or on `refresh`
+(ADR-0022).
 
 | Event | Steps it may run | Where |
 |---|---|---|

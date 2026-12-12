@@ -14,6 +14,7 @@ import {
   pageItems,
   type ActionStep,
 } from "@/lib/dynamic-actions";
+import { dependents, parentValues, type LovParents } from "@/lib/cascade";
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
 import type { ItemValues, LovEntry, LovPage, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
@@ -30,13 +31,26 @@ export interface FormBinding {
   key: string | null;
   items: ItemValues;
   rules: ClientRule[];
-  /** First entries of each table-LOV item, by qualified name (E06-012). */
+  /** First entries of each table or query list, by qualified name (E06-012, #124). */
   lovs: Record<string, LovPage>;
+  /** Items whose list follows other items the user can change (#122): item → parents. */
+  lovParents?: LovParents;
+  /**
+   * A form without a data source (#123): its values stay in the page state, where the page's
+   * query reports read them, so a submit reloads the page instead of saving a record.
+   */
+  filter?: boolean;
   locale: string | null;
   /** Server Action that submits the page. */
   submit: (slug: string, path: string, button: string, items: ItemValues) => Promise<SubmitOutcome>;
-  /** Server Action that searches an item's list of values by label. */
-  searchLov: (slug: string, path: string, item: string, search: string) => Promise<LovSearchOutcome>;
+  /** Server Action that searches an item's list of values by label, for its parents' values. */
+  searchLov: (
+    slug: string,
+    path: string,
+    item: string,
+    search: string,
+    parents?: Record<string, string>,
+  ) => Promise<LovSearchOutcome>;
 }
 
 interface Props {
@@ -65,6 +79,10 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
   const router = useRouter();
   const pathname = usePathname();
   const [values, setValues] = useState<ItemValues>(binding.items);
+  // Lists reloaded for new parent values (#122), each with a version that resets its control.
+  const [lists, setLists] = useState<Record<string, { lov: LovPage; version: number }>>({});
+  const lovParents = binding.lovParents ?? {};
+  const latestReload = useRef<Record<string, number>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice>(null);
   const [pending, startTransition] = useTransition();
@@ -94,9 +112,29 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
     actions.run(browserSteps(page, "load", null, named));
   });
 
+  /** Reloads the lists of `children` for the parent values in `next` (#122). */
+  const reloadLists = (children: string[], next: ItemValues) => {
+    for (const child of children) {
+      // Only the newest reload of a list counts when answers arrive out of order.
+      const request = (latestReload.current[child] ?? 0) + 1;
+      latestReload.current[child] = request;
+      void binding
+        .searchLov(appSlug, page.path, child, "", parentValues(lovParents, child, next))
+        .then((outcome) => {
+          if (latestReload.current[child] !== request) return;
+          const lov = outcome.ok ? outcome.lov : { entries: [], has_more: false };
+          setLists((current) => ({ ...current, [child]: { lov, version: (current[child]?.version ?? 0) + 1 } }));
+        });
+    }
+  };
+
   const setValue = (item: Item, name: string, value: ItemValue) => {
     const next = { ...values, [name]: value };
+    // A list that depends on this item no longer fits: clear its value and reload it.
+    const children = value === values[name] ? [] : dependents(lovParents, name);
+    for (const child of children) next[child] = null;
     setValues(next);
+    if (children.length > 0) reloadLists(children, next);
     setErrors((current) => {
       if (!(name in current)) return current;
       const rest = { ...current };
@@ -147,6 +185,13 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
       }
       setErrors({});
       if (outcome.items) setValues(outcome.items);
+      if (binding.filter && outcome.operation === "none" && !outcome.redirect) {
+        // The page's reports read the new values from the page state: render the page again,
+        // from its first page of rows.
+        if (window.location.search) router.replace(pathname);
+        else router.refresh();
+        return;
+      }
       if (outcome.redirect) {
         router.push(runtimeHref(appSlug, outcome.redirect));
         return;
@@ -203,17 +248,20 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
         {items.map((item) => {
           const name = qualifiedName(page, item);
           const clickable = (page.actions ?? []).some((a) => a.event === "click" && a.target === item.name);
+          const reloaded = lists[name];
           const field = (
             <Field
-              key={item.name}
+              key={reloaded ? `${item.name}#${reloaded.version}` : item.name}
               item={item}
               name={name}
               value={shownValue(item, name)}
               error={errors[name]}
               disabled={pending}
               readOnly={!changeable(item)}
-              lov={binding.lovs[name]}
-              onSearch={(search) => binding.searchLov(appSlug, page.path, name, search)}
+              lov={reloaded?.lov ?? binding.lovs[name]}
+              onSearch={(search) =>
+                binding.searchLov(appSlug, page.path, name, search, parentValues(lovParents, name, values))
+              }
               onChange={(v) => setValue(item, name, v)}
             />
           );
@@ -267,7 +315,7 @@ function Field({
   disabled: boolean;
   /** Not changeable now: read-only or display-only, or disabled or set by a dynamic action. */
   readOnly: boolean;
-  /** Table-LOV entries from the page state; static lists come from the metadata. */
+  /** Table or query list entries from the page state; static lists come from the metadata. */
   lov?: LovPage;
   onSearch: (search: string) => Promise<LovSearchOutcome>;
   onChange: (value: ItemValue) => void;

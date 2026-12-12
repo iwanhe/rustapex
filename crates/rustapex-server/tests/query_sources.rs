@@ -282,7 +282,8 @@ async fn query_reports_bind_the_page_state_and_the_signed_in_user(pool: PgPool) 
     assert_eq!(labels(&state.json["lovs"]["P10_APPROVER"]), ["Maya"]);
     assert_eq!(
         state.json["lov_parents"],
-        json!({ "P10_COST_CENTER": ["P10_DEPARTMENT"], "P10_APPROVER": ["P10_REGION_CODE"] })
+        json!({ "P10_COST_CENTER": ["P10_DEPARTMENT"] }),
+        "only parents the viewer can change"
     );
 
     // Each user sees their own requests: `:APP_USER` is the signed-in user.

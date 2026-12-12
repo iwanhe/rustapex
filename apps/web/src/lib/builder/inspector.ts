@@ -353,6 +353,8 @@ function expandObject(
     ];
   }
   if (name === "lov") {
+    // A list from a query (#124) has no editor yet: it is shown and kept as it is.
+    if ("query" in obj) return [field(name, spec, { kind: "readonly", json: true }, json(stored))];
     const isStatic = Array.isArray(obj.static);
     const isTable = typeof obj.table === "string";
     const kind = isStatic ? "static" : isTable ? "table" : "";
@@ -381,6 +383,10 @@ function expandObject(
       field("lov.table", t("table"), picker(lovDatasource ? discovery.tables[lovDatasource] : undefined, true, lovTable), lovTable, false),
       field("lov.value_column", t("value_column"), picker(lovColumns, true, textOf(obj.value_column)), textOf(obj.value_column), false),
       field("lov.label_column", t("label_column"), picker(lovColumns, true, textOf(obj.label_column)), textOf(obj.label_column), false),
+      // Parents of a cascading list (#122) have no editor yet; a table list keeps them.
+      ...(isTable && Array.isArray(obj.parents)
+        ? [field("lov.parents", t("parents"), { kind: "readonly", json: true }, json(obj.parents), false)]
+        : []),
     ];
   }
   return [field(name, spec, { kind: "readonly", json: true }, json(stored))];
@@ -603,7 +609,7 @@ export function setProperties(
     if (name.startsWith("lov.")) continue;
     setPath(target, name, value);
   }
-  if (values.has("lov.kind")) target.lov = lovValue(values);
+  if (values.has("lov.kind")) target.lov = lovValue(values, target.lov as Item["lov"] | undefined);
   // Optional objects whose required part is empty are removed as a whole.
   dropEmpty(target, "authorization", "roles");
   dropEmpty(target, "row_link", "page");
@@ -629,17 +635,20 @@ function dropEmpty(target: Record<string, unknown>, name: string, required: stri
   if (value && value[required] === undefined) delete target[name];
 }
 
-function lovValue(values: Map<string, unknown>): Item["lov"] | undefined {
+function lovValue(values: Map<string, unknown>, previous: Item["lov"] | undefined): Item["lov"] | undefined {
   switch (values.get("lov.kind")) {
     case "static":
       return { static: values.get("lov.static") as NonNullable<Extract<Item["lov"], { static: unknown }>>["static"] };
-    case "table":
+    case "table": {
+      const parents = previous && "table" in previous ? previous.parents : undefined;
       return {
         datasource: values.get("lov.datasource") as string,
         table: values.get("lov.table") as string,
         value_column: values.get("lov.value_column") as string,
         label_column: values.get("lov.label_column") as string,
+        ...(parents && parents.length > 0 ? { parents } : {}),
       };
+    }
     default:
       return undefined;
   }

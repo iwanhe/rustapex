@@ -14,6 +14,8 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Table list of values (values outside the list are refused) | item `department` |
 | Dynamic action: a large amount shows the finance notice (Phase 3) | action `finance_threshold` |
 | Optimistic locking: a save over someone else's change is refused (Phase 3) | every update and delete |
+| Report over a SQL query, filtered by values kept for each user (Phase 3) | page `requests_by_department` |
+| List of values from a SQL query (Phase 3) | item `department` on `requests_by_department` |
 
 ## Run it
 
@@ -43,11 +45,16 @@ Open <http://localhost:3000/apps/purchase-request>.
    Each change is in `audit_logs` with `andi` as actor. Open the same request in two tabs and save
    both: the second save is refused (409) and asks you to reload, and the refusal is audited as
    `conflict`.
-4. Sign out, sign in as **rina** (`APPROVER`). The report is there, but without the **New Request**
-   button, the **New Request** menu entry and the row links. Opening
+4. Back on the report as **andi**, press **By Department**. Pick *Information Technology* and
+   *Approved*, then **Apply**: the report below shows only those requests. Its rows come from a
+   SQL query whose bind variables (`:P20_DEPARTMENT`, `:P20_STATUS`) are bound from the values the
+   server keeps for you, never from the URL. Leave the page and come back: the filters are still
+   set. The department list comes from a query too.
+5. Sign out, sign in as **rina** (`APPROVER`). The report is there, but without the **New Request**
+   button, the **New Request** menu entry, the **By Department** button and the row links. Opening
    `/apps/purchase-request/requests/edit` directly answers **403** and is audited as
    `access_denied`; so is a direct API call to the submit endpoint.
-5. Sign out: the old session cookie no longer works.
+6. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).
@@ -59,4 +66,5 @@ These are known limits, not configuration you can switch on:
 - **Approval workflow and row ownership.** `status` is display-only and stays `DRAFT`; any
   `APP_USER` may edit any request.
 - **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
-- **Cascading or SQL-query lists of values.** `department` is a plain table LOV.
+- **Cascading lists of values.** The demo has no list that depends on another item; the
+  runtime supports them (`lov.parents`, see `docs/METADATA-SCHEMA.md`).

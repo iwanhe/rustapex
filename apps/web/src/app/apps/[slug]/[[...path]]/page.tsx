@@ -11,14 +11,15 @@ import { signOut } from "@/app/login/actions";
 import { ApiError, getAppShell, getPageState, getRegionRows, getRuntimePage, getSession } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
 import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
-import { tableSource } from "@/lib/sources";
+import { querySource, tableSource } from "@/lib/sources";
 
 import { searchLovAction, submitPageAction } from "./actions";
 
 /**
  * Runtime UI: renders any published application page from its metadata.
  * `/apps/{slug}` opens the home page; `/apps/{slug}/a/b` opens the page with path `/a/b`.
- * A page with a form is bound to a record with `?key=…` (E04-007), or to a new record.
+ * A page with a form is bound to a record with `?key=…` (E04-007), or to a new record; on a
+ * page without one, a region with items is a filter form for the page's query reports (#123).
  * Report regions load their rows here, with page, sort and search from the URL (E06-009).
  * Missing apps and pages, sign-in and access are answered with real status codes by the
  * proxy before this page streams (E04-009); the checks here cover the rest.
@@ -31,14 +32,26 @@ export default function RuntimePage({ params, searchParams }: PageProps<"/apps/[
   );
 }
 
-/** The page's form region with a table source (the server allows at most one). */
-function boundForm(regions: Region[] | undefined): Region | undefined {
+/** The first region of the page that `matches`, nested ones included. */
+function findRegion(regions: Region[] | undefined, matches: (region: Region) => boolean): Region | undefined {
   for (const region of regions ?? []) {
-    if (region.type === "form" && tableSource(region)) return region;
-    const nested = boundForm(region.regions);
+    if (matches(region)) return region;
+    const nested = findRegion(region.regions, matches);
     if (nested) return nested;
   }
   return undefined;
+}
+
+/**
+ * The page's form region with a table source (the server allows at most one), or else its
+ * first plain region with items: a filter form whose values the page's query reports read
+ * from the page state (#123).
+ */
+function boundForm(regions: Region[] | undefined): { region: Region; filter: boolean } | undefined {
+  const sourced = findRegion(regions, (r) => r.type === "form" && tableSource(r) !== undefined);
+  if (sourced) return { region: sourced, filter: false };
+  const filter = findRegion(regions, (r) => r.type === "region" && (r.items ?? []).length > 0);
+  return filter ? { region: filter, filter: true } : undefined;
 }
 
 /** Binds the page's form (if any) to the record `key`, or to a new record (E04-007). */
@@ -48,9 +61,10 @@ async function bindForm(
   locale: string | null,
   key: string | undefined,
 ): Promise<FormBinding | undefined> {
-  const region = boundForm(page.regions);
-  if (!region) return undefined;
-  const state = await getPageState(slug, page.path, key);
+  const bound = boundForm(page.regions);
+  if (!bound) return undefined;
+  const { region, filter } = bound;
+  const state = await getPageState(slug, page.path, filter ? undefined : key);
   return {
     regionId: region.id,
     // Every server render is a new binding, so the form starts from the server's values.
@@ -59,16 +73,20 @@ async function bindForm(
     items: state.items,
     rules: state.validation_rules,
     lovs: state.lovs ?? {},
+    lovParents: state.lov_parents ?? {},
+    filter,
     locale,
     submit: submitPageAction,
     searchLov: searchLovAction,
   };
 }
 
-/** Report regions with a table source, nested ones included (query sources are not served yet). */
+/** Report regions with a table or query source (#123), nested ones included. */
 function reportRegions(regions: Region[] | undefined): Region[] {
   return (regions ?? []).flatMap((region) => [
-    ...((region.type === "report" || region.type === "interactive_report") && tableSource(region) ? [region] : []),
+    ...((region.type === "report" || region.type === "interactive_report") && (tableSource(region) || querySource(region))
+      ? [region]
+      : []),
     ...reportRegions(region.regions),
   ]);
 }

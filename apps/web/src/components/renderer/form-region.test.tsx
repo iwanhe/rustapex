@@ -224,7 +224,7 @@ describe("EditableForm with lists and delete", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Search" }));
     });
-    expect(searchLov).toHaveBeenCalledWith("shop", "/edit", "P2_DEPARTMENT", "sal");
+    expect(searchLov).toHaveBeenCalledWith("shop", "/edit", "P2_DEPARTMENT", "sal", {});
     const select = screen.getByLabelText(/^Department/) as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.text)).toEqual(["—", "Warehouse", "Sales"]);
     expect(select.value).toBe("140");
@@ -263,6 +263,119 @@ describe("EditableForm with lists and delete", () => {
     expect(submit).toHaveBeenCalledWith("shop", "/edit", "DELETE", {});
     expect(router.push).toHaveBeenCalledWith("/apps/shop");
     confirm.mockRestore();
+  });
+});
+
+describe("EditableForm as a filter form with cascading lists (#122, #123)", () => {
+  const filters: Region = {
+    id: "filters",
+    type: "region",
+    items: [
+      {
+        name: "department",
+        type: "select",
+        lov: { datasource: "primary", query: { type: "sql", dialect: "postgres", statement: "select name, code from d" } },
+      },
+      {
+        name: "cost_center",
+        type: "select",
+        lov: {
+          datasource: "primary",
+          table: "cost_centers",
+          value_column: "code",
+          label_column: "name",
+          parents: [{ item: "department", column: "department" }],
+        },
+      },
+      {
+        name: "project",
+        type: "select",
+        lov: {
+          datasource: "primary",
+          table: "projects",
+          value_column: "code",
+          label_column: "name",
+          parents: [{ item: "cost_center", column: "cost_center" }],
+        },
+      },
+    ],
+    buttons: [{ name: "GO", label: "Go", action: "submit" }],
+  };
+  const desk: Page = { id: "desk", page_number: 10, name: "Desk", path: "/", regions: [filters] };
+  const list = (...labels: string[]) => ({
+    entries: labels.map((label) => ({ value: label.slice(0, 3).toUpperCase(), label })),
+    has_more: false,
+  });
+  const deskBinding = (extra: Partial<FormBinding>): FormBinding =>
+    binding(vi.fn(), {}, {
+      regionId: "filters",
+      items: { P10_DEPARTMENT: "FIN", P10_COST_CENTER: "LED", P10_PROJECT: "AUD" },
+      lovs: { P10_DEPARTMENT: list("Finance", "Information"), P10_COST_CENTER: list("Ledger"), P10_PROJECT: list("Audit") },
+      lovParents: { P10_COST_CENTER: ["P10_DEPARTMENT"], P10_PROJECT: ["P10_COST_CENTER"] },
+      filter: true,
+      rules: [],
+      ...extra,
+    });
+  const options = (label: RegExp) =>
+    Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((o) => o.text);
+
+  it("clears and reloads every list below a changed parent, with the new parent values", async () => {
+    const searchLov = vi.fn<FormBinding["searchLov"]>(async (_slug, _path, item) => ({
+      ok: true,
+      lov: item === "P10_COST_CENTER" ? list("Servers") : list(),
+    }));
+    render(<EditableForm region={filters} page={desk} appSlug="desk" pagePaths={{}} binding={deskBinding({ searchLov })} />);
+    expect(options(/^Cost center/)).toEqual(["—", "Ledger"]);
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Department/), { target: { value: "INF" } });
+    });
+    expect(searchLov).toHaveBeenCalledWith("desk", "/", "P10_COST_CENTER", "", { P10_DEPARTMENT: "INF" });
+    expect(searchLov).toHaveBeenCalledWith("desk", "/", "P10_PROJECT", "", { P10_COST_CENTER: "" });
+    expect(options(/^Cost center/)).toEqual(["—", "Servers"]);
+    expect((screen.getByLabelText(/^Cost center/) as HTMLSelectElement).value).toBe("");
+    expect(options(/^Project/)).toEqual(["—"]);
+    expect((screen.getByLabelText(/^Project/) as HTMLSelectElement).value).toBe("");
+  });
+
+  it("keeps the children when the parent keeps its value", async () => {
+    const searchLov = vi.fn<FormBinding["searchLov"]>();
+    render(<EditableForm region={filters} page={desk} appSlug="desk" pagePaths={{}} binding={deskBinding({ searchLov })} />);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Project/), { target: { value: "" } });
+    });
+    expect(searchLov).not.toHaveBeenCalled();
+    expect((screen.getByLabelText(/^Cost center/) as HTMLSelectElement).value).toBe("LED");
+  });
+
+  it("reloads the page after a submit so its reports read the new values", async () => {
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({
+      ok: true,
+      operation: "none",
+      key: null,
+      items: { P10_DEPARTMENT: "FIN", P10_COST_CENTER: "LED", P10_PROJECT: "AUD" },
+      redirect: null,
+    } satisfies SubmitOutcome);
+    window.history.replaceState(null, "", "/apps/desk");
+    render(<EditableForm region={filters} page={desk} appSlug="desk" pagePaths={{}} binding={deskBinding({ submit })} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    });
+    expect(submit).toHaveBeenCalledWith("desk", "/", "GO", {
+      P10_DEPARTMENT: "FIN",
+      P10_COST_CENTER: "LED",
+      P10_PROJECT: "AUD",
+    });
+    expect(router.refresh).toHaveBeenCalled();
+    expect(screen.queryByText("Saved.")).toBeNull();
+
+    // From a later page of rows, back to the first one.
+    window.history.replaceState(null, "", "/apps/desk?requests_page=3");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    });
+    expect(router.replace).toHaveBeenCalledWith("/apps/demo/expenses/edit");
+    window.history.replaceState(null, "", "/");
   });
 });
 

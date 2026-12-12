@@ -1,6 +1,6 @@
 # ADR-0015: Query sources: validated SQL text and the query builder
 
-- Status: Accepted
+- Status: Accepted; decision 4 superseded by [ADR-0022](0022-runtime-query-sources-and-cascading-lists.md)
 - Date: 2026-12-11
 
 ## Context
@@ -46,7 +46,7 @@ Two risks shape the design:
    SQL text. `contains` renders as `strpos(lower(col::text), lower($n::text)) > 0`, which needs no
    escaping of `%` and `_`. Golden files (`crates/rustapex-data/tests/golden/query`) pin the
    rendered PostgreSQL, and the rendered queries run against a real database in CI.
-4. **Not executed yet.** Running a query source needs page item values on pages without a form
+4. **Not executed yet** (superseded by ADR-0022: query sources run since 0.4.0). Running a query source needs page item values on pages without a form
    (search fields, filters), which arrive with dynamic actions and page item state (Phase 3).
    Until then query sources validate and save as drafts, **publish and rollback refuse them**
    (semantic issue at `…/source/query`), and the report rows endpoint answers 404 for such a

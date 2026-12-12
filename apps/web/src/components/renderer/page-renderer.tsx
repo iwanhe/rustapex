@@ -199,6 +199,8 @@ function ContainerRegion({ region, ctx }: { region: Region; ctx: RenderContext }
 }
 
 function StaticRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  // A region with items is a filter form for the page's query reports (#123).
+  if ((region.items ?? []).length > 0) return <FormRegion region={region} ctx={ctx} />;
   return (
     <Panel region={region}>
       {region.text && <p className="whitespace-pre-line leading-relaxed text-slate-700">{region.text}</p>}
@@ -250,9 +252,11 @@ function BreadcrumbRegion({ region, ctx }: { region: Region; ctx: RenderContext 
 }
 
 function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  const text = region.text && <p className="mb-4 whitespace-pre-line leading-relaxed text-slate-700">{region.text}</p>;
   if (ctx.form && ctx.form.regionId === region.id) {
     return (
       <Panel region={region}>
+        {text}
         <EditableForm
           // A new binding (another record, or a new record) starts a fresh form.
           key={ctx.form.instance}
@@ -268,6 +272,7 @@ function FormRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const items = (region.items ?? []).filter((item) => !item.hidden && item.type !== "hidden");
   return (
     <Panel region={region}>
+      {text}
       <form aria-label={region.title ?? region.id} className="grid gap-4 sm:grid-cols-2">
         {items.map((item) => {
           const field = <ItemField item={item} qualified={qualifiedName(ctx.page, item)} />;

@@ -117,6 +117,9 @@ async fn page_state(
     let user = viewer.identity.as_ref().map(|i| i.username.clone());
     let mut lovs = Lovs::new(&state, def, page, values.clone(), user);
     let mut lov_options = Map::new();
+    // Parents the viewer can change: the browser reloads the list when one of them changes,
+    // passing its value (`GET …/page/lov?P10_PARENT=…`); other parents keep the server's value.
+    let changeable = submittable(page, &items);
     let mut lov_parents = Map::new();
     for (item, visible) in items.iter() {
         let Some(lov) = item.lov.as_ref().filter(|_| *visible && has_list(item)) else {
@@ -126,7 +129,7 @@ async fn page_state(
         let parents: Vec<String> = lov
             .depends_on(page)
             .iter()
-            .filter(|p| items.visible(p))
+            .filter(|p| changeable.contains(p.as_str()))
             .map(|p| page.qualified_item_name(p))
             .collect();
         if !parents.is_empty() {
