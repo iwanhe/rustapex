@@ -62,6 +62,8 @@ undo as a Zustand store of designer state.
      `name`, `title`, `label`, `description`, `code` the target has;
    - an item is required when its column is `not null` without a default; empty optional items
      are left out of an insert, so the database fills its defaults;
+   - the report shows up to eight columns, newest first by the first timestamp (else date)
+     column it shows; the runtime sorts only by shown columns, and the key breaks ties;
    - ids, paths and page numbers never collide with existing ones (`_2` / `-2` suffixes, the
      next free block of ten), and a menu entry is added.
    Schema discovery now also reports `has_default`, `generated` and `references` per column

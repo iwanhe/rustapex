@@ -30,7 +30,8 @@ create table event_log (line text);";
 /// A new application as the Builder creates it: a home page and no datasource.
 const NEW_APP: &str = r#"{
   "schema_version": "1.1",
-  "application": { "id": "app_shop", "name": "Shop", "slug": "shop", "version": "0.1.0", "home_page": "home" },
+  "application": { "id": "app_shop", "name": "Shop", "slug": "shop", "version": "0.1.0", "home_page": "home",
+                   "security": { "authentication": false } },
   "pages": [{ "id": "home", "page_number": 1, "name": "Home", "path": "/" }]
 }"#;
 
@@ -178,6 +179,25 @@ async fn generates_report_and_form_pages_into_the_draft(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
+
+    // The published report runs: it sorts only by columns it shows (the key breaks ties).
+    let report = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/runtime/apps/shop/regions/purchase_requests_report/rows")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = report.status();
+    let bytes = report.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
 
     // Generating again (from the live version now) opens a new draft with fresh names.
     let (s, b) = generate(

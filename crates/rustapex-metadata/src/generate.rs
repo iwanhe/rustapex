@@ -361,10 +361,20 @@ pub fn crud_pages(
     source.insert("primary_key".into(), json!(key.name));
     let mut report_source = source.clone();
     report_source.insert("columns".into(), json!(report_columns));
-    report_source.insert(
-        "order_by".into(),
-        json!([{ "column": key.name, "direction": "desc" }]),
-    );
+    // Newest first by the first timestamp (else date) column shown. The runtime sorts only by
+    // columns the report selects; the primary key always breaks ties.
+    let newest = ["timestamp", "date"].iter().find_map(|kind| {
+        table
+            .columns
+            .iter()
+            .find(|c| report_columns.contains(&c.name.as_str()) && c.data_type.starts_with(kind))
+    });
+    if let Some(column) = newest {
+        report_source.insert(
+            "order_by".into(),
+            json!([{ "column": column.name, "direction": "desc" }]),
+        );
+    }
     report_source.insert("page_size".into(), json!(25));
 
     let report = json!({
@@ -546,6 +556,16 @@ mod tests {
         assert_eq!(source.primary_key.as_deref(), Some("id"));
         assert_eq!(source.columns.len(), 7);
         assert!(!source.columns.contains(&"id".to_owned()));
+        // Newest first, by a column the report shows: the runtime sorts only by those.
+        let order: Vec<_> = source
+            .order_by
+            .iter()
+            .map(|o| (o.column.as_str(), o.direction))
+            .collect();
+        assert_eq!(
+            order,
+            [("created_at", Some(crate::model::SortDirection::Desc))]
+        );
         assert_eq!(
             report.row_link.as_ref().unwrap().page,
             "purchase_requests_form"
@@ -699,6 +719,36 @@ mod tests {
             ]
         );
         assert_eq!(def.page("tasks_list").unwrap().path, "/tasks");
+        let source = def.page("tasks_list").unwrap().regions[0]
+            .table_source()
+            .unwrap();
+        let order: Vec<_> = source.order_by.iter().map(|o| o.column.as_str()).collect();
+        assert_eq!(order, ["due"]);
+    }
+
+    #[test]
+    fn sorts_only_by_columns_the_report_shows() {
+        // No date or timestamp to sort by: the primary key, which the report does not show,
+        // must not become the sort column (the runtime refuses it); it only breaks ties.
+        let table = TableShape {
+            schema: "public".to_owned(),
+            name: "tags".to_owned(),
+            columns: vec![
+                ColumnShape {
+                    primary_key: true,
+                    ..col("id", "bigint")
+                },
+                col("label", "text"),
+            ],
+        };
+        let out = crud_pages(&new_app(), &request(&table, &[])).unwrap();
+        let def = crate::validate(&out.definition).unwrap().definition;
+        let source = def.page("tags_list").unwrap().regions[0]
+            .table_source()
+            .unwrap();
+        assert_eq!(source.columns, ["label"]);
+        assert!(source.order_by.is_empty());
+        assert_eq!(source.primary_key.as_deref(), Some("id"));
     }
 
     #[test]
