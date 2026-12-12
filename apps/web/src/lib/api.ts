@@ -181,6 +181,12 @@ export interface DiscoveredColumn {
   data_type: string;
   nullable: boolean;
   primary_key: boolean;
+  /** The column has a default or is an identity column. */
+  has_default?: boolean;
+  /** The database computes the column (`generated always as`). */
+  generated?: boolean;
+  /** The column the single-column foreign key points at, if any. */
+  references?: { schema: string; table: string; column: string };
 }
 
 /** The tables and views a datasource exposes, for the Inspector's pickers (E08-007). */
@@ -248,6 +254,39 @@ export async function publishApplication(slug: string, csrfToken: string, draftC
     method: "POST",
     session: true,
     extraHeaders: { "x-csrf-token": csrfToken, "if-match": `"${draftChecksum}"` },
+  });
+}
+
+/** What `POST /generate` needs: the datasource, the table, and optionally how to declare it. */
+export interface GenerateRequest {
+  datasource: string;
+  table: string;
+  schema?: string;
+  connection_secret?: string;
+}
+
+/** The pages the generator added to the draft (E08-012). */
+export interface GeneratedPages extends SavedVersion {
+  report_page: string;
+  form_page: string;
+  skipped: string[];
+}
+
+/**
+ * Adds a report page and a form page for a table to the draft. `baseChecksum` is the checksum of
+ * the version the user looked at; the server refuses with 412 when the draft changed since.
+ */
+export async function generatePages(
+  slug: string,
+  csrfToken: string,
+  body: GenerateRequest,
+  baseChecksum: string,
+): Promise<GeneratedPages> {
+  return request(`/api/v1/applications/${enc(slug)}/generate`, {
+    method: "POST",
+    session: true,
+    body,
+    extraHeaders: { "x-csrf-token": csrfToken, "if-match": `"${baseChecksum}"` },
   });
 }
 

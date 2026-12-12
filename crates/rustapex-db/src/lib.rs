@@ -197,6 +197,21 @@ pub struct ColumnMetadata {
     pub data_type: String,
     pub nullable: bool,
     pub primary_key: bool,
+    /// The database fills the column when an insert leaves it out (a default or an identity).
+    pub has_default: bool,
+    /// Computed by the database (`generated always as …`); it cannot be written.
+    pub generated: bool,
+    /// The column a single-column foreign key points to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub references: Option<ColumnReference>,
+}
+
+/// The target of a single-column foreign key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ColumnReference {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

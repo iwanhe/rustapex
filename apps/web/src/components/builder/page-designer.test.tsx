@@ -16,6 +16,7 @@ import { PageDesigner } from "./page-designer";
 afterEach(() => {
   cleanup();
   editDraftAction.mockClear();
+  sessionStorage.clear();
 });
 
 const page: Page = {
@@ -50,6 +51,7 @@ function designer(selected?: ComponentRef, canWrite = true, canvas: ReactNode = 
       slug="demo"
       pageId="request_form"
       base={"a".repeat(64)}
+      definition={definition}
       canWrite={canWrite}
       selected={selected ? formatRef(selected) : undefined}
       palette={paletteEntries().map((e) => ({ ...e, placement: placement(definition, page, e, selected) }))}
@@ -187,5 +189,140 @@ describe("drag and drop (E08-008)", () => {
     designer({ kind: "region", id: "header" });
     expect(row("item:text").getAttribute("draggable")).toBe("true");
     expect(document.querySelector('[data-palette-entry="region:form"]')).toBeNull();
+  });
+});
+
+describe("undo, redo and shortcuts (E08-011)", () => {
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  const before: Definition = { ...definition, application: { ...definition.application, name: "Before" } };
+  const sent = (n = 0) => {
+    const call = editDraftAction.mock.calls[n] as unknown as [unknown, FormData];
+    return Object.fromEntries(call[1].entries());
+  };
+  const stored = () => JSON.parse(sessionStorage.getItem("rustapex.undo.demo") ?? "null");
+  /** History of this tab: the version shown (A) was made here from `before` (B). */
+  const seed = () =>
+    sessionStorage.setItem(
+      "rustapex.undo.demo",
+      JSON.stringify({ undo: [{ checksum: B, definition: before }], redo: [], last: { checksum: A, definition } }),
+    );
+
+  it("has nothing to undo at first and offers the shortcuts", async () => {
+    designer();
+    const undo = screen.getByRole("button", { name: "↶ Undo" });
+    await waitFor(() => expect(stored()).toMatchObject({ undo: [], redo: [], last: { checksum: A } }));
+    expect(undo.hasAttribute("disabled")).toBe(true);
+    expect(undo.getAttribute("aria-keyshortcuts")).toBe("Control+Z Meta+Z");
+    expect(screen.getByRole("button", { name: "↷ Redo" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("sends the version before the last edit back as the draft", async () => {
+    seed();
+    designer();
+    const undo = screen.getByRole("button", { name: "↶ Undo" });
+    await waitFor(() => expect(undo.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(editDraftAction).toHaveBeenCalledTimes(1));
+    expect(sent()).toMatchObject({ op: "restore_definition", history: "undo", base: A, slug: "demo" });
+    // Exactly the stored snapshot, so undo restores the exact previous metadata.
+    expect(JSON.parse(sent().definition as string)).toEqual(before);
+    expect(stored().pending).toEqual({ kind: "undo", base: A });
+  });
+
+  it("records an edit made here once the page shows its result", async () => {
+    const view = designer({ kind: "item", id: "amount" });
+    await waitFor(() => expect(stored()?.last?.checksum).toBe(A));
+    fireEvent.click(screen.getByRole("button", { name: "Move Amount up" }));
+    await waitFor(() => expect(editDraftAction).toHaveBeenCalledTimes(1));
+    expect(stored().pending).toEqual({ kind: "edit", base: A });
+    const after: Definition = { ...definition, application: { ...definition.application, name: "After" } };
+    view.rerender(
+      <PageDesigner
+        slug="demo"
+        pageId="request_form"
+        base={B}
+        definition={after}
+        canWrite
+        palette={[]}
+        datasources={["primary"]}
+        tree={componentTree(page)}
+        designHref="/builder/apps/demo/pages/request_form"
+        canvas={<p>canvas</p>}
+      />,
+    );
+    await waitFor(() => expect(stored().last.checksum).toBe(B));
+    expect(stored().undo).toEqual([{ checksum: A, definition }]);
+    expect(screen.getByRole("button", { name: "↶ Undo" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("undoes, redoes, duplicates and removes from the keyboard", async () => {
+    seed();
+    designer({ kind: "item", id: "amount" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "↶ Undo" }).hasAttribute("disabled")).toBe(false));
+    // Shortcuts wait while an edit is being saved; the mock saves at once.
+    const settled = () => waitFor(() => expect(screen.getByRole("button", { name: "↶ Undo" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(editDraftAction).toHaveBeenCalledTimes(1));
+    expect(sent(0)).toMatchObject({ op: "restore_definition", history: "undo" });
+    await settled();
+    fireEvent.keyDown(document.body, { key: "d", metaKey: true });
+    await waitFor(() => expect(editDraftAction).toHaveBeenCalledTimes(2));
+    expect(sent(1)).toMatchObject({ op: "duplicate_component", ref: "item:amount", page_id: "request_form" });
+    await settled();
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    await waitFor(() => expect(editDraftAction).toHaveBeenCalledTimes(3));
+    await settled();
+    expect(sent(2)).toMatchObject({ op: "remove_component", ref: "item:amount" });
+    // Nothing to redo yet: the shortcut says so and sends nothing.
+    fireEvent.keyDown(document.body, { key: "y", ctrlKey: true });
+    expect(within(screen.getByRole("toolbar", { name: "History" })).getByRole("status").textContent).toBe("Nothing to redo.");
+    expect(editDraftAction).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves keys typed in a field to the field, except save", async () => {
+    designer({ kind: "item", id: "amount" });
+    await waitFor(() => expect(stored()).not.toBeNull());
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "Delete" });
+    fireEvent.keyDown(field, { key: "z", ctrlKey: true });
+    expect(editDraftAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "s", ctrlKey: true });
+    expect(within(screen.getByRole("toolbar", { name: "History" })).getByRole("status").textContent).toBe("All changes are saved.");
+    field.remove();
+  });
+
+  it("saves the inspector tab being edited on Ctrl+S", async () => {
+    designer({ kind: "item", id: "amount" });
+    await waitFor(() => expect(stored()).not.toBeNull());
+    // An inspector tab as the panel renders it.
+    const form = document.createElement("form");
+    form.innerHTML = '<input name="op" value="set_properties"><input name="f.label" value="Total">';
+    const submitted = vi.fn((e: Event) => e.preventDefault());
+    form.addEventListener("submit", submitted);
+    screen.getByRole("toolbar", { name: "History" }).append(form);
+    (form.elements.namedItem("f.label") as HTMLInputElement).focus();
+    fireEvent.keyDown(document.activeElement!, { key: "s", ctrlKey: true });
+    expect(submitted).toHaveBeenCalledTimes(1);
+    form.remove();
+  });
+
+  it("gives readers no history and no shortcuts", async () => {
+    seed();
+    designer({ kind: "item", id: "amount" }, false);
+    expect(screen.queryByRole("toolbar", { name: "History" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(editDraftAction).not.toHaveBeenCalled();
+  });
+
+  it("offers Duplicate next to the selected component", () => {
+    designer({ kind: "item", id: "amount" });
+    const duplicate = screen.getByRole("button", { name: "Duplicate Amount" });
+    expect(Object.fromEntries(new FormData(duplicate.closest("form")!).entries())).toMatchObject({
+      op: "duplicate_component",
+      ref: "item:amount",
+    });
   });
 });

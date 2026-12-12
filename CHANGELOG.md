@@ -45,6 +45,24 @@ All notable changes to this project are documented here. The format follows
   users never see a draft, and only it may be framed by the same origin.
 - Playwright spec `07-inspector-dnd-preview`: drag a text item in, edit its label and reload, a
   refused value, preview at three widths, no draft preview for a runtime user.
+- Page Designer undo and redo (E08-011, #40, ADR-0020): snapshots of the whole draft per application
+  and browser tab, saved back through the validated `If-Match` save, so undo restores the exact
+  previous metadata; a change made elsewhere clears the history. Keyboard shortcuts Ctrl/⌘+Z,
+  Ctrl/⌘+Shift+Z (Ctrl+Y), Ctrl/⌘+D (duplicate, with fresh names and ids), Delete and Ctrl/⌘+S, with
+  Duplicate and Undo/Redo buttons as the accessible path.
+- Compare two revisions (E08-013, #41, FR-APP-004) at `/builder/apps/{slug}/diff`: pages, regions,
+  items, buttons, validations, dynamic actions, datasources and menu added, changed (with the
+  changed properties) or removed, keyed by id, then the YAML text diff in hunks.
+- CRUD page generator (E08-012, #39, ADR-0020): `POST /api/v1/applications/{slug}/generate`
+  (`apps:write`, optional `If-Match`) adds a report page, a form page, a menu entry and table LOVs
+  for single-column foreign keys to the draft from a table with a single-column primary key; it can
+  declare the datasource with a `RUSTAPEX_DB_*` secret (other secrets are refused). Builder wizard
+  "Generate from table" and `rustapex app generate <slug> --table <t>`.
+- Schema discovery reports `has_default`, `generated` and `references` (single-column foreign key)
+  for each column (additive).
+- Playwright spec `08-generator-undo-diff`: generate pages from `purchase_requests` in a new
+  application, undo and redo an edit, diff r1 against r2, publish and create a record through the
+  generated form.
 
 ## [0.2.0] — 2026-12-11 — Runtime MVP (Phase 1)
 

@@ -43,7 +43,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | Permission | Allows | ADMIN | DEVELOPER | AUDITOR |
 |---|---|---|---|---|
 | `apps:read` | list, view, export applications; list application roles | ✓ | ✓ | ✓ |
-| `apps:write` | create, save draft, publish, roll back, archive, validate; schema discovery | ✓ | ✓ | |
+| `apps:write` | create, save draft, publish, roll back, archive, validate; schema discovery; generate pages from a table | ✓ | ✓ | |
 | `roles:manage` | assign and remove application roles | ✓ | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);

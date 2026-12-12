@@ -42,3 +42,27 @@ fn init_then_validate() {
 
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn generate_refuses_unsafe_table_names_before_any_request() {
+    let root = std::env::temp_dir();
+    for args in [
+        ["app", "generate", "demo", "--table", "orders;drop"],
+        ["app", "generate", "demo", "--table", "Orders"],
+    ] {
+        let out = rustapex(&args, &root);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("lowercase letters"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let out = rustapex(
+        &[
+            "app", "generate", "demo", "--table", "orders", "--schema", "a.b",
+        ],
+        &root,
+    );
+    assert!(!out.status.success());
+}

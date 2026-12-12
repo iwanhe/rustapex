@@ -9,6 +9,7 @@ import {
   addComponent,
   componentTree,
   dropZones,
+  duplicateComponent,
   exists,
   formatRef,
   moveComponent,
@@ -323,6 +324,60 @@ describe("moveComponentTo (E08-008)", () => {
     expect(moveComponentTo(app(), "request_form", ref("item", "amount"), ref("item", "amount"))).toMatchObject({ ok: false });
     expect(moveComponentTo(app(), "request_form", ref("item", "ghost"), ref("item", "amount"))).toMatchObject({ ok: false });
     expect(moveComponentTo(app(), "nowhere", ref("item", "amount"), ref("item", "description"))).toMatchObject({ ok: false });
+  });
+});
+
+describe("duplicateComponent (E08-011)", () => {
+  it("puts a copy of an item with a free name right after it and selects the copy", () => {
+    const edit = ok(duplicateComponent(app(), "request_form", ref("item", "description")));
+    expect(form(edit.definition).items!.map((i) => i.name)).toEqual(["description", "description_2", "amount"]);
+    expect(form(edit.definition).items![1]).toEqual({ name: "description_2", type: "text", label: "Description" });
+    expect(edit).toMatchObject({ message: "“Description” duplicated.", select: ref("item", "description_2") });
+    // The next copy takes the next free name, and the original stays as it was.
+    const again = ok(duplicateComponent(edit.definition, "request_form", ref("item", "description")));
+    expect(form(again.definition).items!.map((i) => i.name)).toEqual(["description", "description_3", "description_2", "amount"]);
+  });
+
+  it("gives a copied button an unused upper-case name", () => {
+    const edit = ok(duplicateComponent(app(), "request_form", ref("button", "SAVE")));
+    expect(form(edit.definition).buttons!.map((b) => b.name)).toEqual(["SAVE", "SAVE_2"]);
+    expect(edit.select).toEqual(ref("button", "SAVE_2"));
+  });
+
+  it("renames every region, item and button inside a copied region", () => {
+    const p = page();
+    p.regions![1].regions![0].items = [{ name: "amount", type: "display_only" }];
+    const edit = ok(duplicateComponent(app([p]), "request_form", ref("region", "side")));
+    const regions = edit.definition.pages[0].regions!;
+    expect(regions.map((r) => r.id)).toEqual(["header", "side", "side_2", "trail"]);
+    expect(regions[2].regions!.map((r) => r.id)).toEqual(["note_2"]);
+    // `amount` is taken by the form and by the original note, so the copy is amount_2.
+    expect(regions[2].regions![0].items!.map((i) => i.name)).toEqual(["amount_2"]);
+    expect(edit.select).toEqual(ref("region", "side_2"));
+    // Region ids are unique across the application, not only the page.
+    const other: Page = { id: "other", page_number: 20, name: "Other", path: "/other", regions: [{ id: "side_2", type: "region" }] };
+    const across = ok(duplicateComponent(app([p, other]), "request_form", ref("region", "side")));
+    expect(across.definition.pages[0].regions![2].id).toBe("side_3");
+  });
+
+  it("copies validations and dynamic actions with new ids", () => {
+    const p = page();
+    p.actions = [{ id: "on_load", event: "load", execute: [{ type: "alert", value: "Hi." }] }];
+    const v = ok(duplicateComponent(app([p]), "request_form", ref("validation", "amount_positive")));
+    expect(v.definition.pages[0].validations!.map((x) => [x.id, x.item])).toEqual([
+      ["amount_positive", "amount"],
+      ["amount_positive_2", "amount"],
+    ]);
+    const a = ok(duplicateComponent(app([p]), "request_form", ref("action", "on_load")));
+    expect(a.definition.pages[0].actions!.map((x) => x.id)).toEqual(["on_load", "on_load_2"]);
+  });
+
+  it("leaves the definition it was given alone and refuses a missing component or page", () => {
+    const before = app();
+    duplicateComponent(before, "request_form", ref("region", "header"));
+    expect(before).toEqual(app());
+    expect(duplicateComponent(app(), "request_form", ref("item", "ghost"))).toMatchObject({ ok: false });
+    expect(duplicateComponent(app(), "nowhere", ref("item", "amount"))).toMatchObject({ ok: false });
   });
 });
 

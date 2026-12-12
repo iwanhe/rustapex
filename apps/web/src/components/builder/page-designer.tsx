@@ -1,7 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useRef, type DragEvent, type ReactNode, type RefObject } from "react";
+import {
+  useActionState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { editDraftAction } from "@/app/builder/actions";
 import {
@@ -13,6 +25,8 @@ import {
   type Placement,
   type TreeNode,
 } from "@/lib/builder/design";
+import type { Definition } from "@/lib/builder/definition";
+import { load, mark, observe, settle, store, target, type History, type MarkKind } from "@/lib/builder/history";
 import type { InspectorTab } from "@/lib/builder/inspector";
 import { IDLE } from "@/lib/builder/state";
 
@@ -26,6 +40,8 @@ interface Props {
   pageId: string;
   /** Checksum of the version shown; edits are refused when it changed (412). */
   base: string;
+  /** The version shown, kept for undo (E08-011). */
+  definition: Definition;
   canWrite: boolean;
   /** The selected component (`item:amount`), if any. */
   selected?: string;
@@ -60,8 +76,10 @@ function addName(entry: PaletteEntry): string {
  * the server validates every save.
  */
 export function PageDesigner(props: Props) {
-  const { slug, pageId, base, canWrite, selected, palette, datasources, tree, canvas, designHref, notice, inspector } = props;
+  const { slug, pageId, base, definition, canWrite, selected, palette, datasources, tree, canvas, designHref, notice, inspector } =
+    props;
   const [state, action, pending] = useActionState(editDraftAction, IDLE);
+  const undo = useUndo(slug, base, definition, canWrite, state.status === "error" ? state : undefined);
   const hrefFor = (ref: ComponentRef) => `${designHref}?sel=${encodeURIComponent(formatRef(ref))}`;
   const tabHref = (tab: InspectorTab) =>
     `${designHref}?sel=${encodeURIComponent(selected ?? "")}${tab === "general" ? "" : `&tab=${tab}`}`;
@@ -81,9 +99,28 @@ export function PageDesigner(props: Props) {
 
   const dropForm = useRef<HTMLFormElement>(null);
   const dropHandlers = useCanvasDrop(canWrite, dropForm);
+  const root = useRef<HTMLDivElement>(null);
+  const shortcutForm = useRef<HTMLFormElement>(null);
+  const [shortcutNote, setShortcutNote] = useState("");
+  useShortcuts(canWrite && !pending, root, shortcutForm, undo.history, selected, setShortcutNote);
 
   return (
-    <div className="flex flex-col gap-4" {...dropHandlers}>
+    <div ref={root} className="flex flex-col gap-4" onSubmitCapture={canWrite ? undo.onSubmit : undefined} {...dropHandlers}>
+      {canWrite && (
+        <>
+          <UndoBar history={undo.history} pending={pending} action={action} hidden={hidden} note={shortcutNote} />
+          <form ref={shortcutForm} action={action} hidden aria-hidden="true">
+            <input type="hidden" name="slug" value={slug} />
+            <input type="hidden" name="base" value={base} />
+            <input type="hidden" name="page_id" value={pageId} />
+            {/* Filled in by a keyboard shortcut. */}
+            <input type="hidden" name="op" defaultValue="" />
+            <input type="hidden" name="ref" defaultValue="" />
+            <input type="hidden" name="history" defaultValue="" />
+            <input type="hidden" name="definition" defaultValue="" />
+          </form>
+        </>
+      )}
       {canWrite && (
         <form ref={dropForm} action={action} hidden aria-hidden="true">
           <input type="hidden" name="slug" value={slug} />
@@ -133,6 +170,178 @@ export function PageDesigner(props: Props) {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+// --- undo, redo and shortcuts (E08-011) ----------------------------------------------------
+
+/** The tab's storage for the undo history; none when the browser refuses it. */
+function tabStorage(): Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const NO_STORAGE: Pick<Storage, "getItem" | "setItem"> = { getItem: () => null, setItem: () => {} };
+
+/** Tells the Designer that the stored history changed (sessionStorage sends no event in its own tab). */
+const historyListeners = new Set<() => void>();
+const subscribeHistory = (listener: () => void) => {
+  historyListeners.add(listener);
+  return () => historyListeners.delete(listener);
+};
+
+/**
+ * The undo history of this application in this tab (`lib/builder/history`), kept in the
+ * tab's storage and read after hydration, so Undo and Redo stay disabled until then. Every
+ * form submitted inside the Designer marks the edit it is about to make; the version the page
+ * shows next records it.
+ */
+function useUndo(slug: string, base: string, definition: Definition, enabled: boolean, refused?: unknown) {
+  const storage = useCallback(() => tabStorage() ?? NO_STORAGE, []);
+  const raw = useSyncExternalStore(
+    subscribeHistory,
+    () => storage().getItem(`rustapex.undo.${slug}`),
+    () => null,
+  );
+  const history = useMemo(() => load({ getItem: () => raw }, slug), [raw, slug]);
+  const update = useCallback(
+    (change: (h: History) => History) => {
+      const s = storage();
+      store(s, slug, change(load(s, slug)));
+      for (const listener of historyListeners) listener();
+    },
+    [storage, slug],
+  );
+
+  useEffect(() => {
+    if (enabled) update((h) => observe(h, { checksum: base, definition }));
+  }, [enabled, update, base, definition]);
+
+  useEffect(() => {
+    if (enabled && refused) update(settle);
+  }, [enabled, update, refused]);
+
+  const onSubmit = (e: FormEvent<HTMLDivElement>) => {
+    if (!(e.target instanceof HTMLFormElement) || e.target.getAttribute("method")?.toLowerCase() === "get") return;
+    const kind = (e.target.getAttribute("data-history") as MarkKind | null) ?? "edit";
+    update((h) => mark(h, kind, base));
+  };
+  return { history, onSubmit };
+}
+
+/** True when keys typed at `target` belong to a field. */
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
+/**
+ * Keyboard shortcuts of the Designer: Ctrl+Z (Cmd+Z on a Mac) undoes, Ctrl+Shift+Z or Ctrl+Y
+ * redoes, Delete removes the selected component, Ctrl+D duplicates it and Ctrl+S saves the
+ * inspector tab being edited. Every edit is saved at once, so Ctrl+S elsewhere only says so.
+ * Inside a field only Ctrl+S applies, so the field keeps its own undo and Delete.
+ */
+function useShortcuts(
+  enabled: boolean,
+  root: RefObject<HTMLDivElement | null>,
+  form: RefObject<HTMLFormElement | null>,
+  history: History,
+  selected: string | undefined,
+  say: (note: string) => void,
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    const submit = (fields: Record<string, string>, kind: MarkKind = "edit") => {
+      const f = form.current;
+      if (!f) return;
+      for (const name of ["op", "ref", "history", "definition"]) {
+        const input = f.elements.namedItem(name) as HTMLInputElement | null;
+        if (input) input.value = fields[name] ?? "";
+      }
+      f.setAttribute("data-history", kind);
+      f.requestSubmit();
+    };
+    const restore = (kind: "undo" | "redo") => {
+      const definition = target(history, kind);
+      if (!definition) return say(kind === "undo" ? "Nothing to undo." : "Nothing to redo.");
+      submit({ op: "restore_definition", history: kind, definition: JSON.stringify(definition) }, kind);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "s") {
+        e.preventDefault();
+        const active = document.activeElement?.closest("form");
+        const op = (active?.elements.namedItem("op") as HTMLInputElement | null)?.value;
+        if (active && root.current?.contains(active) && op === "set_properties") active.requestSubmit();
+        else say("All changes are saved.");
+        return;
+      }
+      if (typing(e.target)) return;
+      if (mod && key === "z") {
+        e.preventDefault();
+        restore(e.shiftKey ? "redo" : "undo");
+      } else if (mod && key === "y") {
+        e.preventDefault();
+        restore("redo");
+      } else if (mod && key === "d" && selected) {
+        e.preventDefault();
+        submit({ op: "duplicate_component", ref: selected });
+      } else if (!mod && (key === "delete" || key === "backspace") && selected) {
+        e.preventDefault();
+        submit({ op: "remove_component", ref: selected });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [enabled, root, form, history, selected, say]);
+}
+
+function UndoBar({
+  history,
+  pending,
+  action,
+  hidden,
+  note,
+}: {
+  history: History;
+  pending: boolean;
+  action: (form: FormData) => void;
+  hidden: (op: string) => ReactNode;
+  note: string;
+}) {
+  const step = (kind: "undo" | "redo") => {
+    const definition = target(history, kind);
+    return (
+      <form action={action} data-history={kind}>
+        {hidden("restore_definition")}
+        <input type="hidden" name="history" value={kind} />
+        <input type="hidden" name="definition" value={definition ? JSON.stringify(definition) : ""} />
+        <button
+          type="submit"
+          disabled={pending || !definition}
+          aria-keyshortcuts={kind === "undo" ? "Control+Z Meta+Z" : "Control+Shift+Z Meta+Shift+Z Control+Y"}
+          title={kind === "undo" ? "Undo (Ctrl+Z)" : "Redo (Ctrl+Shift+Z)"}
+          className={button}
+        >
+          {kind === "undo" ? "↶ Undo" : "↷ Redo"}
+        </button>
+      </form>
+    );
+  };
+  return (
+    <div role="toolbar" aria-label="History" className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+      {step("undo")}
+      {step("redo")}
+      <span>Ctrl+Z undo · Ctrl+Shift+Z redo · Delete removes · Ctrl+D duplicates · Ctrl+S saves</span>
+      <span role="status" className="text-slate-700">
+        {note}
+      </span>
     </div>
   );
 }
@@ -453,12 +662,24 @@ function TreeItem({ node, ...props }: TreeProps & { node: TreeNode }) {
               ↓ Down
             </button>
           </form>
+          <form action={action}>
+            {hidden("duplicate_component", ref)}
+            <button
+              type="submit"
+              disabled={pending}
+              className={button}
+              aria-label={`Duplicate ${node.label}`}
+              aria-keyshortcuts="Control+D Meta+D"
+            >
+              Duplicate
+            </button>
+          </form>
           <details className="text-xs">
             <summary className={`${button} cursor-pointer list-none text-rose-700`}>Remove…</summary>
             <form action={action} aria-label={`Remove ${node.label}`} className="mt-1 flex items-center gap-2">
               {hidden("remove_component", ref)}
               <span className="text-slate-600">{node.children.length > 0 ? "Removes everything in it." : "Removes it from the draft."}</span>
-              <button type="submit" disabled={pending} className={`${button} text-rose-700`}>
+              <button type="submit" disabled={pending} className={`${button} text-rose-700`} aria-keyshortcuts="Delete">
                 Remove {node.label}
               </button>
             </form>

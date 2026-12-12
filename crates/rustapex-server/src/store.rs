@@ -142,6 +142,25 @@ pub async fn get_version(
     row.map(VersionRow::into_record).transpose()
 }
 
+/// The version the Builder edits: the open draft, else the live version (whose edit opens a
+/// new draft), else the newest revision.
+pub async fn editable_version(
+    pool: &PgPool,
+    application_id: Uuid,
+) -> ApiResult<Option<VersionRecord>> {
+    let sql = sqlx::AssertSqlSafe(format!(
+        "select {VERSION_COLUMNS}, v.definition from application_versions v
+          where v.application_id = $1
+          order by (v.status = 'draft') desc, (v.status = 'published') desc, v.revision desc
+          limit 1"
+    ));
+    let row: Option<VersionRow> = sqlx::query_as(sql)
+        .bind(application_id)
+        .fetch_optional(pool)
+        .await?;
+    row.map(VersionRow::into_record).transpose()
+}
+
 /// The definition the runtime serves for `slug`, if the application is live, with the
 /// application's id.
 pub async fn published_definition(
