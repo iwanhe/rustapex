@@ -2,13 +2,24 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode, type SelectHTMLAttributes } from "react";
 
-import { isNumberMask, parseMaskedNumber } from "@/lib/format-mask";
+import {
+  browserSteps,
+  evaluateActions,
+  hiddenByAction,
+  itemEnabled,
+  itemShown,
+  namedValues,
+  pageItems,
+  type ActionStep,
+} from "@/lib/dynamic-actions";
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
 import type { ItemValues, LovEntry, LovPage, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
 import { validate, type ClientRule, type ItemValue } from "@/lib/validation";
+
+import { usePageActions } from "./page-actions";
 
 /** The page state a form region is bound to (from `GET …/page/state`). */
 export interface FormBinding {
@@ -38,18 +49,17 @@ interface Props {
 
 type Notice = { kind: "success" | "error"; text: string; details?: string[] } | null;
 
-/** Items the viewer sees, and of those, the ones they may change. */
-function shown(item: Item): boolean {
-  return !item.hidden && item.type !== "hidden";
-}
+/** Items the user may ever change; whether they may *now* is up to the dynamic actions. */
 function editable(item: Item): boolean {
-  return shown(item) && !item.read_only && item.type !== "display_only";
+  return !item.read_only && item.type !== "display_only" && item.type !== "hidden";
 }
 
 /**
  * An editable form region (E04-007/E04-011): controls bound to the server-side page state,
- * client-side validation with the server's rules (E04-012) and submit buttons. Hidden,
- * read-only and display-only items are never sent; the server keeps their values.
+ * client-side validation with the server's rules (E04-012) and submit buttons. The page's
+ * dynamic actions (E04-006, ADR-0021) run on every change: they show, hide, enable, disable
+ * and set items, and the server runs the same rules again on submit. Hidden, read-only,
+ * display-only, disabled and action-set items are never sent; the server keeps their values.
  */
 export function EditableForm({ region, page, appSlug, pagePaths, binding }: Props) {
   const router = useRouter();
@@ -58,44 +68,65 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice>(null);
   const [pending, startTransition] = useTransition();
-  const items = (region.items ?? []).filter(shown);
-  const byName = new Map(items.map((item) => [qualifiedName(page, item), item]));
+  const actions = usePageActions();
+  const all = pageItems(page);
+  const byQualified = new Map(all.map((item) => [qualifiedName(page, item), item]));
 
-  const setValue = (name: string, value: ItemValue) => {
-    setValues((current) => ({ ...current, [name]: value }));
+  // The page's dynamic actions over the current values (item name → canonical value).
+  const named = namedValues(page, values, binding.locale);
+  const { effects, values: derived } = evaluateActions(page, named);
+  const items = (region.items ?? []).filter((item) => item.type !== "hidden" && itemShown(page, effects, item));
+  const byName = new Map(items.map((item) => [qualifiedName(page, item), item]));
+  const changeable = (item: Item) => editable(item) && itemEnabled(effects, item.name);
+  const shownValue = (item: Item, name: string): ItemValue =>
+    effects.set.has(item.name) ? (derived[item.name] ?? null) : (values[name] ?? null);
+
+  // Regions the actions show or hide live outside the form.
+  useEffect(() => {
+    actions?.report(effects.shown);
+  });
+
+  // Alerts of `load` actions, once.
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (loaded.current || !actions) return;
+    loaded.current = true;
+    actions.run(browserSteps(page, "load", null, named));
+  });
+
+  const setValue = (item: Item, name: string, value: ItemValue) => {
+    const next = { ...values, [name]: value };
+    setValues(next);
     setErrors((current) => {
       if (!(name in current)) return current;
-      const next = { ...current };
-      delete next[name];
-      return next;
+      const rest = { ...current };
+      delete rest[name];
+      return rest;
     });
-  };
-
-  /** Canonical values for client-side checks: masked numbers are read back to decimals. */
-  const canonical = (): Record<string, ItemValue> => {
-    const out: Record<string, ItemValue> = {};
-    for (const [name, value] of Object.entries(values)) {
-      const mask = byName.get(name)?.format_mask;
-      out[name] =
-        typeof value === "string" && value.trim() !== "" && isNumberMask(mask)
-          ? (parseMaskedNumber(mask, value, binding.locale) ?? value)
-          : value;
-    }
-    return out;
+    const steps: ActionStep[] = browserSteps(page, "change", item.name, evaluateActions(page, namedValues(page, next, binding.locale)).values);
+    if (steps.length > 0) actions?.run(steps);
   };
 
   const run = (button: Button) => {
     if (button.action === "delete" && !window.confirm("Delete this record?")) return;
     let payload: ItemValues = {};
     if (button.action === "save" || button.action === "submit") {
-      const found = validate(binding.rules, canonical());
+      // Rules of items the actions hide do not apply: the user cannot see them.
+      const rules = binding.rules.filter((rule) => {
+        const item = byQualified.get(rule.item);
+        return !item || !hiddenByAction(page, effects, item);
+      });
+      const canonical = Object.fromEntries(
+        all.filter((item) => item.name in derived).map((item) => [qualifiedName(page, item), derived[item.name]]),
+      );
+      const found = validate(rules, canonical);
       setErrors(found);
       if (Object.keys(found).length > 0) {
         setNotice({ kind: "error", text: "Correct the highlighted items and try again." });
         return;
       }
       payload = Object.fromEntries(
-        items.filter(editable).map((item) => {
+        items.filter(changeable).map((item) => {
           const name = qualifiedName(page, item);
           return [name, values[name] ?? null];
         }),
@@ -134,6 +165,16 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
     });
   };
 
+  // `submit` steps of dynamic actions run this form's buttons.
+  useEffect(() => {
+    if (!actions) return;
+    actions.registerSubmit((name) => {
+      const button = findButton(page, name);
+      if (button) run(button);
+    });
+    return () => actions.registerSubmit(null);
+  });
+
   return (
     <form
       aria-label={region.title ?? region.id}
@@ -161,18 +202,27 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
       <div className="grid gap-4 sm:grid-cols-2">
         {items.map((item) => {
           const name = qualifiedName(page, item);
-          return (
+          const clickable = (page.actions ?? []).some((a) => a.event === "click" && a.target === item.name);
+          const field = (
             <Field
               key={item.name}
               item={item}
               name={name}
-              value={values[name] ?? null}
+              value={shownValue(item, name)}
               error={errors[name]}
               disabled={pending}
+              readOnly={!changeable(item)}
               lov={binding.lovs[name]}
               onSearch={(search) => binding.searchLov(appSlug, page.path, name, search)}
-              onChange={(v) => setValue(name, v)}
+              onChange={(v) => setValue(item, name, v)}
             />
+          );
+          return clickable && actions ? (
+            <div key={item.name} data-action-item={name} onClick={() => actions.click(item.name, derived)}>
+              {field}
+            </div>
+          ) : (
+            field
           );
         })}
       </div>
@@ -188,12 +238,24 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
   );
 }
 
+function findButton(page: Page, name: string): Button | undefined {
+  const walk = (regions: Region[]): Button | undefined => {
+    for (const r of regions) {
+      const found = (r.buttons ?? []).find((b) => b.name === name) ?? walk(r.regions ?? []);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return walk(page.regions ?? []);
+}
+
 function Field({
   item,
   name,
   value,
   error,
   disabled,
+  readOnly,
   lov,
   onSearch,
   onChange,
@@ -203,13 +265,14 @@ function Field({
   value: ItemValue;
   error?: string;
   disabled: boolean;
+  /** Not changeable now: read-only or display-only, or disabled or set by a dynamic action. */
+  readOnly: boolean;
   /** Table-LOV entries from the page state; static lists come from the metadata. */
   lov?: LovPage;
   onSearch: (search: string) => Promise<LovSearchOutcome>;
   onChange: (value: ItemValue) => void;
 }) {
   const label = item.label ?? humanize(item.name);
-  const readOnly = !editable(item);
   const describedBy = [error ? `${name}-error` : null, item.help_text ? `${name}-help` : null].filter(Boolean).join(" ");
   const common = {
     id: name,

@@ -27,7 +27,7 @@ use rustapex_db::DatabaseError;
 use serde::Serialize;
 
 pub use coerce::{coerce_json, coerce_str};
-pub use crud::{FormAccess, Record};
+pub use crud::{Expected, FormAccess, Record};
 pub use lov::{DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, MAX_LOV_ROWS, MAX_LOV_SEARCH};
 pub use query::{ParamSource, RenderedQuery, render_query};
 pub use report::{
@@ -48,6 +48,10 @@ pub enum DataError {
     InvalidValue { column: String, message: String },
     #[error("record not found")]
     NotFound,
+    /// The record changed since the caller read it (optimistic locking, FR-DATA-012); nothing
+    /// was written. Names the changed items.
+    #[error("the record was changed by someone else since it was read ({})", .0.join(", "))]
+    Conflict(Vec<String>),
     /// The metadata cannot be served against this table (no primary key, unknown column …).
     #[error("{0}")]
     Unsupported(String),
@@ -65,6 +69,9 @@ pub enum DataOperation {
     Delete,
     /// The audited change could not be committed; it did not happen.
     CommitFailed,
+    /// An update or delete was refused because the record changed since it was read; it did
+    /// not happen. `old` is the record as it is now, `new` what the caller tried to write.
+    Conflict,
 }
 
 /// One audited data change. `old`/`new` are plain JSON objects (column → value).

@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::mask::FormatMask;
 use crate::model::{
-    ActionStepType, ApplicationDefinition, ButtonAction, Item, ItemType, Lov, Page, Query,
-    QuerySource, Region, RegionSource, RegionType, Validation, ValidationType,
+    ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ConditionOperator,
+    DynamicAction, Item, ItemType, Lov, Page, Query, QuerySource, Region, RegionSource, RegionType,
+    Validation, ValidationType,
 };
 use crate::{Issue, IssueKind};
 
@@ -69,6 +70,17 @@ impl Checker<'_> {
                     ),
                 );
             }
+        }
+
+        if let Some(tz) = app.settings.as_ref().and_then(|s| s.timezone.as_deref())
+            && !known_time_zone(tz)
+        {
+            self.push(
+                "/application/settings/timezone",
+                format!(
+                    "unknown time zone `{tz}`; use an IANA name such as `Asia/Jakarta` or `UTC`"
+                ),
+            );
         }
 
         if let Some(nav) = &app.navigation {
@@ -223,34 +235,187 @@ impl Checker<'_> {
         }
 
         for (ai, action) in page.actions.iter().enumerate() {
-            let abase = format!("{base}/actions/{ai}");
-            if let Some(target) = &action.target
-                && !item_names.contains(target.as_str())
-                && !region_ids.contains(target.as_str())
-            {
+            self.action(
+                page,
+                action,
+                &format!("{base}/actions/{ai}"),
+                &item_names,
+                &region_ids,
+            );
+        }
+    }
+
+    /// Dynamic actions (ADR-0021): which steps an event may run, what each step targets, and
+    /// that a condition has an item to test.
+    fn action(
+        &mut self,
+        page: &Page,
+        action: &DynamicAction,
+        abase: &str,
+        item_names: &HashSet<&str>,
+        region_ids: &HashSet<&str>,
+    ) {
+        let target_is_item = action
+            .target
+            .as_deref()
+            .is_some_and(|t| item_names.contains(t));
+        match action.target.as_deref() {
+            Some(t) if !item_names.contains(t) && !region_ids.contains(t) => {
                 self.push(
                     format!("{abase}/target"),
-                    format!("unknown item or region `{target}`"),
+                    format!("unknown item or region `{t}`"),
                 );
             }
-            for (si, step) in action.execute.iter().enumerate() {
-                let spath = format!("{abase}/execute/{si}/target");
-                match (&step.target, step.kind) {
-                    (None, kind) if kind.requires_target() => {
-                        self.push(spath, format!("step `{kind:?}` requires a target"));
-                    }
-                    (Some(t), ActionStepType::Navigate) if !self.page_exists(t) => {
-                        self.push(spath, format!("unknown page `{t}`"));
-                    }
-                    (Some(t), kind)
-                        if kind != ActionStepType::Navigate
-                            && !item_names.contains(t.as_str())
-                            && !region_ids.contains(t.as_str()) =>
-                    {
-                        self.push(spath, format!("unknown item or region `{t}`"));
-                    }
-                    _ => {}
+            Some(t) if action.event == ActionEvent::Change && !item_names.contains(t) => {
+                self.push(
+                    format!("{abase}/target"),
+                    format!("a `change` action listens to an item; `{t}` is a region"),
+                );
+            }
+            None if matches!(action.event, ActionEvent::Change | ActionEvent::Click) => {
+                self.push(
+                    format!("{abase}/target"),
+                    format!("a `{}` action needs a target", event_name(action.event)),
+                );
+            }
+            _ => {}
+        }
+        if action.condition.is_some() && !target_is_item && action.target.is_some() {
+            self.push(
+                format!("{abase}/condition"),
+                "a condition tests the value of the action's target, which must be an item",
+            );
+        } else if action.condition.is_some() && action.target.is_none() {
+            self.push(
+                format!("{abase}/condition"),
+                "a condition tests the value of the action's target item; set `target`",
+            );
+        }
+        if let Some(c) = &action.condition {
+            let unary = matches!(
+                c.operator,
+                ConditionOperator::IsNull | ConditionOperator::IsNotNull
+            );
+            match (unary, &c.value) {
+                (true, Some(_)) => self.push(
+                    format!("{abase}/condition/value"),
+                    format!("operator `{:?}` takes no value", c.operator),
+                ),
+                (false, None) => self.push(
+                    format!("{abase}/condition/value"),
+                    format!("operator `{:?}` needs a value", c.operator),
+                ),
+                _ => {}
+            }
+        }
+
+        let buttons: HashMap<&str, ButtonAction> = page
+            .all_regions()
+            .flat_map(|r| &r.buttons)
+            .map(|b| (b.name.as_str(), b.action))
+            .collect();
+        for (si, step) in action.execute.iter().enumerate() {
+            let spath = format!("{abase}/execute/{si}");
+            let kind = step.kind;
+            if kind == ActionStepType::ExecuteQuery {
+                self.push(
+                    format!("{spath}/type"),
+                    "`execute_query` is not supported yet; it arrives with runtime query sources (#123)",
+                );
+                continue;
+            }
+            if !event_allows(action.event, kind) {
+                self.push(
+                    format!("{spath}/type"),
+                    format!(
+                        "a `{}` action cannot run `{}`; allowed: {}",
+                        event_name(action.event),
+                        step_name(kind),
+                        allowed_steps(action.event)
+                    ),
+                );
+            }
+            let tpath = format!("{spath}/target");
+            match (&step.target, kind) {
+                (None, kind) if kind.requires_target() => {
+                    self.push(
+                        tpath,
+                        format!("step `{}` requires a target", step_name(kind)),
+                    );
                 }
+                (Some(_), ActionStepType::Alert | ActionStepType::Submit) => {
+                    self.push(tpath, format!("step `{}` takes no target", step_name(kind)));
+                }
+                (Some(t), ActionStepType::Navigate) => {
+                    if !self.page_exists(t) {
+                        self.push(tpath, format!("unknown page `{t}`"));
+                    }
+                }
+                (
+                    Some(t),
+                    ActionStepType::SetValue | ActionStepType::Enable | ActionStepType::Disable,
+                ) => {
+                    if !item_names.contains(t.as_str()) {
+                        self.push(
+                            tpath,
+                            format!(
+                                "step `{}` targets an item; `{t}` is not one",
+                                step_name(kind)
+                            ),
+                        );
+                    }
+                }
+                (Some(t), ActionStepType::Refresh) => {
+                    if !region_ids.contains(t.as_str()) {
+                        self.push(
+                            tpath,
+                            format!("step `refresh` targets a region; `{t}` is not one"),
+                        );
+                    }
+                }
+                (Some(t), _)
+                    if !item_names.contains(t.as_str()) && !region_ids.contains(t.as_str()) =>
+                {
+                    self.push(tpath, format!("unknown item or region `{t}`"));
+                }
+                _ => {}
+            }
+            let vpath = format!("{spath}/value");
+            match kind {
+                ActionStepType::Alert => {
+                    if !step
+                        .value
+                        .as_ref()
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| !v.trim().is_empty())
+                    {
+                        self.push(vpath, "step `alert` needs the message text as `value`");
+                    }
+                }
+                ActionStepType::Submit => match step.value.as_ref().and_then(|v| v.as_str()) {
+                    Some(name) => match buttons.get(name) {
+                        None => self.push(vpath, format!("unknown button `{name}`")),
+                        Some(ButtonAction::Navigate | ButtonAction::Cancel) => {
+                            self.push(vpath, format!("button `{name}` does not submit the page"))
+                        }
+                        Some(_) => {}
+                    },
+                    None => self.push(
+                        vpath,
+                        "step `submit` needs the name of the button to submit as `value`",
+                    ),
+                },
+                ActionStepType::Show
+                | ActionStepType::Hide
+                | ActionStepType::Enable
+                | ActionStepType::Disable
+                | ActionStepType::Refresh
+                | ActionStepType::Navigate
+                    if step.value.is_some() =>
+                {
+                    self.push(vpath, format!("step `{}` takes no value", step_name(kind)));
+                }
+                _ => {}
             }
         }
     }
@@ -281,6 +446,19 @@ impl Checker<'_> {
                                     format!("{rbase}/items[{}]/source", item.name),
                                     format!(
                                         "column `{col}` is not listed in the region source columns"
+                                    ),
+                                );
+                            }
+                        }
+                        // A report may only sort by a column it reads (#129): the server
+                        // allowlists sort columns, so anything else fails at run time.
+                        for (i, o) in table.order_by.iter().enumerate() {
+                            if !table.columns.contains(&o.column) {
+                                self.push(
+                                    format!("{rbase}/source/order_by/{i}/column"),
+                                    format!(
+                                        "column `{}` is not listed in the region source columns",
+                                        o.column
                                     ),
                                 );
                             }
@@ -368,6 +546,64 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// Steps an event may run (ADR-0021). `change`/`load` decide what the page shows, `click`
+/// only acts in the browser, `submit`/`before_save` only set values on the server.
+fn event_allows(event: ActionEvent, step: ActionStepType) -> bool {
+    use ActionStepType as S;
+    match event {
+        // `refresh` reloads the page's data and so the form: only a click may ask for that.
+        ActionEvent::Change | ActionEvent::Load => matches!(
+            step,
+            S::Show | S::Hide | S::Enable | S::Disable | S::SetValue | S::Alert
+        ),
+        ActionEvent::Click => matches!(step, S::Alert | S::Navigate | S::Submit | S::Refresh),
+        ActionEvent::Submit | ActionEvent::BeforeSave => step == S::SetValue,
+    }
+}
+
+fn allowed_steps(event: ActionEvent) -> &'static str {
+    match event {
+        ActionEvent::Change | ActionEvent::Load => "show, hide, enable, disable, set_value, alert",
+        ActionEvent::Click => "alert, navigate, submit, refresh",
+        ActionEvent::Submit | ActionEvent::BeforeSave => "set_value",
+    }
+}
+
+fn event_name(event: ActionEvent) -> &'static str {
+    match event {
+        ActionEvent::Click => "click",
+        ActionEvent::Change => "change",
+        ActionEvent::Submit => "submit",
+        ActionEvent::Load => "load",
+        ActionEvent::BeforeSave => "before_save",
+    }
+}
+
+fn step_name(step: ActionStepType) -> &'static str {
+    use ActionStepType as S;
+    match step {
+        S::Show => "show",
+        S::Hide => "hide",
+        S::SetValue => "set_value",
+        S::Enable => "enable",
+        S::Disable => "disable",
+        S::Refresh => "refresh",
+        S::Navigate => "navigate",
+        S::Submit => "submit",
+        S::Alert => "alert",
+        S::ExecuteQuery => "execute_query",
+    }
+}
+
+/// An IANA time zone name, spelled exactly as the database spells it (`Asia/Jakarta`, `UTC`).
+fn known_time_zone(name: &str) -> bool {
+    jiff::tz::db()
+        .get(name)
+        .ok()
+        .and_then(|tz| tz.iana_name().map(|n| n == name))
+        .unwrap_or(false)
 }
 
 impl Checker<'_> {

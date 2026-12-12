@@ -164,6 +164,25 @@ export function componentPointer(definition: Definition, pageId: string, ref: Co
   return walk(page.regions ?? [], base);
 }
 
+/**
+ * Every path under which the server may report issues about the component `ref` names: its
+ * JSON pointer, and for regions, items and buttons the named form that cross-reference checks
+ * use (`/pages/2/regions[header]/items[amount]`).
+ */
+export function componentIssuePaths(definition: Definition, pageId: string, ref: ComponentRef): string[] {
+  const pointer = componentPointer(definition, pageId, ref);
+  if (pointer === undefined) return [];
+  const pageIndex = definition.pages.findIndex((p) => p.id === pageId);
+  const at = locate(definition.pages[pageIndex], ref);
+  const base = `/pages/${pageIndex}`;
+  if (ref.kind === "region") return [pointer, `${base}/regions[${ref.id}]`];
+  if ((ref.kind === "item" || ref.kind === "button") && at?.region) {
+    const list = ref.kind === "item" ? "items" : "buttons";
+    return [pointer, `${base}/regions[${at.region.id}]/${list}[${ref.id}]`];
+  }
+  return [pointer];
+}
+
 /** True when `ref` names a component of `page`. */
 export function exists(page: Page, ref: ComponentRef | undefined): boolean {
   return ref !== undefined && locate(page, ref) !== undefined;

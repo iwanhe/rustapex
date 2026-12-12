@@ -1,4 +1,4 @@
-# Purchase Request — Phase 1 reference application
+# Purchase Request — reference application
 
 The Phase 1 acceptance demo (E04-014): a small but real business application built only from
 metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
@@ -12,6 +12,8 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Form bound to a table: create, update, delete, audit | page `request_form` |
 | Server-side validation, required items, format mask | `validations`, `required`, `format_mask` |
 | Table list of values (values outside the list are refused) | item `department` |
+| Dynamic action: a large amount shows the finance notice (Phase 3) | action `finance_threshold` |
+| Optimistic locking: a save over someone else's change is refused (Phase 3) | every update and delete |
 
 ## Run it
 
@@ -35,9 +37,12 @@ Open <http://localhost:3000/apps/purchase-request>.
    Sort by a column, search for `server rack`, page to the second page.
 2. Press **New Request**. Leave the description empty and enter `-5` as amount, then **Save**: each
    item shows its error and nothing is stored. Pick a department, fix the values, **Save**: the
-   request gets the next number (`PR-00041`) and you are back on the report.
+   request gets the next number (`PR-00041`) and you are back on the report. While you type an
+   amount over 50.000.000 the finance notice shows under the form; it hides again below that.
 3. Open the new request with its row link, change the amount, **Save**. Then **Delete** it.
-   Each change is in `audit_logs` with `andi` as actor.
+   Each change is in `audit_logs` with `andi` as actor. Open the same request in two tabs and save
+   both: the second save is refused (409) and asks you to reload, and the refusal is audited as
+   `conflict`.
 4. Sign out, sign in as **rina** (`APPROVER`). The report is there, but without the **New Request**
    button, the **New Request** menu entry and the row links. Opening
    `/apps/purchase-request/requests/edit` directly answers **403** and is audited as
@@ -49,13 +54,9 @@ and in the browser (`tests/e2e`).
 
 ## What it does not show yet
 
-These are known Phase 1 limits, not configuration you can switch on:
+These are known limits, not configuration you can switch on:
 
-- **Dynamic actions** (Phase 3). The earlier draft of this demo set a hidden "finance approval"
-  flag from the amount with a dynamic action; it was removed because the runtime has no dynamic
-  actions and refuses changes to hidden items.
 - **Approval workflow and row ownership.** `status` is display-only and stays `DRAFT`; any
   `APP_USER` may edit any request.
-- **Optimistic locking.** The last save wins when two people edit the same request.
 - **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
 - **Cascading or SQL-query lists of values.** `department` is a plain table LOV.

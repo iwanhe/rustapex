@@ -85,7 +85,7 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 | FR-DATA-007 | Transaction management | P0 | ✅ adapter transactions with statement timeout (E05-008); each submit change is one transaction, audited before commit |
 | FR-DATA-008/009/010 | Pagination / sorting / filtering | P0 | ✅ `ReportAccess` + `GET …/regions/{id}/rows` (allowlisted columns, bound values) |
 | FR-DATA-011 | Data validation | P0 | ✅ required, min/max length, greater/less than, range, pattern (linear-time), email; enforced on submit (422 per item) and repeated in the browser (E04-012) |
-| FR-DATA-012 | Optimistic locking | P1 | ☐ |
+| FR-DATA-012 | Optimistic locking | P1 | ✅ a page submit that would update or delete a record changed since it was opened is refused (409) and audited as `conflict` (#121, ADR-0021) |
 | FR-DATA-013/014 | CSV / Excel export | P1 | ☐ |
 | FR-DATA-015 | Multiple database connections | P1 | ☐ |
 
@@ -93,7 +93,17 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 
 Declarative, event-driven behaviour without JavaScript. Events: click, change, submit, load,
 before_save. Actions: show, hide, set_value, enable, disable, refresh, navigate, submit, alert,
-execute_query. **Status:** schema + reference validation ✅, execution ☐ (Phase 3).
+execute_query. **Status:** schema + reference validation ✅; execution ✅ (E04-013, #49,
+ADR-0021): the browser runs the actions and the server repeats the state rules on submit, so a
+hidden or disabled item cannot be submitted and `set_value` results are applied on the server.
+Publish refuses steps the runtime cannot run for an event; `execute_query` arrives with runtime
+query sources (#123).
+
+| Event | Steps it may run | Where |
+|---|---|---|
+| `change`, `load` | show, hide, enable, disable, set_value, alert | browser, repeated on the server for show/hide/enable/disable/set_value |
+| `click` | alert, navigate, submit, refresh | browser |
+| `submit`, `before_save` | set_value | server, on submit |
 
 ```yaml
 actions:

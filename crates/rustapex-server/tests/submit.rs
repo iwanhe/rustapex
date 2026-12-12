@@ -99,6 +99,10 @@ fn definition() -> Value {
 
 impl App {
     async fn new(pool: PgPool) -> Self {
+        Self::with(pool, definition()).await
+    }
+
+    async fn with(pool: PgPool, doc: Value) -> Self {
         sqlx::raw_sql(
             "create table purchase_requests (
                 id              bigint generated always as identity primary key,
@@ -125,7 +129,6 @@ impl App {
             )),
             pool,
         };
-        let doc = definition();
         let created = app.admin(Method::POST, "/api/v1/applications", doc).await;
         assert_eq!(created.status, StatusCode::CREATED, "{}", created.json);
         let published = app
@@ -666,4 +669,139 @@ async fn cancel_forgets_the_bound_record(pool: PgPool) {
     let rows = app.rows().await;
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].2, "100.00");
+}
+
+/// FR-DATA-012: two sessions open the same record; the second save and a delete of the changed
+/// row are refused with 409 and audited, and the row keeps the first save.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_record_changed_since_it_was_opened_is_not_overwritten(pool: PgPool) {
+    let app = App::new(pool).await;
+    sqlx::query(
+        "insert into purchase_requests (request_date, department, amount)
+         values ('2026-11-30', 'FIN', 100)",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    app.user("ana", &["APP_USER"]).await;
+    app.user("boss", &["APP_USER", "APPROVER"]).await;
+    let ana = app.login("ana").await;
+    let boss = app.login("boss").await;
+    app.state(&ana, Some("1")).await;
+    app.state(&boss, Some("1")).await;
+
+    let first = app
+        .submit(&ana, "SAVE", json!({ "P10_AMOUNT": "250,00" }))
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.json);
+
+    let second = app
+        .submit(&boss, "SAVE", json!({ "P10_NOTE": "mine" }))
+        .await;
+    assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.json);
+    assert_eq!(second.code(), "conflict");
+    let delete = app.submit(&boss, "DELETE", json!({})).await;
+    assert_eq!(delete.status, StatusCode::CONFLICT, "{}", delete.json);
+
+    let rows = app.rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].2, "250.00", "the row keeps the first save");
+    assert_eq!(rows[0].4, None);
+
+    let audit = app.record_audit().await;
+    let actions: Vec<_> = audit.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(actions, ["update", "conflict", "conflict"]);
+    assert_eq!(audit[1].1, "boss");
+    assert_eq!(audit[1].4.as_ref().unwrap()["amount"], "250.00");
+    assert_eq!(audit[1].5.as_ref().unwrap()["note"], "mine");
+
+    // After reloading, the change goes through.
+    app.state(&boss, Some("1")).await;
+    let again = app
+        .submit(&boss, "SAVE", json!({ "P10_NOTE": "mine" }))
+        .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.json);
+    assert_eq!(app.rows().await[0].4.as_deref(), Some("mine"));
+}
+
+/// #49 / ADR-0021: the server runs the page's dynamic actions on the submitted values. An item
+/// the actions hide or disable cannot be sent; a `set_value` lands in the record.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn dynamic_actions_are_enforced_on_submit(pool: PgPool) {
+    let mut doc = definition();
+    let page = &mut doc["pages"][1];
+    // `note` is hidden until the amount passes the threshold.
+    page["regions"][0]["items"][4]["hidden"] = json!(true);
+    page["actions"] = json!([
+        { "id": "finance_threshold", "event": "change", "target": "amount",
+          "condition": { "operator": "greater_than", "value": 1000 },
+          "execute": [ { "type": "show", "target": "note" },
+                       { "type": "set_value", "target": "approval_level", "value": "FINANCE" } ] },
+        { "id": "finance_locks_note", "event": "change", "target": "department",
+          "condition": { "operator": "equals", "value": "FIN" },
+          "execute": [ { "type": "disable", "target": "note" } ] }
+    ]);
+    let app = App::with(pool, doc).await;
+    app.user("ana", &["APP_USER"]).await;
+    let s = app.login("ana").await;
+    app.state(&s, None).await;
+    let base = json!({ "P10_REQUEST_DATE": "2026-12-01", "P10_DEPARTMENT": "IT" });
+    let with = |extra: Value| {
+        let mut items = base.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            items[k] = v.clone();
+        }
+        items
+    };
+
+    // Below the threshold the note is hidden: sending it is tampering.
+    let hidden = app
+        .submit(
+            &s,
+            "SAVE",
+            with(json!({ "P10_AMOUNT": "500,00", "P10_NOTE": "x" })),
+        )
+        .await;
+    assert_eq!(hidden.status, StatusCode::FORBIDDEN, "{}", hidden.json);
+    // A value the actions set cannot be sent either.
+    let level = app
+        .submit(
+            &s,
+            "SAVE",
+            with(json!({ "P10_AMOUNT": "5000,00", "P10_APPROVAL_LEVEL": "LOW" })),
+        )
+        .await;
+    assert_eq!(level.status, StatusCode::FORBIDDEN, "{}", level.json);
+    // A disabled item neither.
+    let disabled = app
+        .submit(
+            &s,
+            "SAVE",
+            with(json!({ "P10_AMOUNT": "5000,00", "P10_DEPARTMENT": "FIN", "P10_NOTE": "x" })),
+        )
+        .await;
+    assert_eq!(disabled.status, StatusCode::FORBIDDEN, "{}", disabled.json);
+    assert!(app.rows().await.is_empty());
+
+    // Below the threshold the record keeps the default level.
+    let small = app
+        .submit(&s, "SAVE", with(json!({ "P10_AMOUNT": "500,00" })))
+        .await;
+    assert_eq!(small.status, StatusCode::OK, "{}", small.json);
+    assert_eq!(app.rows().await[0].5.as_deref(), Some("STANDARD"));
+
+    // Above it the note may be sent and the level becomes FINANCE.
+    let big = app
+        .submit(
+            &s,
+            "SAVE",
+            with(json!({ "P10_AMOUNT": "5000,00", "P10_NOTE": "big" })),
+        )
+        .await;
+    assert_eq!(big.status, StatusCode::OK, "{}", big.json);
+    let row = &app.rows().await[0];
+    assert_eq!(row.2, "5000.00");
+    assert_eq!(row.4.as_deref(), Some("big"));
+    assert_eq!(row.5.as_deref(), Some("FINANCE"));
+    assert_eq!(big.json["items"]["P10_APPROVAL_LEVEL"], "FINANCE");
 }

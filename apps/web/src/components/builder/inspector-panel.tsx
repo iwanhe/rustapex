@@ -15,8 +15,8 @@ export interface InspectorData {
   fields: InspectorField[];
   tabs: InspectorTab[];
   tab: InspectorTab;
-  /** JSON pointer of the component, to sort the server's issues into fields. */
-  pointer?: string;
+  /** Paths of the component (JSON pointer, named form), to sort the server's issues into fields. */
+  pointer?: string | string[];
   /** Schema discovery could not be reached: table and column pickers are free text. */
   discoveryNote?: string;
 }

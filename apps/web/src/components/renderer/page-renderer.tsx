@@ -7,7 +7,10 @@ import { ariaSort, cellText, nextSort, reportHref, type ReportQuery } from "@/li
 import { declaredColumns } from "@/lib/sources";
 import type { ReportRows } from "@/lib/types";
 
+import { namedValues } from "@/lib/dynamic-actions";
+
 import { EditableForm, type FormBinding } from "./form-region";
+import { ActionRegion, PageActions } from "./page-actions";
 
 export { runtimeHref };
 
@@ -75,7 +78,27 @@ export const componentRegistry: Record<Region["type"], RegionComponent> = {
   interactive_report: ReportRegion,
 };
 
+/** Whether the page's dynamic actions run (E04-006): the runtime only, not the designer or preview. */
+function runsActions(ctx: RenderContext): boolean {
+  return (ctx.page.actions ?? []).length > 0 && !ctx.designer && !ctx.href;
+}
+
 export function PageRenderer({ ctx }: { ctx: RenderContext }) {
+  const article = <PageArticle ctx={ctx} />;
+  if (!runsActions(ctx)) return article;
+  return (
+    <PageActions
+      page={ctx.page}
+      appSlug={ctx.appSlug}
+      pagePaths={ctx.pagePaths}
+      initial={ctx.form ? namedValues(ctx.page, ctx.form.items, ctx.form.locale) : {}}
+    >
+      {article}
+    </PageActions>
+  );
+}
+
+function PageArticle({ ctx }: { ctx: RenderContext }) {
   const { page } = ctx;
   const columns = columnCount(page);
   const regions = page.regions ?? [];
@@ -105,7 +128,14 @@ export function PageRenderer({ ctx }: { ctx: RenderContext }) {
 export function RegionRenderer({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const Component = componentRegistry[region.type] ?? UnsupportedRegion;
   const node = <Component region={region} ctx={ctx} />;
-  return ctx.designer ? ctx.designer.frame({ kind: "region", id: region.id }, region.title ?? humanize(region.id), node) : node;
+  if (ctx.designer) return ctx.designer.frame({ kind: "region", id: region.id }, region.title ?? humanize(region.id), node);
+  if (!runsActions(ctx)) return node;
+  const clickable = (ctx.page.actions ?? []).some((a) => a.event === "click" && a.target === region.id);
+  return (
+    <ActionRegion id={region.id} clickable={clickable}>
+      {node}
+    </ActionRegion>
+  );
 }
 
 function columnCount(page: Page): number {

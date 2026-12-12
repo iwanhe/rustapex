@@ -1,0 +1,160 @@
+{
+  "description": "Dynamic action semantics (ADR-0021). The Rust evaluator (crates/rustapex-metadata/src/actions.rs) and the TypeScript evaluator (apps/web/src/lib/dynamic-actions.ts) must both pass every case. `conditions`: one condition tested on one value. `pages`: a page's actions run over `values` in a phase; `expect.values` are the values afterwards, `expect.shown` and `expect.enabled` name items or regions.",
+  "conditions": [
+    { "operator": "equals", "value": "FIN", "input": "FIN", "holds": true },
+    { "operator": "equals", "value": "FIN", "input": "fin", "holds": false },
+    { "operator": "equals", "value": "FIN", "input": null, "holds": false },
+    { "operator": "equals", "value": 10, "input": "10.00", "holds": true },
+    { "operator": "equals", "value": 10, "input": 10, "holds": true },
+    { "operator": "equals", "value": true, "input": true, "holds": true },
+    { "operator": "equals", "value": true, "input": false, "holds": false },
+    { "operator": "equals", "value": "", "input": "", "holds": false },
+    { "operator": "not_equals", "value": "FIN", "input": "IT", "holds": true },
+    { "operator": "not_equals", "value": "FIN", "input": "FIN", "holds": false },
+    { "operator": "not_equals", "value": "FIN", "input": null, "holds": true },
+    { "operator": "not_equals", "value": "FIN", "input": "   ", "holds": true },
+    { "operator": "greater_than", "value": 10000000, "input": "15000000.50", "holds": true },
+    { "operator": "greater_than", "value": 10000000, "input": "10000000", "holds": false },
+    { "operator": "greater_than", "value": 10000000, "input": "9999999.99", "holds": false },
+    { "operator": "greater_than", "value": 10000000, "input": 20000000, "holds": true },
+    { "operator": "greater_than", "value": 10000000, "input": "-5", "holds": false },
+    { "operator": "greater_than", "value": 10000000, "input": null, "holds": false },
+    { "operator": "greater_than", "value": 10000000, "input": "", "holds": false },
+    { "operator": "greater_than", "value": "9", "input": "10", "holds": true },
+    { "operator": "greater_than", "value": "2026-12-01", "input": "2026-12-12", "holds": true },
+    { "operator": "greater_than", "value": "2026-12-01", "input": "2026-11-30", "holds": false },
+    { "operator": "greater_than", "value": 5, "input": "abc", "holds": true },
+    { "operator": "greater_than", "value": 5, "input": "1e3", "holds": false },
+    { "operator": "less_than", "value": 0, "input": "-0.5", "holds": true },
+    { "operator": "less_than", "value": 0, "input": ".5", "holds": false },
+    { "operator": "less_than", "value": 0, "input": "+1", "holds": false },
+    { "operator": "less_than", "value": "B", "input": "A", "holds": true },
+    { "operator": "is_null", "input": null, "holds": true },
+    { "operator": "is_null", "input": "  ", "holds": true },
+    { "operator": "is_null", "input": 0, "holds": false },
+    { "operator": "is_null", "input": false, "holds": false },
+    { "operator": "is_not_null", "input": "x", "holds": true },
+    { "operator": "is_not_null", "input": "", "holds": false }
+  ],
+  "pages": [
+    {
+      "name": "finance threshold: below shows nothing and sets nothing",
+      "page": "purchase",
+      "phase": "display",
+      "values": { "amount": "5000000", "finance_approval": null, "approval_level": "STANDARD" },
+      "expect": {
+        "values": { "amount": "5000000", "finance_approval": null, "approval_level": "STANDARD" },
+        "shown": { "finance_approval": false, "amount": true, "notes": true },
+        "enabled": { "finance_approval": true, "approval_level": true, "amount": true }
+      }
+    },
+    {
+      "name": "finance threshold: above shows the checkbox and holds the level",
+      "page": "purchase",
+      "phase": "display",
+      "values": { "amount": "15000000.00", "finance_approval": null, "approval_level": "STANDARD" },
+      "expect": {
+        "values": { "amount": "15000000.00", "finance_approval": null, "approval_level": "FINANCE" },
+        "shown": { "finance_approval": true },
+        "enabled": { "finance_approval": true, "approval_level": false }
+      }
+    },
+    {
+      "name": "a hidden region hides its items; a later condition sees an earlier set_value",
+      "page": "chain",
+      "phase": "display",
+      "values": { "kind": "TRAVEL", "category": null, "receipt": "r1" },
+      "expect": {
+        "values": { "kind": "TRAVEL", "category": "T", "receipt": "r1" },
+        "shown": { "extra": false, "receipt": false, "category": true },
+        "enabled": { "receipt": true, "category": false }
+      }
+    },
+    {
+      "name": "the region shows again when the condition fails; disable follows its condition",
+      "page": "chain",
+      "phase": "display",
+      "values": { "kind": "OFFICE", "category": "X", "receipt": null },
+      "expect": {
+        "values": { "kind": "OFFICE", "category": "X", "receipt": null },
+        "shown": { "extra": true, "receipt": true },
+        "enabled": { "receipt": false, "category": true }
+      }
+    },
+    {
+      "name": "submit and before_save actions only run when the page is submitted",
+      "page": "stamps",
+      "phase": "display",
+      "values": { "status": "DRAFT", "stamp": null },
+      "expect": { "values": { "status": "DRAFT", "stamp": null }, "enabled": { "stamp": true } }
+    },
+    {
+      "name": "submit phase applies submit and before_save set_value in page order",
+      "page": "stamps",
+      "phase": "submit",
+      "values": { "status": "DRAFT", "stamp": null },
+      "expect": { "values": { "status": "SUBMITTED", "stamp": "LATE" }, "enabled": { "stamp": false } }
+    }
+  ],
+  "page_definitions": {
+    "purchase": {
+      "id": "request_form", "page_number": 10, "name": "Request", "path": "/requests/edit",
+      "regions": [
+        { "id": "header", "type": "form", "items": [
+          { "name": "amount", "type": "number" },
+          { "name": "finance_approval", "type": "checkbox", "hidden": true },
+          { "name": "approval_level", "type": "hidden" },
+          { "name": "notes", "type": "textarea" }
+        ] }
+      ],
+      "actions": [
+        { "id": "finance_threshold", "event": "change", "target": "amount",
+          "condition": { "operator": "greater_than", "value": 10000000 },
+          "execute": [
+            { "type": "show", "target": "finance_approval" },
+            { "type": "set_value", "target": "approval_level", "value": "FINANCE" },
+            { "type": "alert", "value": "Needs finance approval." }
+          ] },
+        { "id": "go_home", "event": "click", "target": "notes",
+          "execute": [ { "type": "set_value", "target": "notes", "value": "never" } ] }
+      ]
+    },
+    "chain": {
+      "id": "expense", "page_number": 20, "name": "Expense", "path": "/expense",
+      "regions": [
+        { "id": "main", "type": "form", "items": [
+          { "name": "kind", "type": "text" },
+          { "name": "category", "type": "text" }
+        ] },
+        { "id": "extra", "type": "region", "items": [ { "name": "receipt", "type": "text" } ] }
+      ],
+      "actions": [
+        { "id": "travel_category", "event": "change", "target": "kind",
+          "condition": { "operator": "equals", "value": "TRAVEL" },
+          "execute": [ { "type": "set_value", "target": "category", "value": "T" } ] },
+        { "id": "hide_extra", "event": "change", "target": "category",
+          "condition": { "operator": "equals", "value": "T" },
+          "execute": [ { "type": "hide", "target": "extra" } ] },
+        { "id": "lock_receipt", "event": "load", "target": "receipt",
+          "condition": { "operator": "is_not_null" },
+          "execute": [ { "type": "enable", "target": "receipt" } ] }
+      ]
+    },
+    "stamps": {
+      "id": "stamps", "page_number": 30, "name": "Stamps", "path": "/stamps",
+      "regions": [
+        { "id": "main", "type": "form", "items": [
+          { "name": "status", "type": "text" },
+          { "name": "stamp", "type": "text" }
+        ] }
+      ],
+      "actions": [
+        { "id": "on_submit", "event": "submit",
+          "execute": [ { "type": "set_value", "target": "status", "value": "SUBMITTED" } ] },
+        { "id": "before_save", "event": "before_save", "target": "status",
+          "condition": { "operator": "equals", "value": "SUBMITTED" },
+          "execute": [ { "type": "set_value", "target": "stamp", "value": "LATE" } ] }
+      ]
+    }
+  }
+}

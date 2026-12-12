@@ -5,6 +5,7 @@ import type { Page, Region } from "@/lib/metadata.generated";
 import type { ItemValues, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
 
 import { EditableForm, type FormBinding } from "./form-region";
+import { ActionRegion, PageActions } from "./page-actions";
 
 const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn() };
 vi.mock("next/navigation", () => ({
@@ -262,5 +263,101 @@ describe("EditableForm with lists and delete", () => {
     expect(submit).toHaveBeenCalledWith("shop", "/edit", "DELETE", {});
     expect(router.push).toHaveBeenCalledWith("/apps/shop");
     confirm.mockRestore();
+  });
+});
+
+describe("EditableForm with dynamic actions (E04-006)", () => {
+  const actionRegion: Region = {
+    ...region,
+    items: [
+      { name: "description", type: "text", source: "description" },
+      { name: "amount", type: "number", source: "amount", format_mask: "FM999G999G999D00" },
+      { name: "finance_approval", type: "checkbox", label: "Finance approval", source: "finance_approval", hidden: true },
+      { name: "approval_level", type: "hidden", source: "approval_level" },
+      { name: "cost_center", type: "text", source: "cost_center" },
+    ],
+  };
+  const actionPage: Page = {
+    ...page,
+    regions: [actionRegion, { id: "finance_note", type: "region", text: "Finance reviews this request." }],
+    actions: [
+      {
+        id: "finance_threshold",
+        event: "change",
+        target: "amount",
+        condition: { operator: "greater_than", value: 10000000 },
+        execute: [
+          { type: "show", target: "finance_approval" },
+          { type: "show", target: "finance_note" },
+          { type: "set_value", target: "approval_level", value: "FINANCE" },
+          { type: "disable", target: "cost_center" },
+          { type: "alert", value: "This request needs finance approval." },
+        ],
+      },
+      { id: "save_on_click", event: "click", target: "description", execute: [{ type: "submit", value: "SAVE" }] },
+    ],
+  };
+
+  function renderPage(b: FormBinding) {
+    const paths = { home: "/", edit: "/expenses/edit" };
+    return render(
+      <PageActions page={actionPage} appSlug="demo" pagePaths={paths} initial={{ amount: "1000" }}>
+        <EditableForm region={actionRegion} page={actionPage} appSlug="demo" pagePaths={paths} binding={b} />
+        <ActionRegion id="finance_note" clickable={false}>
+          <p>Finance reviews this request.</p>
+        </ActionRegion>
+      </PageActions>,
+    );
+  }
+
+  const start = (submit: FormBinding["submit"]) =>
+    binding(submit, { P20_AMOUNT: "1.000,00", P20_FINANCE_APPROVAL: null, P20_APPROVAL_LEVEL: "STANDARD", P20_COST_CENTER: "CC1" }, { rules: [] });
+
+  it("shows, sets and disables while the condition holds, and says so", () => {
+    renderPage(start(vi.fn()));
+    expect(screen.queryByLabelText("Finance approval")).toBeNull();
+    expect(screen.queryByText("Finance reviews this request.")).toBeNull();
+    expect((screen.getByLabelText(/^Cost center/) as HTMLInputElement).readOnly).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "15.000.000,00" } });
+    expect(screen.getByLabelText("Finance approval")).toBeDefined();
+    expect(screen.getByText("Finance reviews this request.")).toBeDefined();
+    expect((screen.getByLabelText(/^Cost center/) as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("This request needs finance approval.");
+
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "2.000,00" } });
+    expect(screen.queryByLabelText("Finance approval")).toBeNull();
+    expect(screen.queryByText("Finance reviews this request.")).toBeNull();
+  });
+
+  it("sends the revealed item and never the held or disabled ones", async () => {
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
+    renderPage(start(submit));
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "15.000.000,00" } });
+    fireEvent.click(screen.getByLabelText("Finance approval"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "SAVE", {
+      P20_DESCRIPTION: "",
+      P20_AMOUNT: "15.000.000,00",
+      P20_FINANCE_APPROVAL: true,
+    });
+  });
+
+  it("below the threshold sends the cost center and not the hidden checkbox", async () => {
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
+    renderPage(start(submit));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "SAVE", {
+      P20_DESCRIPTION: "",
+      P20_AMOUNT: "1.000,00",
+      P20_COST_CENTER: "CC1",
+    });
+  });
+
+  it("a click action can submit the page", async () => {
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
+    renderPage(start(submit));
+    await act(async () => fireEvent.click(screen.getByLabelText(/^Description/)));
+    expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "SAVE", expect.objectContaining({ P20_AMOUNT: "1.000,00" }));
   });
 });

@@ -13,6 +13,12 @@ use crate::{AuditSink, DataChange, DataError, DataOperation};
 /// A record as item name → value. The primary key is included under its column name.
 pub type Record = BTreeMap<String, Value>;
 
+/// The record as the caller read it, item name → value as JSON ([`Value::to_json`]). An update
+/// or delete given one is refused with [`DataError::Conflict`] when any readable item in it no
+/// longer matches the stored row (optimistic locking, FR-DATA-012). Items it leaves out are not
+/// compared.
+pub type Expected = BTreeMap<String, serde_json::Value>;
+
 #[derive(Debug, Clone)]
 struct Col {
     /// Column name in the database (verified against the catalogue).
@@ -211,10 +217,14 @@ impl FormAccess {
         audit: &dyn AuditSink,
         pk: &Value,
         values: &Record,
+        expected: Option<&Expected>,
     ) -> Result<Record, DataError> {
         let (cols, mut params) = self.assignments(values)?;
         let mut tx = db.begin(self.options).await?;
         let old = self.lock(tx.as_mut(), pk).await?;
+        if let Some(changed) = self.changed_since(&old, expected) {
+            return Err(self.refuse(tx, audit, &old, Some(values), changed).await);
+        }
         if cols.is_empty() {
             tx.rollback().await?;
             return Ok(old);
@@ -252,9 +262,13 @@ impl FormAccess {
         db: &dyn DatabaseAdapter,
         audit: &dyn AuditSink,
         pk: &Value,
+        expected: Option<&Expected>,
     ) -> Result<Record, DataError> {
         let mut tx = db.begin(self.options).await?;
         let old = self.lock(tx.as_mut(), pk).await?;
+        if let Some(changed) = self.changed_since(&old, expected) {
+            return Err(self.refuse(tx, audit, &old, None, changed).await);
+        }
         let sql = format!(
             "delete from {} where {} = {}",
             self.table_sql,
@@ -306,6 +320,50 @@ impl FormAccess {
             self.dialect.placeholder(1)
         );
         self.single(tx.query(QueryRequest::new(sql, vec![pk.clone()])).await?)
+    }
+
+    /// The readable items whose stored value differs from what the caller read, or `None`
+    /// when nothing it read has changed.
+    fn changed_since(&self, current: &Record, expected: Option<&Expected>) -> Option<Vec<String>> {
+        let expected = expected?;
+        let changed: Vec<String> = self
+            .readable
+            .iter()
+            .filter_map(|(item, _)| {
+                let read = expected.get(item)?;
+                let now = current
+                    .get(item)
+                    .map_or(serde_json::Value::Null, Value::to_json);
+                (now != *read).then(|| item.clone())
+            })
+            .collect();
+        (!changed.is_empty()).then_some(changed)
+    }
+
+    /// Rolls back a refused update or delete and audits the attempt (FR-DATA-012). The audit
+    /// is best effort: the change did not happen either way.
+    async fn refuse(
+        &self,
+        tx: Box<dyn DatabaseTransaction>,
+        audit: &dyn AuditSink,
+        current: &Record,
+        attempted: Option<&Record>,
+        changed: Vec<String>,
+    ) -> DataError {
+        if let Err(e) = tx.rollback().await {
+            tracing::warn!(error = %e, table = %self.table_name, "rollback after a conflict failed");
+        }
+        let change = DataChange {
+            operation: DataOperation::Conflict,
+            table: self.table_name.clone(),
+            record_id: record_id(current.get(&self.pk.name)),
+            old: Some(to_json(current)),
+            new: attempted.map(to_json),
+        };
+        if let Err(e) = audit.record(&change).await {
+            tracing::error!(error = %e, table = %change.table, "could not audit a refused change");
+        }
+        DataError::Conflict(changed)
     }
 
     fn single(&self, result: QueryResult) -> Result<Record, DataError> {

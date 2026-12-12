@@ -682,3 +682,205 @@ fn unknown_schema_version_is_rejected() {
         "/schema_version"
     ));
 }
+
+// ---- Publish checks (#129) --------------------------------------------------------------------
+
+#[test]
+fn table_report_may_only_sort_by_its_columns() {
+    let doc = |order: &str| {
+        serde_json::json!({
+            "schema_version": "1.0",
+            "application": { "id": "app_s", "name": "S", "slug": "sorts", "version": "0.1.0" },
+            "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+            "pages": [ { "id": "list", "page_number": 1, "name": "List", "path": "/", "regions": [
+                { "id": "requests", "type": "report",
+                  "source": { "datasource": "primary", "table": "t", "columns": ["id", "title"],
+                              "order_by": [ { "column": "title" }, { "column": order, "direction": "desc" } ] } } ] } ]
+        })
+    };
+    validate(&doc("id")).unwrap();
+    let found = issues(&doc("created_at"));
+    assert!(found.iter().any(|i| i.kind == IssueKind::Semantic
+        && i.path == "/pages/0/regions[requests]/source/order_by/1/column"
+        && i.message.contains("`created_at`")));
+    // Without a column list the table's own columns decide at run time.
+    let mut open = doc("created_at");
+    open["pages"][0]["regions"][0]["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("columns");
+    validate(&open).unwrap();
+}
+
+#[test]
+fn application_time_zone_must_be_an_iana_name() {
+    let with_tz = |tz: &str| {
+        let mut doc = minimal();
+        doc["application"]["settings"] = serde_json::json!({ "timezone": tz });
+        doc
+    };
+    for good in [
+        "Asia/Jakarta",
+        "UTC",
+        "Europe/Amsterdam",
+        "America/Argentina/Buenos_Aires",
+    ] {
+        validate(&with_tz(good)).unwrap_or_else(|e| panic!("{good}: {e:?}"));
+    }
+    for bad in ["Mars/Olympus", "asia/jakarta", "+07:00", "WIB", ""] {
+        let found = issues(&with_tz(bad));
+        assert!(
+            found
+                .iter()
+                .any(|i| i.path == "/application/settings/timezone"),
+            "{bad} was accepted"
+        );
+    }
+}
+
+// ---- Dynamic actions (#49, ADR-0021) --------------------------------------------------------
+
+fn with_actions(actions: serde_json::Value) -> serde_json::Value {
+    let mut doc = minimal();
+    doc["pages"][0]["regions"] = serde_json::json!([
+        { "id": "main", "type": "region",
+          "items": [ { "name": "amount", "type": "number" }, { "name": "level", "type": "hidden" } ],
+          "buttons": [ { "name": "SAVE", "action": "save" }, { "name": "BACK", "action": "navigate", "target_page": "home" } ] }
+    ]);
+    doc["pages"][0]["actions"] = actions;
+    doc
+}
+
+#[test]
+fn dynamic_actions_that_the_runtime_runs_validate() {
+    validate(&with_actions(serde_json::json!([
+        { "id": "threshold", "event": "change", "target": "amount",
+          "condition": { "operator": "greater_than", "value": 100 },
+          "execute": [ { "type": "show", "target": "level" }, { "type": "hide", "target": "main" },
+                       { "type": "set_value", "target": "level", "value": "HIGH" },
+                       { "type": "enable", "target": "amount" }, { "type": "alert", "value": "High." } ] },
+        { "id": "start", "event": "load", "execute": [ { "type": "disable", "target": "level" } ] },
+        { "id": "go", "event": "click", "target": "main",
+          "execute": [ { "type": "navigate", "target": "home" }, { "type": "submit", "value": "SAVE" },
+                       { "type": "refresh", "target": "main" } ] },
+        { "id": "stamp", "event": "before_save", "target": "amount",
+          "condition": { "operator": "is_not_null" },
+          "execute": [ { "type": "set_value", "target": "level", "value": null } ] }
+    ])))
+    .unwrap();
+}
+
+#[test]
+fn dynamic_actions_are_checked_against_what_the_runtime_can_run() {
+    let cases = [
+        (
+            serde_json::json!({ "id": "a", "event": "click", "target": "amount",
+                "execute": [ { "type": "show", "target": "level" } ] }),
+            "/pages/0/actions/0/execute/0/type",
+            "cannot run `show`",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "submit",
+                "execute": [ { "type": "alert", "value": "x" } ] }),
+            "/pages/0/actions/0/execute/0/type",
+            "allowed: set_value",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "execute_query", "target": "main" } ] }),
+            "/pages/0/actions/0/execute/0/type",
+            "not supported yet",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "main",
+                "execute": [ { "type": "alert", "value": "x" } ] }),
+            "/pages/0/actions/0/target",
+            "listens to an item",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "click",
+                "execute": [ { "type": "alert", "value": "x" } ] }),
+            "/pages/0/actions/0/target",
+            "needs a target",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "load",
+                "condition": { "operator": "is_null" },
+                "execute": [ { "type": "show", "target": "level" } ] }),
+            "/pages/0/actions/0/condition",
+            "set `target`",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "load", "target": "main",
+                "condition": { "operator": "is_null" },
+                "execute": [ { "type": "show", "target": "level" } ] }),
+            "/pages/0/actions/0/condition",
+            "must be an item",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "condition": { "operator": "equals" },
+                "execute": [ { "type": "show", "target": "level" } ] }),
+            "/pages/0/actions/0/condition/value",
+            "needs a value",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "condition": { "operator": "is_null", "value": 1 },
+                "execute": [ { "type": "show", "target": "level" } ] }),
+            "/pages/0/actions/0/condition/value",
+            "takes no value",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "set_value", "target": "main", "value": 1 } ] }),
+            "/pages/0/actions/0/execute/0/target",
+            "targets an item",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "refresh", "target": "main" } ] }),
+            "/pages/0/actions/0/execute/0/type",
+            "cannot run `refresh`",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "click", "target": "amount",
+                "execute": [ { "type": "refresh", "target": "amount" } ] }),
+            "/pages/0/actions/0/execute/0/target",
+            "targets a region",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "alert" } ] }),
+            "/pages/0/actions/0/execute/0/value",
+            "message text",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "click", "target": "main",
+                "execute": [ { "type": "submit", "value": "BACK" } ] }),
+            "/pages/0/actions/0/execute/0/value",
+            "does not submit",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "click", "target": "main",
+                "execute": [ { "type": "submit", "value": "LAUNCH" } ] }),
+            "/pages/0/actions/0/execute/0/value",
+            "unknown button",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "show", "target": "level", "value": "x" } ] }),
+            "/pages/0/actions/0/execute/0/value",
+            "takes no value",
+        ),
+    ];
+    for (action, path, needle) in cases {
+        let found = issues(&with_actions(serde_json::json!([action])));
+        assert!(
+            found
+                .iter()
+                .any(|i| i.path == path && i.message.contains(needle)),
+            "missing `{needle}` at {path} in {found:?}"
+        );
+    }
+}

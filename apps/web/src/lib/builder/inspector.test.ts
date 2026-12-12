@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Item, Page, Region } from "../metadata.generated";
 import { SCHEMA_SHAPES } from "../schema-properties.generated";
 import type { Definition, MetadataIssue } from "./definition";
-import { componentPointer, findComponent, type ComponentRef, type DesignEdit } from "./design";
+import { componentIssuePaths, componentPointer, findComponent, type ComponentRef, type DesignEdit } from "./design";
 import {
   discoveryNeeds,
   INSPECTOR_TABS,
@@ -498,6 +498,29 @@ describe("issues per field", () => {
       pointer,
     );
     expect(byField).toEqual({ "lov.static": "Too long.", "authorization.roles": "Unknown role.", label: "Required." });
+    expect(other.map((i) => i.message)).toEqual(["Elsewhere."]);
+  });
+
+  it("also maps the named paths of cross-reference checks (#129)", () => {
+    const d = app();
+    const region = ref("region", "header");
+    const paths = componentIssuePaths(d, "request_form", region);
+    expect(paths).toEqual(["/pages/0/regions/0", "/pages/0/regions[header]"]);
+    expect(componentIssuePaths(d, "request_form", ref("item", "amount"))).toEqual([
+      "/pages/0/regions/0/items/1",
+      "/pages/0/regions[header]/items[amount]",
+    ]);
+    expect(componentIssuePaths(d, "request_form", ref("validation", "amount_range"))).toEqual(["/pages/0/validations/1"]);
+    expect(componentIssuePaths(d, "request_form", ref("item", "ghost"))).toEqual([]);
+    const { fields: byField, other } = issuesByInspectorField(
+      [
+        { kind: "semantic", path: "/pages/0/regions[header]/source/order_by/0/column", message: "Not a listed column." },
+        { kind: "semantic", path: "/pages/0/regions[other]/source/order_by/0/column", message: "Elsewhere." },
+      ],
+      inspectorFields(d, d.pages[0], region),
+      paths,
+    );
+    expect(byField).toEqual({ "source.order_by": "Not a listed column." });
     expect(other.map((i) => i.message)).toEqual(["Elsewhere."]);
   });
 });

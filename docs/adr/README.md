@@ -25,5 +25,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0018](0018-page-designer-canvas.md) | Page Designer canvas on the runtime renderer, palette from the schema | Accepted |
 | [0019](0019-inspector-drag-drop-preview.md) | Schema-driven inspector, constrained drag and drop, draft preview | Accepted |
 | [0020](0020-undo-diff-crud-generator.md) | Undo and redo from draft snapshots, structural diff, server-side CRUD generator | Accepted |
+| [0021](0021-dynamic-actions-and-optimistic-locking.md) | Dynamic actions as shared state rules, re-checked on submit; optimistic locking | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

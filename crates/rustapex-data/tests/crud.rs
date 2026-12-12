@@ -126,7 +126,7 @@ async fn create_read_update_delete_with_audit(pool: PgPool) {
     let changes = form
         .coerce_input(&input(json!({ "amount": 9_000_000, "description": null })))
         .unwrap();
-    let updated = form.update(&db, &audit, &id, &changes).await.unwrap();
+    let updated = form.update(&db, &audit, &id, &changes, None).await.unwrap();
     assert_eq!(
         updated["amount"],
         Value::Decimal("9000000".parse().unwrap())
@@ -138,7 +138,7 @@ async fn create_read_update_delete_with_audit(pool: PgPool) {
         "untouched columns keep their value"
     );
 
-    let deleted = form.delete(&db, &audit, &id).await.unwrap();
+    let deleted = form.delete(&db, &audit, &id, None).await.unwrap();
     assert_eq!(deleted, updated);
     assert_eq!(count(&db).await, 0);
     assert!(matches!(
@@ -217,8 +217,12 @@ async fn audit_failure_rolls_the_change_back(pool: PgPool) {
         .unwrap()["id"]
         .clone();
     let change = form.coerce_input(&input(json!({ "amount": 200 }))).unwrap();
-    assert!(form.update(&db, &FailingAudit, &id, &change).await.is_err());
-    assert!(form.delete(&db, &FailingAudit, &id).await.is_err());
+    assert!(
+        form.update(&db, &FailingAudit, &id, &change, None)
+            .await
+            .is_err()
+    );
+    assert!(form.delete(&db, &FailingAudit, &id, None).await.is_err());
     let still = form.fetch(&db, &id).await.unwrap();
     assert_eq!(still["amount"], Value::Decimal("100".parse().unwrap()));
 }
@@ -255,11 +259,11 @@ async fn invalid_values_and_constraints_write_nothing(pool: PgPool) {
     // Unknown primary key.
     let missing = form.primary_key("999999").unwrap();
     assert!(matches!(
-        form.update(&db, &audit, &missing, &bad).await,
+        form.update(&db, &audit, &missing, &bad, None).await,
         Err(DataError::NotFound)
     ));
     assert!(matches!(
-        form.delete(&db, &audit, &missing).await,
+        form.delete(&db, &audit, &missing, None).await,
         Err(DataError::NotFound)
     ));
     assert!(matches!(
@@ -304,4 +308,70 @@ async fn tables_without_a_usable_key_are_rejected(pool: PgPool) {
         FormAccess::new(db.dialect(), &region, &meta),
         Err(DataError::Unsupported(_))
     ));
+}
+
+/// FR-DATA-012: two readers of the same record; the second write loses and nothing changes.
+#[sqlx::test(migrations = false)]
+async fn a_change_since_reading_refuses_update_and_delete(pool: PgPool) {
+    let (db, form) = setup(pool).await;
+    let audit = MemoryAudit::default();
+    let values = form
+        .coerce_input(&input(json!({
+            "request_date": "2026-12-08", "department": "IT", "amount": "100", "description": "Desk"
+        })))
+        .unwrap();
+    let created = form.create(&db, &audit, &values).await.unwrap();
+    let id = created["id"].clone();
+    // What both sessions read.
+    let read: rustapex_data::Expected = created
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_json()))
+        .collect();
+
+    let first = form
+        .coerce_input(&input(json!({ "amount": "200" })))
+        .unwrap();
+    let saved = form
+        .update(&db, &audit, &id, &first, Some(&read))
+        .await
+        .unwrap();
+    assert_eq!(saved["amount"], Value::Decimal("200.00".parse().unwrap()));
+
+    let second = form
+        .coerce_input(&input(json!({ "description": "Chair" })))
+        .unwrap();
+    match form.update(&db, &audit, &id, &second, Some(&read)).await {
+        Err(DataError::Conflict(items)) => assert_eq!(items, ["amount"]),
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    match form.delete(&db, &audit, &id, Some(&read)).await {
+        Err(DataError::Conflict(items)) => assert_eq!(items, ["amount"]),
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    let now = form.fetch(&db, &id).await.unwrap();
+    assert_eq!(now, saved, "the row keeps the first save");
+
+    // Items the reader did not read are not compared; a fresh read may write again.
+    let partial: rustapex_data::Expected = [("description".to_owned(), json!("Desk"))]
+        .into_iter()
+        .collect();
+    form.update(&db, &audit, &id, &second, Some(&partial))
+        .await
+        .unwrap();
+
+    let log = audit.0.lock().unwrap();
+    let ops: Vec<_> = log.iter().map(|c| c.operation).collect();
+    assert_eq!(
+        ops,
+        [
+            DataOperation::Create,
+            DataOperation::Update,
+            DataOperation::Conflict,
+            DataOperation::Conflict,
+            DataOperation::Update
+        ]
+    );
+    assert_eq!(log[2].old.as_ref().unwrap()["amount"], json!("200.00"));
+    assert_eq!(log[2].new.as_ref().unwrap()["description"], json!("Chair"));
+    assert_eq!(log[3].new, None, "a refused delete records no new values");
 }

@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Dynamic actions run (E04-013, #49, ADR-0021): `change` and `load` actions show, hide, enable,
+  disable and set items and show or hide regions in the browser on open and on every change;
+  `click` actions run `alert`, `navigate`, `submit` and `refresh`. On submit the server evaluates
+  the same rules, refuses (403) hidden or disabled items, applies `set_value` from `change`, `load`,
+  `submit` and `before_save` actions, and skips validations of items an action hides. Rust and
+  TypeScript share the conformance cases in `schema/metadata/v1/dynamic-actions.cases.json`.
+- Optimistic locking (FR-DATA-012, #121): an update or delete of a record that changed since the
+  page opened is refused with `409 conflict` and audited as `conflict`.
+- Purchase Request demo 1.2.0: amounts over 50.000.000 show a finance notice (action
+  `finance_threshold`); Playwright spec `09-dynamic-actions`.
+- Builder inspector: publish issues on named paths (`regions[id]`, `items[name]`) are shown on their
+  fields (#129).
+
+### Changed
+
+- **Breaking (publish):** dynamic actions the runtime cannot run are refused: steps not allowed for
+  their event, wrong targets, missing `alert` messages or `submit` buttons, `refresh` on
+  `change`/`load`, and `execute_query` (until #123) (#49).
+- **Breaking (publish):** a table report may only sort by columns in its `columns` list, and
+  `settings.timezone` must be an exact IANA time zone name (#129).
+
 ## [0.3.0] — 2026-12-12 — Visual Builder MVP (Phase 2)
 
 ### Added
