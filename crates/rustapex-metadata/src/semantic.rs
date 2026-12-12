@@ -7,8 +7,10 @@ use crate::mask::FormatMask;
 use crate::model::{
     ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ConditionOperator,
     DynamicAction, Item, ItemType, Lov, Page, Query, QuerySource, Region, RegionSource, RegionType,
-    Validation, ValidationType,
+    Validation, ValidationType, Workflow, WorkflowAssignee, WorkflowCondition, WorkflowNext,
+    WorkflowStepType,
 };
+use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
 
 pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
@@ -18,6 +20,7 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     };
     v.application();
     v.pages();
+    v.workflows();
     v.issues
 }
 
@@ -970,6 +973,232 @@ fn collect_unknown(
     for role in roles {
         if !declared.contains(role.as_str()) {
             out.push((path.to_owned(), role.clone()));
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// Workflows (schema 1.2, E09-001, ADR-0023): ids, subject, roles, step kinds and a step
+    /// graph that always ends — every reference resolves, every step is reachable from the
+    /// start, every decision has a default route, and there is no loop.
+    fn workflows(&mut self) {
+        if self.def.workflows.is_empty() {
+            return;
+        }
+        if matches!(self.def.schema_version.as_str(), "1.0" | "1.1") {
+            self.push("/workflows", "workflows need `schema_version: \"1.2\"`");
+        }
+        let security = self.def.application.security.as_ref();
+        if security.and_then(|s| s.authentication) == Some(false) {
+            self.push(
+                "/workflows",
+                "workflows need signed-in users; remove `application.security.authentication: false`",
+            );
+        }
+        let declared: HashSet<&str> = security
+            .map(|s| s.roles.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let mut ids = HashSet::new();
+        for wf in &self.def.workflows {
+            let base = format!("/workflows[{}]", wf.id);
+            if !ids.insert(wf.id.as_str()) {
+                self.push(base.clone(), format!("duplicate workflow id `{}`", wf.id));
+            }
+            self.workflow(wf, &base, &declared);
+        }
+    }
+
+    fn workflow(&mut self, wf: &Workflow, base: &str, declared: &HashSet<&str>) {
+        if !self.def.datasources.contains_key(&wf.subject.datasource) {
+            self.push(
+                format!("{base}/subject/datasource"),
+                format!("unknown datasource `{}`", wf.subject.datasource),
+            );
+        }
+        for role in &wf.start.roles {
+            if !declared.contains(role.as_str()) {
+                self.push(
+                    format!("{base}/start/roles"),
+                    format!("role `{role}` is not declared in application.security.roles"),
+                );
+            }
+        }
+
+        let mut step_ids = HashSet::new();
+        for step in &wf.steps {
+            if !step_ids.insert(step.id.as_str()) {
+                self.push(
+                    format!("{base}/steps[{}]", step.id),
+                    format!("duplicate step id `{}`", step.id),
+                );
+            }
+        }
+        match wf.step(&wf.start.step) {
+            None => self.push(
+                format!("{base}/start/step"),
+                format!("unknown step `{}`", wf.start.step),
+            ),
+            Some(s) if s.is_terminal() => self.push(
+                format!("{base}/start/step"),
+                format!("the start step `{}` must be an approval step", s.id),
+            ),
+            Some(_) => {}
+        }
+
+        for step in &wf.steps {
+            let spath = format!("{base}/steps[{}]", step.id);
+            if step.status.is_some() && wf.subject.status_column.is_none() {
+                self.push(
+                    format!("{spath}/status"),
+                    "a step status needs `subject.status_column` to write it to",
+                );
+            }
+            match step.kind {
+                WorkflowStepType::Approval => {
+                    match &step.assignee {
+                        None => self.push(
+                            format!("{spath}/assignee"),
+                            "an approval step needs an `assignee`",
+                        ),
+                        Some(WorkflowAssignee::Role { role })
+                            if !declared.contains(role.as_str()) =>
+                        {
+                            self.push(
+                                format!("{spath}/assignee/role"),
+                                format!(
+                                    "role `{role}` is not declared in application.security.roles"
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    }
+                    if step.outcome.is_some() {
+                        self.push(
+                            format!("{spath}/outcome"),
+                            "only terminal steps have an outcome",
+                        );
+                    }
+                    for decision in Decision::ALL {
+                        let dpath = format!("{spath}/{}", decision.key());
+                        match step.next(decision) {
+                            None => self.push(
+                                dpath,
+                                format!("an approval step needs `{}`", decision.key()),
+                            ),
+                            Some(next) => self.workflow_next(wf, next, &step.id, &dpath),
+                        }
+                    }
+                }
+                WorkflowStepType::Terminal => {
+                    for (present, key) in [
+                        (step.assignee.is_some(), "assignee"),
+                        (step.on_approve.is_some(), "on_approve"),
+                        (step.on_reject.is_some(), "on_reject"),
+                    ] {
+                        if present {
+                            self.push(
+                                format!("{spath}/{key}"),
+                                format!("a terminal step has no `{key}`; the instance ends here"),
+                            );
+                        }
+                    }
+                    if step.outcome.is_none() {
+                        self.push(
+                            format!("{spath}/outcome"),
+                            "a terminal step needs an `outcome` (approved or rejected)",
+                        );
+                    }
+                }
+            }
+        }
+
+        // The graph: only meaningful once the start step exists.
+        if wf.step(&wf.start.step).is_some() {
+            let reachable = wf.reachable();
+            for step in &wf.steps {
+                if !reachable.contains(step.id.as_str()) {
+                    self.push(
+                        format!("{base}/steps[{}]", step.id),
+                        format!(
+                            "step `{}` can never be reached from the start step",
+                            step.id
+                        ),
+                    );
+                }
+            }
+        }
+        if let Some(cycle) = wf.find_cycle() {
+            self.push(
+                format!("{base}/steps"),
+                format!(
+                    "steps {} form a loop; every decision must move the request towards a terminal step",
+                    cycle.join(" → ")
+                ),
+            );
+        }
+    }
+
+    fn workflow_next(&mut self, wf: &Workflow, next: &WorkflowNext, from: &str, path: &str) {
+        let routes = next.routes();
+        let last = routes.len().saturating_sub(1);
+        for (i, (when, to)) in routes.iter().enumerate() {
+            let rpath = match next {
+                WorkflowNext::Step(_) => path.to_owned(),
+                WorkflowNext::Routes(_) => format!("{path}/{i}"),
+            };
+            if wf.step(to).is_none() {
+                let npath = match next {
+                    WorkflowNext::Step(_) => rpath.clone(),
+                    WorkflowNext::Routes(_) => format!("{rpath}/next"),
+                };
+                self.push(npath, format!("unknown step `{to}`"));
+            } else if *to == from {
+                self.push(
+                    rpath.clone(),
+                    format!("step `{from}` cannot lead to itself"),
+                );
+            }
+            match when {
+                None if i < last => self.push(
+                    format!("{rpath}/when"),
+                    "only the last route may omit `when`; routes after it could never be taken",
+                ),
+                Some(_) if i == last => self.push(
+                    format!("{rpath}/when"),
+                    "the last route is the default and has no `when`; add a route without a condition",
+                ),
+                Some(cond) => self.workflow_condition(cond, &format!("{rpath}/when")),
+                None => {}
+            }
+        }
+    }
+
+    fn workflow_condition(&mut self, cond: &WorkflowCondition, path: &str) {
+        let needs_value = !matches!(
+            cond.operator,
+            ConditionOperator::IsNull | ConditionOperator::IsNotNull
+        );
+        match (&cond.value, needs_value) {
+            (None, true) => self.push(
+                format!("{path}/value"),
+                format!("operator `{:?}` compares with a `value`", cond.operator),
+            ),
+            (Some(_), false) => self.push(
+                format!("{path}/value"),
+                format!("operator `{:?}` takes no `value`", cond.operator),
+            ),
+            (Some(v), true)
+                if matches!(
+                    cond.operator,
+                    ConditionOperator::GreaterThan | ConditionOperator::LessThan
+                ) && comparable_param(v).is_none() =>
+            {
+                self.push(
+                    format!("{path}/value"),
+                    "`greater_than` and `less_than` compare with a number or a date",
+                );
+            }
+            _ => {}
         }
     }
 }

@@ -16,6 +16,9 @@ pub struct ApplicationDefinition {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datasources: BTreeMap<String, Datasource>,
     pub pages: Vec<Page>,
+    /// Approval workflows (schema 1.2, E09-001).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<Workflow>,
 }
 
 impl ApplicationDefinition {
@@ -37,6 +40,11 @@ impl ApplicationDefinition {
     #[must_use]
     pub fn page_by_path(&self, path: &str) -> Option<&Page> {
         self.pages.iter().find(|p| p.path == path)
+    }
+
+    #[must_use]
+    pub fn workflow(&self, id: &str) -> Option<&Workflow> {
+        self.workflows.iter().find(|w| w.id == id)
     }
 }
 
@@ -744,4 +752,113 @@ impl ActionStepType {
                 | Self::ExecuteQuery
         )
     }
+}
+
+/// An approval workflow (E09-001): moves one row of a table through approval steps to a
+/// terminal step. See `workflow.rs` for the step graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub subject: WorkflowSubject,
+    pub start: WorkflowStart,
+    pub steps: Vec<WorkflowStep>,
+}
+
+/// The table row a workflow instance approves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSubject {
+    pub datasource: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub table: String,
+    pub primary_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_column: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowStart {
+    pub step: String,
+    /// Roles allowed to start an instance; empty = any signed-in user of the application.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowStep {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: WorkflowStepType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<WorkflowAssignee>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_approve: Option<WorkflowNext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_reject: Option<WorkflowNext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<WorkflowOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowStepType {
+    Approval,
+    Terminal,
+}
+
+/// Result of a terminal step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowOutcome {
+    Approved,
+    Rejected,
+}
+
+/// Who may act on an approval step. The schema allows exactly one key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorkflowAssignee {
+    /// Every user holding this application role.
+    Role { role: String },
+    /// These platform users.
+    Users { users: Vec<String> },
+    /// The user named in this column of the subject row.
+    Column { column: String },
+}
+
+/// The next step: one step id, or routes tried in order (the last one is the default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorkflowNext {
+    Step(String),
+    Routes(Vec<WorkflowRoute>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowRoute {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<WorkflowCondition>,
+    pub next: String,
+}
+
+/// Compares a column of the subject row with a constant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowCondition {
+    pub column: String,
+    pub operator: ConditionOperator,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }

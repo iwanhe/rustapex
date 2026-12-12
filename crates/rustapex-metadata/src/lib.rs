@@ -18,6 +18,7 @@ pub mod model;
 pub mod pattern;
 mod semantic;
 pub mod sql;
+pub mod workflow;
 
 pub use semantic::{Comparable, comparable_param, length_param};
 
@@ -30,11 +31,12 @@ use sha2::{Digest, Sha256};
 pub use model::ApplicationDefinition;
 
 /// The latest metadata schema version; [`upgrade`] produces it.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
 
-/// Every schema version this crate accepts. 1.1 only adds query sources, so every 1.0
-/// document is also valid as 1.1 and the 1.0 → 1.1 migration changes nothing else.
-pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1"];
+/// Every schema version this crate accepts. 1.1 only adds query sources and 1.2 only adds
+/// workflows, so every older document is also valid in a newer version and upgrading changes
+/// nothing but `schema_version`.
+pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2"];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
@@ -178,7 +180,7 @@ pub fn validate(document: &serde_json::Value) -> Result<ValidatedDefinition, Val
 }
 
 /// Migrates a document to [`SCHEMA_VERSION`]. The document must be valid in its own version
-/// first; the 1.0 → 1.1 migration only updates `schema_version` (object IDs and everything else
+/// first; the 1.0 → 1.1 → 1.2 migrations only update `schema_version` (object IDs and everything else
 /// are preserved). An already current document is returned validated and unchanged.
 pub fn upgrade(document: &serde_json::Value) -> Result<ValidatedDefinition, ValidationError> {
     let current = validate(document)?;
@@ -225,3 +227,5 @@ fn canonicalize(definition: ApplicationDefinition) -> Result<ValidatedDefinition
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workflow_tests;

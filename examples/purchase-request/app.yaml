@@ -5,14 +5,16 @@
 # table with validations, a format mask and a table LOV, create / update / delete with audit.
 # Phase 3 adds a dynamic action: a large amount shows the finance-review notice (E04-006), and a
 # page of requests by department: a report over a SQL query whose filters, a list of values from
-# a query among them, are kept per user (ADR-0022).
+# a query among them, are kept per user (ADR-0022). Schema 1.2 adds the approval workflow at the
+# end of this file (E09-001, ADR-0023): department approval, then finance review above
+# Rp 50,000,000.
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.1"
+schema_version: "1.2"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.3.0
+  version: 1.4.0
   home_page: request_list
   settings:
     theme: default
@@ -237,3 +239,52 @@ pages:
             - column: request_number
               direction: desc
           page_size: 10
+
+# Approval workflow (E09-001, ADR-0023). Submitting a request starts an instance; each step sets
+# `purchase_requests.status`. The engine that runs it arrives with E09-002…E09-004.
+workflows:
+  - id: purchase_approval
+    name: Purchase Request Approval
+    description: Department approval; requests above Rp 50,000,000 also need finance review.
+    subject:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      status_column: status
+    start:
+      step: department_approval
+      roles: [APP_USER]
+    steps:
+      - id: department_approval
+        type: approval
+        name: Department approval
+        status: SUBMITTED
+        assignee:
+          role: APPROVER
+        on_approve:
+          # Same threshold as the finance notice on the request form.
+          - when:
+              column: amount
+              operator: greater_than
+              value: 50000000
+            next: finance_review
+          - next: approved
+        on_reject: rejected
+      - id: finance_review
+        type: approval
+        name: Finance review
+        status: SUBMITTED
+        assignee:
+          role: FINANCE
+        on_approve: approved
+        on_reject: rejected
+      - id: approved
+        type: terminal
+        name: Approved
+        status: APPROVED
+        outcome: approved
+      - id: rejected
+        type: terminal
+        name: Rejected
+        status: REJECTED
+        outcome: rejected

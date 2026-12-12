@@ -25,6 +25,7 @@ Workspace
     ├── Navigation
     ├── Datasources
     ├── Security (roles)
+    ├── Workflow (schema 1.2) ── Step ── Route
     └── Page
         ├── Region (component) ─┬─ Item
         │   └── child Regions   └─ Button
@@ -35,10 +36,11 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.1"          # required, quoted; "1.0" is still accepted
+schema_version: "1.2"          # required, quoted; "1.0" and "1.1" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
+workflows: [ … ]               # optional, schema 1.2
 ```
 
 ### `application`
@@ -348,6 +350,64 @@ alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dyna
   button that is not `navigate` or `cancel`. `is_null`/`is_not_null` take no `value`; the other
   operators need one.
 
+### Workflows (schema 1.2)
+
+A workflow approves **one row of a table** (its *subject*) through a graph of steps
+(E09-001, [ADR-0023](adr/0023-workflow-metadata.md)). It is data only: who approves, where each
+decision leads and under which condition are declared, never coded.
+
+```yaml
+workflows:
+  - id: purchase_approval
+    name: Purchase Request Approval
+    subject:                       # the row being approved
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      status_column: status        # optional: set to a step's `status` when it is entered
+    start:
+      step: department_approval    # an approval step
+      roles: [APP_USER]            # who may start (submit); omit = any signed-in user
+    steps:
+      - id: department_approval
+        type: approval
+        status: SUBMITTED
+        assignee: { role: APPROVER }
+        on_approve:                # routes, tried in order; the last one is the default
+          - when: { column: amount, operator: greater_than, value: 50000000 }
+            next: finance_review
+          - next: approved
+        on_reject: rejected        # or a single step id
+      - id: finance_review
+        type: approval
+        assignee: { role: FINANCE }
+        on_approve: approved
+        on_reject: rejected
+      - { id: approved, type: terminal, status: APPROVED, outcome: approved }
+      - { id: rejected, type: terminal, status: REJECTED, outcome: rejected }
+```
+
+| Field | Meaning |
+|---|---|
+| `subject` | `datasource`, optional `schema`, `table`, `primary_key`; `status_column` if steps carry a `status` |
+| `start.step` | First step; must be an approval step |
+| `start.roles` | Roles allowed to start an instance (declared in `application.security.roles`) |
+| step `type` | `approval` (needs `assignee`, `on_approve`, `on_reject`) or `terminal` (needs `outcome`: `approved` or `rejected`, nothing else) |
+| `assignee` | Exactly one of `role` (holders of a declared application role), `users` (platform user names), `column` (a column of the subject row holding a user name) |
+| `on_approve` / `on_reject` | A step id, or a list of routes `{when?, next}`. Every route but the last needs `when`; the last has none and is the default, so a decision always leads somewhere |
+| `when` | `{column, operator, value?}` on the subject row; operators as for dynamic actions (`equals`, `not_equals`, `greater_than`, `less_than`, `is_null`, `is_not_null`) |
+| `status` | Value written to `status_column` when the instance enters the step |
+
+Publish checks that the graph can run: unknown or duplicate workflow and step ids, unknown
+datasources and undeclared roles, a terminal start step, fields that do not belong to the step
+type, routes without a default or with a default before the end, conditions whose `value` does not
+fit the operator, a step leading to itself, steps that can never be reached from the start step,
+and **loops** (every decision must move the request towards a terminal step, so an instance ends
+after at most as many decisions as there are steps). Workflows need `schema_version: "1.2"` and
+signed-in users (not `authentication: false`). Returning a request to its initiator and cancelling
+it are engine actions (E09-004), not steps. Workflows are never sent to the browser by the runtime
+API.
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
@@ -364,7 +424,8 @@ alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dyna
    list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
    with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
-   name; dynamic actions the runtime cannot run (see above).
+   name; dynamic actions the runtime cannot run (see above); workflows that could not run (see
+   *Workflows*).
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
@@ -404,5 +465,7 @@ migration: { from: "1.0", to: "1.1" }
 Additive, optional fields can ship in a minor version. Schema **1.1** is such a version: it adds
 query sources and query lists of values, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
 migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources and query lists require
-`schema_version: "1.1"`. TypeScript types for the web app are
+`schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
+valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows require
+`schema_version: "1.2"`. New applications from the Builder start at 1.2. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.
