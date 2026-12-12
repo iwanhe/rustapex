@@ -733,17 +733,19 @@ function whenRules(s: SchemaShape, target: Record<string, unknown>): MetadataIss
 export function issuesByInspectorField(
   issues: MetadataIssue[],
   fields: InspectorField[],
-  pointer: string | undefined,
+  pointer: string | readonly string[] | undefined,
 ): { fields: Record<string, string>; other: MetadataIssue[] } {
   const names = fields.map((f) => f.name).sort((a, b) => b.length - a.length);
+  const prefixes = pointer === undefined ? [] : typeof pointer === "string" ? [pointer] : pointer;
   const byField: Record<string, string> = {};
   const other: MetadataIssue[] = [];
   for (const issue of issues) {
     let candidate: string | undefined;
+    const prefix = prefixes.find((p) => issue.path.startsWith(`${p}/`));
     if (issue.kind === "inspector") candidate = issue.path;
-    else if (pointer && issue.path.startsWith(`${pointer}/`)) {
+    else if (prefix) {
       candidate = issue.path
-        .slice(pointer.length + 1)
+        .slice(prefix.length + 1)
         .split("/")
         .filter((part) => !/^\d+$/.test(part))
         .join(".");

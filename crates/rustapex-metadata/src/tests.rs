@@ -682,3 +682,53 @@ fn unknown_schema_version_is_rejected() {
         "/schema_version"
     ));
 }
+
+// ---- Publish checks (#129) --------------------------------------------------------------------
+
+#[test]
+fn table_report_may_only_sort_by_its_columns() {
+    let doc = |order: &str| {
+        serde_json::json!({
+            "schema_version": "1.0",
+            "application": { "id": "app_s", "name": "S", "slug": "sorts", "version": "0.1.0" },
+            "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+            "pages": [ { "id": "list", "page_number": 1, "name": "List", "path": "/", "regions": [
+                { "id": "requests", "type": "report",
+                  "source": { "datasource": "primary", "table": "t", "columns": ["id", "title"],
+                              "order_by": [ { "column": "title" }, { "column": order, "direction": "desc" } ] } } ] } ]
+        })
+    };
+    validate(&doc("id")).unwrap();
+    let found = issues(&doc("created_at"));
+    assert!(found.iter().any(|i| i.kind == IssueKind::Semantic
+        && i.path == "/pages/0/regions[requests]/source/order_by/1/column"
+        && i.message.contains("`created_at`")));
+    // Without a column list the table's own columns decide at run time.
+    let mut open = doc("created_at");
+    open["pages"][0]["regions"][0]["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("columns");
+    validate(&open).unwrap();
+}
+
+#[test]
+fn application_time_zone_must_be_an_iana_name() {
+    let with_tz = |tz: &str| {
+        let mut doc = minimal();
+        doc["application"]["settings"] = serde_json::json!({ "timezone": tz });
+        doc
+    };
+    for good in ["Asia/Jakarta", "UTC", "Europe/Amsterdam", "America/Argentina/Buenos_Aires"] {
+        validate(&with_tz(good)).unwrap_or_else(|e| panic!("{good}: {e:?}"));
+    }
+    for bad in ["Mars/Olympus", "asia/jakarta", "+07:00", "WIB", ""] {
+        let found = issues(&with_tz(bad));
+        assert!(
+            found
+                .iter()
+                .any(|i| i.path == "/application/settings/timezone"),
+            "{bad} was accepted"
+        );
+    }
+}

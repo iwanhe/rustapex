@@ -10,7 +10,7 @@ import type { InspectorData } from "@/components/builder/inspector-panel";
 import { ApiError, describeTable, getApplication, getDefinition, getSession, listTables } from "@/lib/api";
 import type { Definition } from "@/lib/builder/definition";
 import {
-  componentPointer,
+  componentIssuePaths,
   componentTree,
   dropZones,
   exists,
@@ -194,7 +194,7 @@ async function inspectorData(
     fields,
     tabs,
     tab: tab && tabs.includes(tab) ? tab : tabs[0] ?? "general",
-    pointer: componentPointer(definition, page.id, ref),
+    pointer: componentIssuePaths(definition, page.id, ref),
     discoveryNote: failed ? "Some tables or columns could not be read from the database, so they are typed by hand." : undefined,
   };
 }

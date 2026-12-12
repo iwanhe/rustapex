@@ -71,6 +71,15 @@ impl Checker<'_> {
             }
         }
 
+        if let Some(tz) = app.settings.as_ref().and_then(|s| s.timezone.as_deref())
+            && !known_time_zone(tz)
+        {
+            self.push(
+                "/application/settings/timezone",
+                format!("unknown time zone `{tz}`; use an IANA name such as `Asia/Jakarta` or `UTC`"),
+            );
+        }
+
         if let Some(nav) = &app.navigation {
             for (i, item) in nav.items.iter().enumerate() {
                 if !self.page_exists(&item.page) {
@@ -285,6 +294,19 @@ impl Checker<'_> {
                                 );
                             }
                         }
+                        // A report may only sort by a column it reads (#129): the server
+                        // allowlists sort columns, so anything else fails at run time.
+                        for (i, o) in table.order_by.iter().enumerate() {
+                            if !table.columns.contains(&o.column) {
+                                self.push(
+                                    format!("{rbase}/source/order_by/{i}/column"),
+                                    format!(
+                                        "column `{}` is not listed in the region source columns",
+                                        o.column
+                                    ),
+                                );
+                            }
+                        }
                     }
                     RegionSource::Table(_) => {}
                     RegionSource::Query(query) => {
@@ -368,6 +390,15 @@ impl Checker<'_> {
             }
         }
     }
+}
+
+/// An IANA time zone name, spelled exactly as the database spells it (`Asia/Jakarta`, `UTC`).
+fn known_time_zone(name: &str) -> bool {
+    jiff::tz::db()
+        .get(name)
+        .ok()
+        .and_then(|tz| tz.iana_name().map(|n| n == name))
+        .unwrap_or(false)
 }
 
 impl Checker<'_> {

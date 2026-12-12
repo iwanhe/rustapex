@@ -31,6 +31,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 http-body-util = "0.1"
 jsonschema = { version = "0.65", default-features = false }
+# IANA time zone names, with the database bundled so validation does not depend on the host.
+jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
