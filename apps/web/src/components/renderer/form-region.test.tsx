@@ -331,7 +331,7 @@ describe("EditableForm with dynamic actions (E04-006)", () => {
   });
 
   it("sends the revealed item and never the held or disabled ones", async () => {
-    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7" });
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
     renderPage(start(submit));
     fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: "15.000.000,00" } });
     fireEvent.click(screen.getByLabelText("Finance approval"));
@@ -344,7 +344,7 @@ describe("EditableForm with dynamic actions (E04-006)", () => {
   });
 
   it("below the threshold sends the cost center and not the hidden checkbox", async () => {
-    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7" });
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
     renderPage(start(submit));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
     expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "SAVE", {
@@ -355,7 +355,7 @@ describe("EditableForm with dynamic actions (E04-006)", () => {
   });
 
   it("a click action can submit the page", async () => {
-    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7" });
+    const submit = vi.fn<FormBinding["submit"]>().mockResolvedValue({ ok: true, operation: "create", key: "7", items: null, redirect: null });
     renderPage(start(submit));
     await act(async () => fireEvent.click(screen.getByLabelText(/^Description/)));
     expect(submit).toHaveBeenCalledWith("demo", "/expenses/edit", "SAVE", expect.objectContaining({ P20_AMOUNT: "1.000,00" }));

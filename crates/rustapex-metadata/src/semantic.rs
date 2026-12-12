@@ -373,10 +373,10 @@ impl Checker<'_> {
                         );
                     }
                 }
-                (Some(t), _) => {
-                    if !item_names.contains(t.as_str()) && !region_ids.contains(t.as_str()) {
-                        self.push(tpath, format!("unknown item or region `{t}`"));
-                    }
+                (Some(t), _)
+                    if !item_names.contains(t.as_str()) && !region_ids.contains(t.as_str()) =>
+                {
+                    self.push(tpath, format!("unknown item or region `{t}`"));
                 }
                 _ => {}
             }
@@ -565,9 +565,7 @@ fn event_allows(event: ActionEvent, step: ActionStepType) -> bool {
 
 fn allowed_steps(event: ActionEvent) -> &'static str {
     match event {
-        ActionEvent::Change | ActionEvent::Load => {
-            "show, hide, enable, disable, set_value, alert"
-        }
+        ActionEvent::Change | ActionEvent::Load => "show, hide, enable, disable, set_value, alert",
         ActionEvent::Click => "alert, navigate, submit, refresh",
         ActionEvent::Submit | ActionEvent::BeforeSave => "set_value",
     }
