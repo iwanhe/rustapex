@@ -312,6 +312,25 @@ enum AppCommand {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// Create a report page and a form page from a table and save them to the draft.
+    Generate {
+        slug: String,
+        /// Datasource of the application to read the table from.
+        #[arg(long, default_value = "primary")]
+        datasource: String,
+        /// Table (or view) to build the pages for.
+        #[arg(long)]
+        table: String,
+        /// Schema of the table (default: public).
+        #[arg(long)]
+        schema: Option<String>,
+        /// Declares the datasource with this connection secret when the application has none
+        /// of that name yet (e.g. RUSTAPEX_DB_PRIMARY).
+        #[arg(long)]
+        connection_secret: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
     /// List the application's roles and the users assigned to them.
     Roles {
         slug: String,
@@ -890,6 +909,48 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
                 )
                 .await?;
             println!("✔ {slug} now serves r{}", res["version"]["revision"]);
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Generate {
+            slug,
+            datasource,
+            table,
+            schema,
+            connection_secret,
+            remote,
+        } => {
+            let plain = |v: &str| {
+                !v.is_empty()
+                    && v.len() <= 63
+                    && v.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            };
+            if !plain(&table) || schema.as_deref().is_some_and(|s| !plain(s)) {
+                bail!("table and schema names are lowercase letters, digits and underscores");
+            }
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let mut body = serde_json::json!({ "datasource": datasource, "table": table });
+            if let Some(schema) = schema {
+                body["schema"] = schema.into();
+            }
+            if let Some(secret) = connection_secret {
+                body["connection_secret"] = secret.into();
+            }
+            let res = client
+                .post_json(
+                    &format!("/api/v1/applications/{slug}/generate"),
+                    Some(&body),
+                )
+                .await?;
+            println!(
+                "✔ {slug} draft r{}: report page `{}`, form page `{}`",
+                res["version"]["revision"],
+                res["report_page"].as_str().unwrap_or_default(),
+                res["form_page"].as_str().unwrap_or_default()
+            );
+            for skipped in res["skipped"].as_array().into_iter().flatten() {
+                println!("  skipped {}", skipped.as_str().unwrap_or_default());
+            }
             Ok(ExitCode::SUCCESS)
         }
         AppCommand::Roles { slug, remote } => {

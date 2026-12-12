@@ -6,6 +6,8 @@
 //! GET    /api/v1/applications/{slug}                  summary + version history
 //! DELETE /api/v1/applications/{slug}                  archive (runtime stops serving it)
 //! PUT    /api/v1/applications/{slug}/draft            save draft (new revision if none open)
+//! POST   /api/v1/applications/{slug}/generate         {"datasource", "table", …} → report +
+//!                                                     form page from a table, saved to the draft
 //! POST   /api/v1/applications/{slug}/publish          publish the draft
 //!
 //! Draft saves and publish accept `If-Match: "<checksum>"` (the checksum the caller read:
@@ -49,6 +51,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/", get(list).post(create))
         .route("/{slug}", get(detail).delete(archive))
         .route("/{slug}/draft", put(save_draft))
+        .route("/{slug}/generate", post(generate))
         .route("/{slug}/publish", post(publish))
         .route("/{slug}/rollback", post(rollback))
         .route("/{slug}/export", get(export))
@@ -132,6 +135,182 @@ async fn save_draft(
     Ok((
         status,
         Json(json!({ "slug": slug, "version": version, "unchanged": unchanged })),
+    ))
+}
+
+/// Body of `POST /{slug}/generate` (E08-012).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateRequest {
+    datasource: String,
+    table: String,
+    #[serde(default)]
+    schema: Option<String>,
+    /// Declares `datasource` with this secret when the application has none of that name.
+    #[serde(default)]
+    connection_secret: Option<String>,
+}
+
+fn shape(meta: &rustapex_db::TableMetadata) -> rustapex_metadata::generate::TableShape {
+    use rustapex_metadata::generate::{ColumnShape, TableShape};
+    TableShape {
+        schema: meta.schema.clone(),
+        name: meta.name.clone(),
+        columns: meta
+            .columns
+            .iter()
+            .map(|c| ColumnShape {
+                name: c.name.clone(),
+                data_type: c.data_type.clone(),
+                nullable: c.nullable,
+                primary_key: c.primary_key,
+                has_default: c.has_default,
+                generated: c.generated,
+                references: c
+                    .references
+                    .as_ref()
+                    .map(|r| (r.schema.clone(), r.table.clone(), r.column.clone())),
+            })
+            .collect(),
+    }
+}
+
+/// Creates a report page and a form page for a table (E08-012): reads the table and the
+/// tables its foreign keys point to from the datasource, adds the pages and a menu entry to
+/// the editable version, validates the result and saves it as the draft. `If-Match` guards
+/// the save like a draft save; without it the version read here is the precondition.
+async fn generate(
+    State(state): State<AppState>,
+    Audit(ctx): Audit,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<GenerateRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    use rustapex_metadata::generate::{CrudRequest, crud_pages};
+    let expected = if_match(&headers)?;
+    let identifier = |v: &str| {
+        v.len() <= 63
+            && v.starts_with(|c: char| c.is_ascii_lowercase())
+            && v.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    if !identifier(&body.datasource) {
+        return Err(ApiError::BadRequest(
+            "datasource must be a metadata identifier".to_owned(),
+        ));
+    }
+    let ws = store::default_workspace(state.pool()).await?;
+    let app = store::get_application(state.pool(), ws, &slug).await?;
+    let current = store::editable_version(state.pool(), app.id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("version not found".to_owned()))?;
+    if let Some(expected) = &expected
+        && *expected != current.info.checksum
+    {
+        return Err(ApiError::PreconditionFailed(
+            "the draft changed since it was read; reload and try again".to_owned(),
+        ));
+    }
+
+    let ds = match (
+        current.definition.datasources.get(&body.datasource),
+        &body.connection_secret,
+    ) {
+        (Some(ds), None) => ds.clone(),
+        (Some(ds), Some(secret)) if *secret == ds.connection_secret => ds.clone(),
+        (Some(_), Some(_)) => {
+            return Err(ApiError::BadRequest(format!(
+                "datasource `{}` already exists with another connection secret",
+                body.datasource
+            )));
+        }
+        (None, Some(secret)) => {
+            if !secret.starts_with(rustapex_metadata::DATASOURCE_SECRET_PREFIX) {
+                return Err(ApiError::BadRequest(
+                    crate::datasources::DatasourceError::SecretNotAllowed(secret.clone())
+                        .to_string(),
+                ));
+            }
+            rustapex_metadata::model::Datasource {
+                kind: rustapex_metadata::model::DatasourceType::Postgres,
+                connection_secret: secret.clone(),
+                description: None,
+            }
+        }
+        (None, None) => {
+            return Err(ApiError::NotFound(format!(
+                "application `{slug}` has no datasource `{}`",
+                body.datasource
+            )));
+        }
+    };
+
+    // Always read fresh: the generator follows the table as it is now.
+    state.datasources().invalidate(&ds.connection_secret);
+    let describe = |schema: Option<String>, table: String| {
+        let state = state.clone();
+        let ds = ds.clone();
+        async move {
+            let meta: ApiResult<std::sync::Arc<rustapex_db::TableMetadata>> = state
+                .datasources()
+                .describe(&ds, schema.as_deref(), &table)
+                .await
+                .map_err(|e| match e {
+                    crate::datasources::CatalogError::Datasource(e) => e.into(),
+                    crate::datasources::CatalogError::Database(e) => discovery_error(e),
+                });
+            meta
+        }
+    };
+    let meta = describe(body.schema.clone(), body.table.clone()).await?;
+    let table = shape(&meta);
+    let mut lookups = Vec::new();
+    for (schema, name, _) in table.columns.iter().filter_map(|c| c.references.as_ref()) {
+        if lookups
+            .iter()
+            .any(|l: &rustapex_metadata::generate::TableShape| {
+                l.schema == *schema && l.name == *name
+            })
+        {
+            continue;
+        }
+        // A lookup table the datasource user cannot read only loses its LOV.
+        if let Ok(meta) = describe(Some(schema.clone()), name.clone()).await {
+            lookups.push(shape(&meta));
+        }
+    }
+
+    let document = serde_json::to_value(&current.definition)
+        .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?;
+    let generated = crud_pages(
+        &document,
+        &CrudRequest {
+            datasource: &body.datasource,
+            connection_secret: body.connection_secret.as_deref(),
+            table: &table,
+            lookups: &lookups,
+        },
+    )
+    .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let v = rustapex_metadata::validate(&generated.definition)?;
+    let precondition = expected.unwrap_or(current.info.checksum);
+    let (status, version) =
+        match store::save_draft(state.pool(), ws, &slug, &v, Some(&precondition), &ctx).await? {
+            store::DraftOutcome::Created(info) => (StatusCode::CREATED, info),
+            store::DraftOutcome::Updated(info) | store::DraftOutcome::Unchanged(info) => {
+                (StatusCode::OK, info)
+            }
+        };
+    tracing::info!(%slug, table = %table.name, "pages generated from a table");
+    Ok((
+        status,
+        Json(json!({
+            "slug": slug,
+            "version": version,
+            "report_page": generated.report_page,
+            "form_page": generated.form_page,
+            "skipped": generated.skipped,
+        })),
     ))
 }
 

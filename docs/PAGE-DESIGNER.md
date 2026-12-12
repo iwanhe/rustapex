@@ -64,19 +64,48 @@ from the JSON Schema so the inspector cannot produce invalid metadata.
 
 ## State model
 
-```ts
-interface DesignerState {
-  applicationId: string;
-  pageId: string;
-  selectedComponentId?: string;
-  components: ComponentDefinition[];
-  history: { undo: DesignerSnapshot[]; redo: DesignerSnapshot[] };
-  viewport: "desktop" | "tablet" | "mobile";
-}
+The Designer keeps no component state of its own: the draft on the server is the state, the
+selection is in the URL (`?sel=`), and every edit is a Server Action that saves the whole draft
+with `If-Match` (ADR-0017, ADR-0018).
+
+## Undo, redo and shortcuts (E08-011)
+
+Undo and redo replay snapshots of the whole draft (ADR-0020). Per application and browser tab,
+`sessionStorage` (`rustapex.undo.<slug>`) holds an undo and a redo stack of `{checksum, definition}`,
+50 entries each. Each Designer edit pushes the snapshot it started from; **Undo** saves that
+snapshot back as the draft through the same validated, `If-Match`-guarded save, so the draft is
+exactly the previous document. A change this tab did not make (another tab or person, the
+generator, publish) clears both stacks, so an undo never overwrites someone else's work.
+
+| Shortcut | Action |
+|---|---|
+| Ctrl/⌘+Z | undo |
+| Ctrl/⌘+Shift+Z, Ctrl+Y | redo |
+| Ctrl/⌘+D | duplicate the selected component (fresh names and ids) |
+| Delete, Backspace | remove the selected component |
+| Ctrl/⌘+S | save the inspector tab that has focus |
+
+The toolbar buttons (Undo, Redo) and the tree's Duplicate and Remove buttons do the same and carry
+`aria-keyshortcuts`. Shortcuts other than Ctrl/⌘+S are ignored while focus is in a text field.
+
+## Generate pages from a table (E08-012)
+
+**Generate from table** on the page list opens `/builder/apps/{slug}/generate`: pick a datasource
+and a table (or, for an application without datasources, name one and its `RUSTAPEX_DB_*`
+connection secret). The server adds a report page, a form page with Save/Delete/Cancel, a menu
+entry and table LOVs for single-column foreign keys to the draft (ADR-0020). The same from the
+command line:
+
+```bash
+rustapex app generate <slug> --table purchase_requests [--datasource primary] \
+  [--schema public] [--connection-secret RUSTAPEX_DB_PRIMARY]
 ```
 
-Zustand holds designer state; persistence always goes through the platform API
-(`PUT /api/v1/applications/{slug}/draft`), which validates and versions every save.
+## Compare revisions (E08-013)
+
+**Compare** in the version history opens `/builder/apps/{slug}/diff?from=r&to=r`: the pages,
+regions, items, buttons, validations, dynamic actions, datasources and menu that were added,
+changed (with the changed properties) or removed, then the YAML text diff.
 
 ## Requirements
 
@@ -89,9 +118,9 @@ Zustand holds designer state; persistence always goes through the platform API
 | UI-005 | Component tree | P0 |
 | UI-006 | Preview | P0 |
 | UI-007 | Save metadata | P0 |
-| UI-008 | Undo/redo | P1 |
+| UI-008 | Undo/redo | P1 ✅ |
 | UI-009 | Responsive preview | P1 |
-| UI-010 | Keyboard shortcuts | P1 |
+| UI-010 | Keyboard shortcuts | P1 ✅ |
 | UI-011 | AI component generation | P2 |
 
 ## Acceptance (AC-02)

@@ -9,6 +9,7 @@ import { formatTimestamp } from "@/lib/format";
 import type { VersionInfo } from "@/lib/types";
 
 import { ActionFeedback } from "./feedback";
+import { CompareForm, defaultPair } from "./version-diff";
 
 const primary =
   "rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60";
@@ -71,9 +72,11 @@ export function PublishControl({ slug, draft, live }: { slug: string; draft: Ver
 export function VersionHistory({ slug, versions, canWrite }: { slug: string; versions: VersionInfo[]; canWrite: boolean }) {
   const [state, action, pending] = useActionState(rollbackAction, IDLE);
   const [confirming, setConfirming] = useState<number | null>(null);
+  const pair = defaultPair(versions);
   return (
     <section aria-labelledby="versions-title" className="flex flex-col gap-3">
       <ActionFeedback state={state} />
+      {pair && <CompareForm slug={slug} versions={versions} from={pair.from} to={pair.to} />}
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
         <h2 id="versions-title" className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">
           Version history

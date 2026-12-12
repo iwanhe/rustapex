@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import {
   ApiError,
   createApplication,
+  generatePages,
   getApplication,
   getDefinition,
   getSession,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/builder/definition";
 import {
   addComponent,
+  duplicateComponent,
   formatRef,
   moveComponent,
   moveComponentTo,
@@ -41,8 +43,9 @@ import {
   type ComponentKind,
   type DesignEdit,
 } from "@/lib/builder/design";
+import { restoreDefinition } from "@/lib/builder/history";
 import { parseTab, setProperties } from "@/lib/builder/inspector";
-import { editableRevision, type ActionState, type NewApplicationState } from "@/lib/builder/state";
+import { editableRevision, type ActionState, type GenerateState, type NewApplicationState } from "@/lib/builder/state";
 
 /**
  * Builder Server Actions (E08-002, E08-003, E08-010). They run on the Next.js server and act
@@ -192,6 +195,12 @@ const OPERATIONS: Record<string, Operation> = {
     const ref = component(f);
     return ref ? removeComponent(d, text(f, "page_id", 63), ref) : stale;
   },
+  duplicate_component: (d, f) => {
+    const ref = component(f);
+    return ref ? duplicateComponent(d, text(f, "page_id", 63), ref) : stale;
+  },
+  // Undo and redo (E08-011): saves a snapshot the Designer kept back as the draft.
+  restore_definition: (d, f) => restoreDefinition(d, f.get("definition"), text(f, "history", 10) === "redo"),
   // Inspector (E08-007): one tab's fields, named `f.<property>`.
   set_properties: (d, f) => {
     const ref = component(f);
@@ -320,5 +329,63 @@ export async function rollbackAction(_prev: ActionState, form: FormData): Promis
     return { status: "ok", message: `Revision r${live.version.revision} is live again.`, issues: [] };
   } catch (error) {
     return failure(error, "The rollback did not go through. Try again.");
+  }
+}
+
+// --- CRUD page generator (E08-012) -----------------------------------------------------
+
+const SQL_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+const SECRET = /^RUSTAPEX_DB_[A-Z0-9_]{1,50}$/;
+
+/**
+ * Adds a report page and a form page for a table to the draft. The Rust server reads the
+ * table, builds the pages, validates the draft and refuses a connection secret outside
+ * `RUSTAPEX_DB_*`; the checks here only turn a bad request into a message early.
+ */
+export async function generatePagesAction(_prev: GenerateState, form: FormData): Promise<GenerateState> {
+  const slug = text(form, "slug", 63);
+  const base = text(form, "base", 64);
+  const datasource = text(form, "datasource", 63);
+  // A picked table comes as `schema.table`; a typed one as the table alone, with its schema apart.
+  const picked = text(form, "table", 130);
+  const [schema, table] = picked.includes(".") ? picked.split(".", 2) : [text(form, "schema", 63), picked];
+  const secret = text(form, "connection_secret", 63);
+  if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(base)) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  if (!IDENTIFIER.test(datasource)) {
+    return { status: "error", message: "Datasource names are lowercase letters, digits and underscores.", issues: [] };
+  }
+  if (!SQL_NAME.test(table ?? "") || (schema && !SQL_NAME.test(schema))) {
+    return { status: "error", message: "Choose a table: lowercase letters, digits and underscores.", issues: [] };
+  }
+  if (secret && !SECRET.test(secret)) {
+    return { status: "error", message: "The connection secret must be an environment variable named RUSTAPEX_DB_….", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    const result = await generatePages(
+      slug,
+      token,
+      {
+        datasource,
+        table: table ?? "",
+        ...(schema && schema !== "public" ? { schema } : {}),
+        ...(secret ? { connection_secret: secret } : {}),
+      },
+      base,
+    );
+    revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
+    return {
+      status: "ok",
+      message: `Added a report page and a form page for ${table} to draft r${result.version.revision}.`,
+      issues: [],
+      reportPage: result.report_page,
+      formPage: result.form_page,
+      skipped: result.skipped,
+    };
+  } catch (error) {
+    return failure(error, "The pages could not be generated. Try again.");
   }
 }

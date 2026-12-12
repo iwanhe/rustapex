@@ -179,6 +179,6 @@ render a neutral placeholder. See [ADR-0005](adr/0005-no-executable-metadata.md)
 ## Frontend stack
 
 Next.js (App Router, Cache Components), React, TypeScript (strict), Tailwind CSS. Planned with the
-Builder: shadcn/ui, TanStack Query/Table, React Hook Form, Zod, Zustand (designer state), React Flow
+Builder: shadcn/ui, TanStack Query/Table, React Hook Form, Zod, designer state on the server with undo snapshots in `sessionStorage` (ADR-0020), React Flow
 (workflow designer). TypeScript metadata types are **generated from the JSON Schema**
 (`npm run gen:types`) and CI fails if they drift.

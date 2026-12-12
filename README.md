@@ -72,6 +72,7 @@ rustapex app import <file> [--publish]      create or update an application (ide
 rustapex app export <slug> [-o file]        export published (or latest draft) metadata
 rustapex app publish <slug>                 publish the current draft
 rustapex app rollback <slug> --revision n   make an earlier revision live again
+rustapex app generate <slug> --table t      add report and form pages for a table to the draft
 rustapex app list                           list applications
 rustapex app roles|assign|unassign <slug> …  application roles and assignments
 rustapex user create|list|disable|enable|reset-password|sign-out   platform users

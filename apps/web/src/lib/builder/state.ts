@@ -16,6 +16,13 @@ export interface ActionState {
 
 export const IDLE: ActionState = { status: "idle", message: "", issues: [] };
 
+/** The outcome of the CRUD page generator (E08-012): the pages it added, on success. */
+export interface GenerateState extends ActionState {
+  reportPage?: string;
+  formPage?: string;
+  skipped?: string[];
+}
+
 export interface NewApplicationState {
   status: "idle" | "error";
   message: string;

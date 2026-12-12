@@ -616,6 +616,76 @@ export function moveComponentTo(definition: Definition, pageId: string, ref: Com
   return { ok: true, definition: found.next, message: `“${at.label}” moved.`, select: ref };
 }
 
+/**
+ * Duplicates a component right after itself and selects the copy (E08-011). A region is
+ * copied with everything in it; every copied region id, item name and button name gets a
+ * numeric suffix so the copy stays valid, as do the ids of a copied validation or action.
+ */
+export function duplicateComponent(definition: Definition, pageId: string, ref: ComponentRef): DesignEdit {
+  const found = withPage(definition, pageId);
+  if (!found) return { ok: false, message: "That page no longer exists. Reload the page." };
+  const { next, page } = found;
+  const at = locate(page, ref);
+  if (!at) return { ok: false, message: "That component no longer exists. Reload the page." };
+  const copy = structuredClone(at.list[at.index]) as Component;
+  const items = new Set(pageItems(page).map((i) => i.name));
+  const buttons = new Set(allRegions(page.regions).flatMap((r) => (r.buttons ?? []).map((b) => b.name.toLowerCase())));
+  const regions = regionIds(next);
+  const rename = {
+    item: (item: Item) => {
+      item.name = uniqueIdentifier(item.name, items, "item");
+      items.add(item.name);
+    },
+    button: (button: Button) => {
+      const name = uniqueIdentifier(button.name.toLowerCase(), buttons, "button");
+      buttons.add(name);
+      button.name = name.toUpperCase();
+    },
+    region: (region: Region) => {
+      region.id = uniqueIdentifier(region.id, regions, "region");
+      regions.add(region.id);
+      for (const item of region.items ?? []) rename.item(item);
+      for (const button of region.buttons ?? []) rename.button(button);
+      for (const child of region.regions ?? []) rename.region(child);
+    },
+  };
+  let select: ComponentRef;
+  switch (ref.kind) {
+    case "region": {
+      const region = copy as Region;
+      rename.region(region);
+      select = { kind: "region", id: region.id };
+      break;
+    }
+    case "item": {
+      const item = copy as Item;
+      rename.item(item);
+      select = { kind: "item", id: item.name };
+      break;
+    }
+    case "button": {
+      const button = copy as Button;
+      rename.button(button);
+      select = { kind: "button", id: button.name };
+      break;
+    }
+    case "validation": {
+      const validation = copy as Validation;
+      validation.id = uniqueIdentifier(validation.id, new Set((page.validations ?? []).map((v) => v.id)), "validation");
+      select = { kind: "validation", id: validation.id };
+      break;
+    }
+    case "action": {
+      const action = copy as DynamicAction;
+      action.id = uniqueIdentifier(action.id, new Set((page.actions ?? []).map((a) => a.id)), "action");
+      select = { kind: "action", id: action.id };
+      break;
+    }
+  }
+  at.list.splice(at.index + 1, 0, copy);
+  return { ok: true, definition: next, message: `“${at.label}” duplicated.`, select };
+}
+
 // --- drop zones (E08-008) -----------------------------------------------------------------
 
 /** What each canvas frame accepts when something is dropped on it. */

@@ -10,9 +10,9 @@ mod exec;
 
 use async_trait::async_trait;
 use rustapex_db::{
-    ColumnMetadata, DatabaseAdapter, DatabaseError, DatabaseTransaction, Dialect, ExecuteResult,
-    HealthStatus, QueryRequest, QueryResult, TableKind, TableMetadata, TableRef, TableSummary,
-    TransactionOptions,
+    ColumnMetadata, ColumnReference, DatabaseAdapter, DatabaseError, DatabaseTransaction, Dialect,
+    ExecuteResult, HealthStatus, QueryRequest, QueryResult, TableKind, TableMetadata, TableRef,
+    TableSummary, TransactionOptions,
 };
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
@@ -183,7 +183,7 @@ impl DatabaseAdapter for PostgresAdapter {
 
     async fn describe_table(&self, table: TableRef<'_>) -> Result<TableMetadata, DatabaseError> {
         let schema = table.schema.unwrap_or("public");
-        let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
+        let rows: Vec<(String, String, bool, bool, bool, bool)> = sqlx::query_as(
             "select c.column_name::text,
                     c.data_type::text,
                     c.is_nullable = 'YES',
@@ -197,7 +197,9 @@ impl DatabaseAdapter for PostgresAdapter {
                           and tc.table_schema    = c.table_schema
                           and tc.table_name      = c.table_name
                           and kcu.column_name    = c.column_name
-                    )
+                    ),
+                    c.column_default is not null or c.is_identity = 'YES',
+                    c.is_generated = 'ALWAYS'
                from information_schema.columns c
               where c.table_schema = $1
                 and c.table_name   = $2
@@ -212,17 +214,55 @@ impl DatabaseAdapter for PostgresAdapter {
         if rows.is_empty() {
             return Err(DatabaseError::NotFound(format!("{schema}.{}", table.name)));
         }
+
+        // Single-column foreign keys, from the catalogue every user can read (the
+        // information_schema views hide tables the user does not own).
+        let keys: Vec<(String, String, String, String)> = sqlx::query_as(
+            "select a.attname::text, fn.nspname::text, ft.relname::text, fa.attname::text
+               from pg_catalog.pg_constraint con
+               join pg_catalog.pg_class t      on t.oid = con.conrelid
+               join pg_catalog.pg_namespace n  on n.oid = t.relnamespace
+               join pg_catalog.pg_class ft     on ft.oid = con.confrelid
+               join pg_catalog.pg_namespace fn on fn.oid = ft.relnamespace
+               join pg_catalog.pg_attribute a  on a.attrelid = con.conrelid and a.attnum = con.conkey[1]
+               join pg_catalog.pg_attribute fa on fa.attrelid = con.confrelid and fa.attnum = con.confkey[1]
+              where con.contype = 'f'
+                and cardinality(con.conkey) = 1
+                and n.nspname = $1
+                and t.relname = $2
+              order by con.conname",
+        )
+        .bind(schema)
+        .bind(table.name)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| DatabaseError::Other(redact(&e)))?;
+
         Ok(TableMetadata {
             schema: schema.to_owned(),
             name: table.name.to_owned(),
             columns: rows
                 .into_iter()
-                .map(|(name, data_type, nullable, primary_key)| ColumnMetadata {
-                    name,
-                    data_type,
-                    nullable,
-                    primary_key,
-                })
+                .map(
+                    |(name, data_type, nullable, primary_key, has_default, generated)| {
+                        let references = keys.iter().find(|(column, ..)| *column == name).map(
+                            |(_, schema, table, column)| ColumnReference {
+                                schema: schema.clone(),
+                                table: table.clone(),
+                                column: column.clone(),
+                            },
+                        );
+                        ColumnMetadata {
+                            name,
+                            data_type,
+                            nullable,
+                            primary_key,
+                            has_default,
+                            generated,
+                            references,
+                        }
+                    },
+                )
                 .collect(),
         })
     }

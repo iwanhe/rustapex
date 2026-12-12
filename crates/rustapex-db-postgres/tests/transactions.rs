@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustapex_db::{
-    DatabaseAdapter, DatabaseError, QueryRequest, TableKind, TableRef, TransactionOptions, Value,
+    ColumnReference, DatabaseAdapter, DatabaseError, QueryRequest, TableKind, TableRef,
+    TransactionOptions, Value,
 };
 use rustapex_db_postgres::PostgresAdapter;
 use sqlx::PgPool;
@@ -221,4 +222,69 @@ async fn lists_tables_and_views_and_describes_them(pool: PgPool) {
         })
         .await;
     assert!(matches!(missing, Err(DatabaseError::NotFound(_))));
+}
+
+#[sqlx::test(migrations = false)]
+async fn describes_defaults_generated_columns_and_foreign_keys(pool: PgPool) {
+    sqlx::raw_sql(
+        "create schema shop;
+         create table shop.customers (code text primary key, name text not null);
+         create table shop.pairs (x integer, y integer, primary key (x, y));
+         create table shop.lines (
+            id bigint generated always as identity primary key,
+            customer text not null references shop.customers (code),
+            qty integer not null default 1,
+            price numeric not null,
+            total numeric generated always as (qty * price) stored,
+            ordered_on date,
+            a integer, b integer,
+            foreign key (a, b) references shop.pairs (x, y)
+         );",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let db = setup(pool).await;
+    let lines = db
+        .describe_table(TableRef {
+            schema: Some("shop"),
+            name: "lines",
+        })
+        .await
+        .unwrap();
+    let flags: Vec<_> = lines
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.has_default, c.generated))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("id", true, false),
+            ("customer", false, false),
+            ("qty", true, false),
+            ("price", false, false),
+            ("total", false, true),
+            ("ordered_on", false, false),
+            ("a", false, false),
+            ("b", false, false),
+        ]
+    );
+    let customer = &lines.columns[1];
+    assert_eq!(
+        customer.references,
+        Some(ColumnReference {
+            schema: "shop".to_owned(),
+            table: "customers".to_owned(),
+            column: "code".to_owned(),
+        })
+    );
+    // Only single-column keys are reported; a composite key names no single target.
+    assert!(
+        lines
+            .columns
+            .iter()
+            .filter(|c| c.name != "customer")
+            .all(|c| c.references.is_none())
+    );
 }

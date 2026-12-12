@@ -10,7 +10,7 @@ Status: ✅ done · ◐ partial · ☐ not started. Status reflects `0.0.1` (WP-
 | FR-APP-001 | Create application | P0 | ✅ API/CLI (Builder UI in Phase 2) |
 | FR-APP-002 | Edit application properties | P0 | ◐ via new draft |
 | FR-APP-003 | Application ID and slug | P0 | ✅ `application.id` + immutable slug |
-| FR-APP-004 | Application versioning | P0 | ✅ revisions, checksum |
+| FR-APP-004 | Application versioning | P0 | ✅ revisions, checksum, diff of two revisions (E08-013) |
 | FR-APP-005 | Export to YAML/JSON | P0 | ✅ |
 | FR-APP-006 | Import | P0 | ✅ idempotent |
 | FR-APP-007 | Clone | P1 | ☐ |
@@ -180,7 +180,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
-| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ◐ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); Page Designer palette from the schema enums (E08-004), canvas on the runtime renderer with selection (E08-005) and component tree with move/remove (E08-006) ✅ (ADR-0018); schema-driven property inspector with discovery pickers (E08-007), drag/drop with drop constraints and keyboard alternative (E08-008), draft preview at desktop/tablet/mobile width for `apps:read` roles only (E08-009) ✅ (ADR-0019); undo/redo ☐ |
+| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ✅ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); Page Designer palette from the schema enums (E08-004), canvas on the runtime renderer with selection (E08-005) and component tree with move/remove (E08-006) ✅ (ADR-0018); schema-driven property inspector with discovery pickers (E08-007), drag/drop with drop constraints and keyboard alternative (E08-008), draft preview at desktop/tablet/mobile width for `apps:read` roles only (E08-009) ✅ (ADR-0019); undo/redo with keyboard shortcuts (E08-011), CRUD pages generated from a table in the Builder and `rustapex app generate` (E08-012), structural and YAML diff of two revisions (E08-013) ✅ (ADR-0020) |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
 | E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅, `init` E10-001); package, promotion, rollback (P1, rollback ✅) | ◐ P0 done |
 

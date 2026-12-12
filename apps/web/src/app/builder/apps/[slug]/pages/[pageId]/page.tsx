@@ -116,6 +116,7 @@ async function Designer({
         slug={slug}
         pageId={page.id}
         base={checksum}
+        definition={definition}
         canWrite={canWrite}
         selected={selected ? formatRef(selected) : undefined}
         palette={palette}

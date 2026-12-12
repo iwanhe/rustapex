@@ -76,6 +76,14 @@ export function PageManager({ slug, base, pages, homePage, nextNumber, canWrite,
         <h2 id="pages-title" className="text-lg font-semibold">
           Pages ({pages.length})
         </h2>
+        {canWrite && (
+          <Link
+            href={`/builder/apps/${encodeURIComponent(slug)}/generate`}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-100"
+          >
+            Generate from table
+          </Link>
+        )}
       </div>
       <ActionFeedback state={state} />
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
