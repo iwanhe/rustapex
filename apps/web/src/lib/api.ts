@@ -169,6 +169,44 @@ export async function getDefinitionYaml(slug: string, revision: number): Promise
   return res.text();
 }
 
+/** A table or view of an application datasource (schema discovery, `apps:write`). */
+export interface DiscoveredTable {
+  schema: string;
+  name: string;
+  kind: "table" | "view";
+}
+
+export interface DiscoveredColumn {
+  name: string;
+  data_type: string;
+  nullable: boolean;
+  primary_key: boolean;
+}
+
+/** The tables and views a datasource exposes, for the Inspector's pickers (E08-007). */
+export async function listTables(slug: string, datasource: string): Promise<DiscoveredTable[]> {
+  const body = await request<{ tables: DiscoveredTable[] }>(
+    `/api/v1/applications/${enc(slug)}/datasources/${enc(datasource)}/tables`,
+    { session: true },
+  );
+  return body.tables;
+}
+
+/** The columns of one table of a datasource, for the Inspector's pickers (E08-007). */
+export async function describeTable(
+  slug: string,
+  datasource: string,
+  table: string,
+  schema?: string,
+): Promise<DiscoveredColumn[]> {
+  const query = schema ? `?schema=${enc(schema)}` : "";
+  const body = await request<{ table: { columns: DiscoveredColumn[] } }>(
+    `/api/v1/applications/${enc(slug)}/datasources/${enc(datasource)}/tables/${enc(table)}${query}`,
+    { session: true },
+  );
+  return body.table.columns;
+}
+
 /** Result of a write: the version the server stored. */
 export interface SavedVersion {
   slug: string;

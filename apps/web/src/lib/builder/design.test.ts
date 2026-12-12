@@ -8,9 +8,11 @@ import { SCHEMA_ENUMS } from "../schema-enums.generated";
 import {
   addComponent,
   componentTree,
+  dropZones,
   exists,
   formatRef,
   moveComponent,
+  moveComponentTo,
   paletteEntries,
   parseRef,
   placement,
@@ -293,5 +295,60 @@ describe("componentTree (E08-006)", () => {
     expect(tree.regions[1].children.map((n) => n.label)).toEqual(["Note"]);
     expect(tree.validations.map((n) => n.label)).toEqual(["Greater than on amount"]);
     expect(tree.actions).toEqual([]);
+  });
+});
+
+describe("moveComponentTo (E08-008)", () => {
+  const names = (d: Definition) => form(d).items!.map((i) => i.name);
+
+  it("puts a component dragged down after its target, and dragged up before it", () => {
+    const p = page();
+    p.regions![0].items!.push({ name: "notes", type: "textarea" });
+    const down = ok(moveComponentTo(app([p]), "request_form", ref("item", "description"), ref("item", "notes")));
+    expect(names(down.definition)).toEqual(["amount", "notes", "description"]);
+    expect(down).toMatchObject({ message: "“Description” moved.", select: ref("item", "description") });
+    const up = ok(moveComponentTo(app([p]), "request_form", ref("item", "notes"), ref("item", "description")));
+    expect(names(up.definition)).toEqual(["notes", "description", "amount"]);
+  });
+
+  it("moves regions among their siblings", () => {
+    const edit = ok(moveComponentTo(app(), "request_form", ref("region", "trail"), ref("region", "header")));
+    expect(edit.definition.pages[0].regions!.map((r) => r.id)).toEqual(["trail", "header", "side"]);
+  });
+
+  it("refuses a move to another list, another kind, the same place or a missing component", () => {
+    const into = moveComponentTo(app(), "request_form", ref("region", "note"), ref("region", "header"));
+    expect(into).toEqual({ ok: false, message: "“Note” can only be moved among the components next to it." });
+    expect(moveComponentTo(app(), "request_form", ref("button", "SAVE"), ref("item", "amount"))).toMatchObject({ ok: false });
+    expect(moveComponentTo(app(), "request_form", ref("item", "amount"), ref("item", "amount"))).toMatchObject({ ok: false });
+    expect(moveComponentTo(app(), "request_form", ref("item", "ghost"), ref("item", "amount"))).toMatchObject({ ok: false });
+    expect(moveComponentTo(app(), "nowhere", ref("item", "amount"), ref("item", "description"))).toMatchObject({ ok: false });
+  });
+});
+
+describe("dropZones (E08-008)", () => {
+  it("lets items into form regions only, and regions into containers and the page", () => {
+    const zones = dropZones(app(), page());
+    const header = zones.frames["region:header"];
+    expect(header.list).toBe("regions@page");
+    expect(header.accepts).toContain("item:text");
+    expect(header.accepts).toContain("button:save");
+    expect(header.accepts.some((e) => e.startsWith("region:"))).toBe(false);
+    expect(zones.frames["region:side"].accepts).toContain("region:region");
+    expect(zones.frames["region:side"].accepts.some((e) => e.startsWith("item:"))).toBe(false);
+    expect(zones.frames["region:note"]).toEqual({ accepts: ["button:save", "button:submit", "button:delete", "button:cancel", "button:navigate"], list: "regions@side" });
+    expect(zones.frames["region:trail"].accepts).toEqual([]);
+    expect(zones.frames["item:amount"]).toMatchObject({ list: "items@header" });
+    expect(zones.frames["item:amount"].accepts).toContain("validation:required");
+    expect(zones.frames["button:SAVE"]).toMatchObject({ list: "buttons@header" });
+    expect(zones.root).toContain("region:container");
+    expect(zones.root).toContain("action:click");
+    expect(zones.root.some((e) => e.startsWith("item:"))).toBe(false);
+  });
+
+  it("never offers data regions, which need a table chosen first", () => {
+    const zones = dropZones(app(), page());
+    const all = [...zones.root, ...Object.values(zones.frames).flatMap((f) => f.accepts)];
+    expect(all.some((e) => ["region:form", "region:report", "region:interactive_report"].includes(e))).toBe(false);
   });
 });

@@ -10,8 +10,12 @@ same validation as the CLI.
 > (ADR-0017). The Page Designer (`/builder/apps/{slug}/pages/{id}`) has the palette, generated
 > from the schema's enums, the canvas, which is the runtime renderer with selection outlines, and
 > the component tree with selection, move up/down and remove (ADR-0018). Selection is in the URL
-> (`?sel=kind:id`), so all of it works without JavaScript. The inspector, drag/drop, drop zones,
-> viewports and preview are still to come (epic E08, milestone 0.3.0).
+> (`?sel=kind:id`), so all of it works without JavaScript. The property inspector is generated
+> from the schema, with tabs, inline and server validation and table/column pickers from schema
+> discovery; palette rows and components can be dragged onto the drop zones that accept them
+> (the palette buttons and move up/down stay the keyboard alternative); the draft can be
+> previewed at desktop, tablet and mobile width by developers only (ADR-0019). Undo/redo (#40)
+> is still to come.
 
 ## Layout
 

@@ -10,7 +10,7 @@
 import type { Button, DynamicAction, Item, Page, Region, Validation } from "../metadata.generated";
 import { humanize, qualifiedName } from "../naming";
 import { SCHEMA_ENUMS } from "../schema-enums.generated";
-import { regionIds, uniqueIdentifier, type Definition } from "./definition";
+import { regionIds, uniqueIdentifier, type Definition, type MetadataIssue } from "./definition";
 
 // --- component references --------------------------------------------------------------
 
@@ -113,6 +113,55 @@ function locate(page: Page, ref: ComponentRef): Located | undefined {
     return index < 0 ? undefined : { ref, label: actionLabel(list[index]), list, index };
   }
   return inRegions(page.regions ?? []);
+}
+
+/** A component of a page, as stored in the definition. */
+export type Component = Region | Item | Button | Validation | DynamicAction;
+
+/** The component `ref` names on `page` (the stored object), its label and the region that holds it. */
+export function findComponent(
+  page: Page,
+  ref: ComponentRef,
+): { value: Component; label: string; region?: Region } | undefined {
+  const at = locate(page, ref);
+  return at ? { value: at.list[at.index] as Component, label: at.label, region: at.region } : undefined;
+}
+
+/**
+ * The JSON pointer of the component `ref` names, as the server reports issues
+ * (`/pages/2/regions/0/items/1`), or `undefined` when it is not on the page.
+ */
+export function componentPointer(definition: Definition, pageId: string, ref: ComponentRef): string | undefined {
+  const pageIndex = definition.pages.findIndex((p) => p.id === pageId);
+  if (pageIndex < 0) return undefined;
+  const page = definition.pages[pageIndex];
+  const base = `/pages/${pageIndex}`;
+  if (ref.kind === "validation") {
+    const i = (page.validations ?? []).findIndex((v) => v.id === ref.id);
+    return i < 0 ? undefined : `${base}/validations/${i}`;
+  }
+  if (ref.kind === "action") {
+    const i = (page.actions ?? []).findIndex((a) => a.id === ref.id);
+    return i < 0 ? undefined : `${base}/actions/${i}`;
+  }
+  const walk = (regions: Region[], at: string): string | undefined => {
+    for (const [i, region] of regions.entries()) {
+      const here = `${at}/regions/${i}`;
+      if (ref.kind === "region" && region.id === ref.id) return here;
+      if (ref.kind === "item") {
+        const j = (region.items ?? []).findIndex((item) => item.name === ref.id);
+        if (j >= 0) return `${here}/items/${j}`;
+      }
+      if (ref.kind === "button") {
+        const j = (region.buttons ?? []).findIndex((button) => button.name === ref.id);
+        if (j >= 0) return `${here}/buttons/${j}`;
+      }
+      const found = walk(region.regions ?? [], here);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return walk(page.regions ?? [], base);
 }
 
 /** True when `ref` names a component of `page`. */
@@ -334,7 +383,7 @@ export function placement(
 /** Outcome of a Designer edit: like `Edit`, plus the component to select afterwards. */
 export type DesignEdit =
   | { ok: true; definition: Definition; message: string; select?: ComponentRef }
-  | { ok: false; message: string };
+  | { ok: false; message: string; issues?: MetadataIssue[] };
 
 export interface AddInput {
   kind: ComponentKind;
@@ -545,4 +594,76 @@ export function removeComponent(definition: Definition, pageId: string, ref: Com
   }
   at.list.splice(at.index, 1);
   return { ok: true, definition: next, message: `“${at.label}” removed.` };
+}
+
+/**
+ * Moves a component to the place of `target`, a sibling in the same list (drag and drop on
+ * the canvas, E08-008): dragged down, it lands after the target; dragged up, before it.
+ * Moving between lists is refused; use remove and add, or the Designer's palette.
+ */
+export function moveComponentTo(definition: Definition, pageId: string, ref: ComponentRef, target: ComponentRef): DesignEdit {
+  const found = withPage(definition, pageId);
+  if (!found) return { ok: false, message: "That page no longer exists. Reload the page." };
+  const at = locate(found.page, ref);
+  const to = locate(found.page, target);
+  if (!at || !to) return { ok: false, message: "That component no longer exists. Reload the page." };
+  if (at.list !== to.list || ref.kind !== target.kind) {
+    return { ok: false, message: `“${at.label}” can only be moved among the components next to it.` };
+  }
+  if (at.index === to.index) return { ok: false, message: `“${at.label}” is already there.` };
+  const [moved] = at.list.splice(at.index, 1);
+  at.list.splice(to.index, 0, moved);
+  return { ok: true, definition: found.next, message: `“${at.label}” moved.`, select: ref };
+}
+
+// --- drop zones (E08-008) -----------------------------------------------------------------
+
+/** What each canvas frame accepts when something is dropped on it. */
+export interface DropZones {
+  /** Palette entries (`item:text`) the page itself accepts: regions and dynamic actions. */
+  root: string[];
+  /** Per component (`region:header`): the palette entries it accepts, and the list it sits in. */
+  frames: Record<string, { accepts: string[]; list: string }>;
+}
+
+/** Which palette entries a frame of `ref`'s kind takes; the rest go to the page or nowhere. */
+const DROPS_ON: Record<ComponentKind, ComponentKind[]> = {
+  region: ["region", "item", "button"],
+  item: ["item", "button", "validation"],
+  button: ["item", "button"],
+  validation: [],
+  action: [],
+};
+
+/**
+ * Where palette entries can be dropped on the canvas, by the same rules as adding them with
+ * the component selected (`placement`), and the sibling list of each component so the canvas
+ * only offers moves within it. The server validates every saved draft again.
+ */
+export function dropZones(definition: Definition, page: Page, entries: PaletteEntry[] = paletteEntries()): DropZones {
+  const draggable = entries.filter((e) => !e.needsSource);
+  const accepts = (selection: ComponentRef | undefined, kinds: ComponentKind[]) =>
+    draggable
+      .filter((e) => kinds.includes(e.kind) && placement(definition, page, e, selection).ok)
+      // A region dropped on a region goes into it only when it is a container.
+      .filter((e) => e.kind !== "region" || selection === undefined || targetRegion(page, selection)?.type === "container")
+      .map((e) => `${e.kind}:${e.type}`);
+  const frames: DropZones["frames"] = {};
+  const walk = (regions: Region[], parent: string) => {
+    for (const region of regions) {
+      const ref: ComponentRef = { kind: "region", id: region.id };
+      frames[formatRef(ref)] = { accepts: accepts(ref, DROPS_ON.region), list: `regions@${parent}` };
+      for (const item of region.items ?? []) {
+        const r: ComponentRef = { kind: "item", id: item.name };
+        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.item), list: `items@${region.id}` };
+      }
+      for (const button of region.buttons ?? []) {
+        const r: ComponentRef = { kind: "button", id: button.name };
+        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.button), list: `buttons@${region.id}` };
+      }
+      walk(region.regions ?? [], region.id);
+    }
+  };
+  walk(page.regions ?? [], "page");
+  return { root: accepts(undefined, ["region", "action"]), frames };
 }

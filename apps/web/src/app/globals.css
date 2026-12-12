@@ -8,3 +8,15 @@ body {
   font-family:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+
+/* Page Designer drag and drop (E08-008): where the dragged component can go, and where it would. */
+[data-drop-zone] {
+  outline: 2px dashed var(--color-orange-300);
+  outline-offset: 4px;
+}
+
+[data-drop-target] {
+  outline: 2px solid var(--color-orange-600);
+  outline-offset: 4px;
+  background-color: color-mix(in oklab, var(--color-orange-100) 50%, transparent);
+}

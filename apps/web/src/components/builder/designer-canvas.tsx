@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { PageRenderer, type DesignerHooks, type RenderContext } from "@/components/renderer/page-renderer";
-import { formatRef, sameRef, type ComponentRef } from "@/lib/builder/design";
+import { formatRef, sameRef, type ComponentRef, type DropZones } from "@/lib/builder/design";
 
 interface Props {
   /** The runtime's render context for the page, without data: the canvas shows the layout. */
@@ -10,6 +10,8 @@ interface Props {
   selected?: ComponentRef;
   /** The Designer URL that selects a component. */
   hrefFor: (ref: ComponentRef) => string;
+  /** Where palette entries and moved components may be dropped (E08-008); none for readers. */
+  zones?: DropZones;
 }
 
 const KIND_LABEL: Record<ComponentRef["kind"], string> = {
@@ -26,16 +28,26 @@ const KIND_LABEL: Record<ComponentRef["kind"], string> = {
  * selection outline and a link that selects it. Layout follows the page's column layout (no
  * free positioning).
  */
-export function DesignerCanvas({ ctx, selected, hrefFor }: Props) {
+export function DesignerCanvas({ ctx, selected, hrefFor, zones }: Props) {
   const designer: DesignerHooks = {
     frame: (ref, label, node) => (
-      <CanvasFrame componentRef={ref} label={label} selected={sameRef(ref, selected)} href={hrefFor(ref)}>
+      <CanvasFrame
+        componentRef={ref}
+        label={label}
+        selected={sameRef(ref, selected)}
+        href={hrefFor(ref)}
+        zone={zones?.frames[formatRef(ref)]}
+      >
         {node}
       </CanvasFrame>
     ),
   };
   return (
-    <section aria-label="Canvas" className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6">
+    <section
+      aria-label="Canvas"
+      data-drop-accepts={zones ? zones.root.join(" ") : undefined}
+      className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6"
+    >
       <PageRenderer ctx={{ ...ctx, designer }} />
     </section>
   );
@@ -46,17 +58,21 @@ function CanvasFrame({
   label,
   selected,
   href,
+  zone,
   children,
 }: {
   componentRef: ComponentRef;
   label: string;
   selected: boolean;
   href: string;
+  zone?: { accepts: string[]; list: string };
   children: ReactNode;
 }) {
   return (
     <div
       data-designer-frame={formatRef(componentRef)}
+      data-drop-accepts={zone ? zone.accepts.join(" ") : undefined}
+      data-drop-list={zone?.list}
       data-selected={selected ? "true" : undefined}
       className={`relative rounded-md outline-offset-4 ${
         selected ? "outline outline-2 outline-orange-500" : "hover:outline hover:outline-1 hover:outline-orange-300"

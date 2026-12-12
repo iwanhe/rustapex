@@ -15,9 +15,10 @@ import {
 /**
  * Request gate in front of the web app.
  *
- * - Builder (E07-010, ADR-0012): signed-in users only. This only checks that a session
- *   cookie is present and sends everyone else to `/login?next=…`; the Rust server decides
- *   on every API call whether the session is valid and which platform role it has.
+ * - Builder (E07-010, ADR-0012) and its draft preview (E08-009): signed-in users only.
+ *   This only checks that a session cookie is present and sends everyone else to
+ *   `/login?next=…`; the Rust server decides on every API call whether the session is valid
+ *   and which platform role it has (drafts need `apps:read`, which runtime users never have).
  * - Runtime documents (E04-009, ADR-0014): the page streams, so its status would always be
  *   200. Before rendering, the Rust server's access check answers whether the app and page
  *   exist and whether this visitor may open it; 404, 401, 403 and server errors are
@@ -26,7 +27,8 @@ import {
  */
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (pathname === "/builder" || pathname.startsWith("/builder/")) {
+  // The draft preview (E08-009) is Builder content: the same sign-in gate.
+  if (pathname === "/builder" || pathname.startsWith("/builder/") || pathname.startsWith("/preview/")) {
     const target = signInRedirect(pathname, search, request.cookies.get(SESSION_COOKIE)?.value);
     return target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next();
   }
@@ -87,5 +89,5 @@ async function checkAccess(
 }
 
 export const config = {
-  matcher: ["/builder", "/builder/:path*", "/apps/:path*"],
+  matcher: ["/builder", "/builder/:path*", "/preview/:path*", "/apps/:path*"],
 };

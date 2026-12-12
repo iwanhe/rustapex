@@ -19,6 +19,16 @@ describe("builder sign-in gate", () => {
     );
   });
 
+  it("guards the draft preview like the Builder (E08-009)", async () => {
+    const res = await proxy(new NextRequest(new URL("http://web.test/preview/demo/home")));
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("http://web.test/login?next=%2Fpreview%2Fdemo%2Fhome");
+    const signedIn = await proxy(
+      new NextRequest(new URL("http://web.test/preview/demo/home"), { headers: { cookie: `${SESSION_COOKIE}=${token}` } }),
+    );
+    expect(signedIn.headers.get("location")).toBeNull();
+  });
+
   it("ignores malformed cookies and Basic credentials", () => {
     expect(signInRedirect("/builder", "", "")).not.toBeNull();
     expect(signInRedirect("/builder", "", "not-a-session")).not.toBeNull();

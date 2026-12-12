@@ -32,6 +32,19 @@ All notable changes to this project are documented here. The format follows
     validation or dynamic action still uses the component (E08-006, #34).
 - Playwright spec `06-page-designer`: add a text item, see it on the canvas and in the tree, reload,
   move and remove it.
+- Page Designer property inspector (E08-007, #35, ADR-0019): General, Appearance, Source, Behavior,
+  Security and Advanced tabs generated from the JSON Schema (`schema-properties.generated.ts`, checked
+  in CI); editors from types, enums and patterns; inline checks in the browser, then the whole tab
+  is checked against the schema and cross-field rules before the server validates the draft;
+  datasource, table and column pickers from schema discovery, with a text fallback.
+- Page Designer drag and drop (E08-008, #36): palette rows and components dragged onto drop zones
+  that accept them (items only into form regions, regions on the page or into containers); the
+  palette buttons and move up/down remain the keyboard alternative.
+- Draft preview (E08-009, #37) at `/builder/apps/{slug}/pages/{id}/preview` with desktop, tablet and
+  mobile widths; the framed page `/preview/{slug}/{id}` is readable only with `apps:read`, so runtime
+  users never see a draft, and only it may be framed by the same origin.
+- Playwright spec `07-inspector-dnd-preview`: drag a text item in, edit its label and reload, a
+  refused value, preview at three widths, no draft preview for a runtime user.
 
 ## [0.2.0] — 2026-12-11 — Runtime MVP (Phase 1)
 
