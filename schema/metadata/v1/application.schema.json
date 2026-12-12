@@ -267,9 +267,9 @@
       }
     },
     "bind_name": {
-      "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10.",
+      "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, or APP_USER for the signed-in user's name.",
       "type": "string",
-      "pattern": "^P[1-9][0-9]*_[A-Z][A-Z0-9_]*$",
+      "pattern": "^(P[1-9][0-9]*_[A-Z][A-Z0-9_]*|APP_USER)$",
       "maxLength": 80
     },
     "query_source": {
@@ -295,7 +295,7 @@
       "else": { "$ref": "#/$defs/query_builder" }
     },
     "sql_query": {
-      "description": "One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page.",
+      "description": "One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page, and `:APP_USER` (the signed-in user's name).",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "dialect", "statement"],
@@ -400,7 +400,31 @@
             "datasource": { "$ref": "#/$defs/identifier" },
             "table": { "$ref": "#/$defs/column_name" },
             "value_column": { "$ref": "#/$defs/column_name" },
-            "label_column": { "$ref": "#/$defs/column_name" }
+            "label_column": { "$ref": "#/$defs/column_name" },
+            "parents": {
+              "description": "Cascading list: only rows whose `column` equals the current value of `item` (an item on the same page). The list is empty while a parent has no value.",
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["item", "column"],
+                "properties": {
+                  "item": { "$ref": "#/$defs/identifier" },
+                  "column": { "$ref": "#/$defs/column_name" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "A list read from a query (schema 1.1): the first selected column is the label, the second the stored value. Bind variables name items on the same page or `:APP_USER`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["datasource", "query"],
+          "properties": {
+            "datasource": { "$ref": "#/$defs/identifier" },
+            "query": { "$ref": "#/$defs/query" }
           }
         }
       ]

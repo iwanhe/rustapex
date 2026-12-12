@@ -75,7 +75,71 @@ export type Lov =
       table: ColumnName;
       value_column: ColumnName;
       label_column: ColumnName;
+      /**
+       * Cascading list: only rows whose `column` equals the current value of `item` (an item on the same page). The list is empty while a parent has no value.
+       *
+       * @maxItems 4
+       */
+      parents?:
+        | []
+        | [
+            {
+              item: Identifier;
+              column: ColumnName;
+            }
+          ]
+        | [
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            }
+          ]
+        | [
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            }
+          ]
+        | [
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            },
+            {
+              item: Identifier;
+              column: ColumnName;
+            }
+          ];
+    }
+  | {
+      datasource: Identifier;
+      query: Query;
     };
+/**
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "query".
+ */
+export type Query = SqlQuery | QueryBuilder;
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "validation".
@@ -98,17 +162,12 @@ export type OrderBy = {
   direction?: "asc" | "desc";
 }[];
 /**
- * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10.
+ * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, or APP_USER for the signed-in user's name.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "bind_name".
  */
 export type BindName = string;
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "query".
- */
-export type Query = SqlQuery | QueryBuilder;
 
 /**
  * Metadata schema v1.1 (1.0 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
@@ -350,7 +409,7 @@ export interface QuerySource {
   page_size?: number;
 }
 /**
- * One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page.
+ * One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page, and `:APP_USER` (the signed-in user's name).
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "sql_query".

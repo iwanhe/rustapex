@@ -10,7 +10,9 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use rustapex_db::{DatabaseAdapter, DatabaseError, HealthStatus, TableMetadata, TableRef};
+use rustapex_db::{
+    DatabaseAdapter, DatabaseError, HealthStatus, QueryDescription, TableMetadata, TableRef,
+};
 use rustapex_db_postgres::{PoolSettings, PostgresAdapter};
 use rustapex_metadata::DATASOURCE_SECRET_PREFIX;
 use rustapex_metadata::model::{Datasource, DatasourceType};
@@ -73,6 +75,8 @@ pub enum DatasourceError {
 
 /// Cache key for table metadata: (secret, schema, table).
 type TableKey = (String, String, String);
+/// Cache key for described statements: (secret, rendered SQL).
+type QueryKey = (String, String);
 
 /// Pools for application datasources, keyed by secret name, plus a catalogue cache
 /// (table → columns) used to verify metadata against the real database (E05-009).
@@ -82,6 +86,7 @@ pub struct DatasourceRegistry {
     settings: PoolSettings,
     pools: RwLock<HashMap<String, Arc<dyn DatabaseAdapter>>>,
     tables: RwLock<HashMap<TableKey, Arc<TableMetadata>>>,
+    queries: RwLock<HashMap<QueryKey, Arc<QueryDescription>>>,
 }
 
 /// Default schema when metadata does not name one.
@@ -98,6 +103,7 @@ impl DatasourceRegistry {
             settings: PoolSettings::default(),
             pools: RwLock::new(HashMap::new()),
             tables: RwLock::new(HashMap::new()),
+            queries: RwLock::new(HashMap::new()),
         }
     }
 
@@ -138,12 +144,43 @@ impl DatasourceRegistry {
         Ok(meta)
     }
 
-    /// Forgets cached table metadata for a secret, e.g. before verifying a publish.
+    /// The output columns and parameter types of a rendered statement (query sources and
+    /// query lists of values, ADR-0022), from the cache or by asking the datasource to prepare
+    /// it. Nothing is executed.
+    pub async fn describe_query(
+        &self,
+        ds: &Datasource,
+        sql: &str,
+    ) -> Result<Arc<QueryDescription>, CatalogError> {
+        let key = (ds.connection_secret.clone(), sql.to_owned());
+        if let Some(hit) = self
+            .queries
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+        {
+            return Ok(Arc::clone(hit));
+        }
+        let adapter = self.adapter(ds)?;
+        let described = Arc::new(adapter.describe_query(sql).await?);
+        self.queries
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, Arc::clone(&described));
+        Ok(described)
+    }
+
+    /// Forgets cached table metadata and described statements for a secret, e.g. before
+    /// verifying a publish.
     pub fn invalidate(&self, secret: &str) {
         self.tables
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(s, _, _), _| s != secret);
+        self.queries
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(s, _), _| s != secret);
     }
 
     /// Returns the adapter for a datasource, creating its pool on first use.

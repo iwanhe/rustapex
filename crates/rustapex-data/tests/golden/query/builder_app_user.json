@@ -1,0 +1,4 @@
+{ "page": { "id": "mine", "page_number": 12, "name": "Mine", "path": "/mine" },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": ["id", "request_number"],
+             "filters": [ { "column": "requested_by", "operator": "equals", "bind": "APP_USER" } ] } }

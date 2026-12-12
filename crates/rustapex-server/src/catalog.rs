@@ -4,15 +4,22 @@
 //! checks every referenced table and column against the datasource's real catalogue before an
 //! application version can go live. SQL generators later quote these verified names with
 //! `Dialect::quote_ident` — nothing unverified ever reaches generated SQL.
+//!
+//! Query sources and query lists of values (schema 1.1, ADR-0022) are rendered and described
+//! by their datasource (prepared, never run): a statement the database refuses, output columns
+//! the report or list cannot use, or parameters of a type the runtime cannot bind are issues.
+//! A datasource that is down fails the publish (it is neither proven valid nor invalid).
 
 use std::collections::BTreeMap;
 
+use rustapex_data::{LovAccess, ReportAccess};
 use rustapex_db::DatabaseError;
-use rustapex_metadata::model::{ApplicationDefinition, Lov};
+use rustapex_metadata::model::{ApplicationDefinition, Lov, Page, Query};
 use rustapex_metadata::{Issue, IssueKind};
 
 use crate::datasources::{CatalogError, DEFAULT_SCHEMA, DatasourceRegistry};
 use crate::error::ApiError;
+use crate::queries::{PlanError, PlannedQuery, plan, refusal_message};
 
 /// One table referenced by metadata, with every column reference and where it comes from.
 #[derive(Debug, Default)]
@@ -81,13 +88,17 @@ pub async fn verify(
                     table,
                     value_column,
                     label_column,
+                    parents,
                 }) = &item.lov
                 {
                     let ipath = format!("{rbase}/items[{}]/lov", item.name);
-                    let cols = vec![
+                    let mut cols = vec![
                         (format!("{ipath}/value_column"), value_column.clone()),
                         (format!("{ipath}/label_column"), label_column.clone()),
                     ];
+                    for (i, p) in parents.iter().enumerate() {
+                        cols.push((format!("{ipath}/parents/{i}/column"), p.column.clone()));
+                    }
                     add(datasource, None, table, format!("{ipath}/table"), cols);
                 }
             }
@@ -126,29 +137,114 @@ pub async fn verify(
             }
         }
     }
+    verify_queries(def, registry, &mut issues).await?;
     issues.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(issues)
 }
 
-/// Query sources (schema 1.1) are valid metadata, but the runtime does not execute them yet,
-/// so a version that uses one cannot go live (ADR-0015). One issue per region.
-#[must_use]
-pub fn unserved_query_sources(def: &ApplicationDefinition) -> Vec<Issue> {
-    def.pages
-        .iter()
-        .enumerate()
-        .flat_map(|(pi, page)| {
-            page.all_regions()
-                .filter(|r| r.query_source().is_some())
-                .map(move |r| Issue {
-                    kind: IssueKind::Semantic,
-                    path: format!("/pages/{pi}/regions[{}]/source/query", r.id),
-                    message: "query sources can be saved and validated, but cannot be published \
-                              until the runtime executes them"
-                        .to_owned(),
-                })
-        })
-        .collect()
+/// Describes every query source and query list of values (ADR-0022).
+async fn verify_queries(
+    def: &ApplicationDefinition,
+    registry: &DatasourceRegistry,
+    issues: &mut Vec<Issue>,
+) -> Result<(), ApiError> {
+    for (pi, page) in def.pages.iter().enumerate() {
+        for region in page.all_regions() {
+            let rbase = format!("/pages/{pi}/regions[{}]", region.id);
+            if let Some(src) = region.query_source() {
+                let path = format!("{rbase}/source/query");
+                if let Some(planned) = described(
+                    def,
+                    registry,
+                    page,
+                    &src.datasource,
+                    &src.query,
+                    &path,
+                    issues,
+                )
+                .await?
+                    && let Err(e) = ReportAccess::for_query(
+                        planned.db.dialect(),
+                        src,
+                        &planned.rendered.sql,
+                        planned.rendered.params.len(),
+                        &planned.described.columns,
+                    )
+                {
+                    issues.push(catalog_issue(path, e.to_string()));
+                }
+            }
+            for item in &region.items {
+                if let Some(Lov::Query { datasource, query }) = &item.lov {
+                    let path = format!("{rbase}/items[{}]/lov/query", item.name);
+                    if let Some(planned) =
+                        described(def, registry, page, datasource, query, &path, issues).await?
+                        && let Err(e) = LovAccess::for_query(
+                            planned.db.dialect(),
+                            &planned.rendered.sql,
+                            planned.rendered.params.len(),
+                            &planned.described.columns,
+                        )
+                    {
+                        issues.push(catalog_issue(path, e.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Plans one query; a statement the database refuses or cannot bind is an issue at `path`
+/// (and `None`), a datasource that cannot be reached an error.
+async fn described(
+    def: &ApplicationDefinition,
+    registry: &DatasourceRegistry,
+    page: &Page,
+    datasource: &str,
+    query: &Query,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Result<Option<PlannedQuery>, ApiError> {
+    match plan(registry, def, page, datasource, query).await {
+        Ok(planned) => {
+            let unsupported = planned.unsupported_params();
+            if unsupported.is_empty() {
+                return Ok(Some(planned));
+            }
+            for (n, ty) in unsupported {
+                issues.push(catalog_issue(
+                    path.to_owned(),
+                    format!("parameter {n} has type `{ty}`, which page values cannot be bound to yet; cast it, e.g. `::text`"),
+                ));
+            }
+            Ok(None)
+        }
+        // Reported by semantic validation.
+        Err(PlanError::UnknownDatasource(_)) => Ok(None),
+        Err(PlanError::Render(e)) => {
+            issues.push(catalog_issue(path.to_owned(), e.to_string()));
+            Ok(None)
+        }
+        Err(PlanError::Describe(CatalogError::Database(
+            DatabaseError::Query(message) | DatabaseError::NotFound(message),
+        ))) => {
+            issues.push(catalog_issue(
+                path.to_owned(),
+                format!(
+                    "datasource `{datasource}` refused the query: {}",
+                    refusal_message(&message)
+                ),
+            ));
+            Ok(None)
+        }
+        Err(PlanError::Describe(e)) => {
+            tracing::warn!(datasource = %datasource, error = %e, "query verification failed");
+            Err(ApiError::DatasourceUnavailable(format!(
+                "cannot verify metadata: datasource `{datasource}` is unavailable"
+            )))
+        }
+    }
 }
 
 /// Drops cached catalogue entries for every datasource of `def`, so a verification sees the

@@ -9,6 +9,34 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime};
 
 use crate::DataError;
 
+/// Whether values can be coerced for a column or parameter of this type (the types
+/// [`coerce_str`] understands).
+#[must_use]
+pub fn supported_type(data_type: &str) -> bool {
+    matches!(
+        data_type,
+        "smallint"
+            | "integer"
+            | "bigint"
+            | "numeric"
+            | "decimal"
+            | "real"
+            | "double precision"
+            | "boolean"
+            | "date"
+            | "timestamp without time zone"
+            | "timestamp with time zone"
+            | "uuid"
+            | "json"
+            | "jsonb"
+            | "text"
+            | "character varying"
+            | "character"
+            | "name"
+            | "citext"
+    )
+}
+
 /// Coerces a text value for a column of PostgreSQL `information_schema` type `data_type`.
 pub fn coerce_str(column: &str, data_type: &str, raw: &str) -> Result<Value, DataError> {
     let bad = |expected: &str| DataError::InvalidValue {

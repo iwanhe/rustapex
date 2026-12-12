@@ -16,7 +16,9 @@
 //!
 //! `rows` serves report regions (read-only, E05-007, E06-009). Sorting, filtering and the
 //! simple search (`q`, any returned column contains the text) are limited to the region's
-//! `source.columns`. A region with a `row_link` also gets each row's primary key (`keys`). Writes go through the page submit pipeline in `form` (E04-011,
+//! `source.columns`, or for a query source (#123) to the columns the query returns. A query
+//! source's bind variables take the page's item values as the server holds them for the viewer
+//! (page state over defaults) and `:APP_USER` the signed-in user: never request parameters. A region with a `row_link` also gets each row's primary key (`keys`). Writes go through the page submit pipeline in `form` (E04-011,
 //! ADR-0013), behind sign-in and CSRF protection.
 //!
 //! Drafts are never visible here (AC-07). Applications with `security.authentication: true`
@@ -143,32 +145,51 @@ async fn region_rows(
             "region `{region_id}` is not a report"
         )));
     }
-    if region.query_source().is_some() {
-        // Publish refuses query sources until the runtime executes them (ADR-0015).
-        return Err(ApiError::NotFound(format!(
-            "region `{region_id}` reads from a query source, which the runtime does not serve yet"
-        )));
-    }
-    let source = region
-        .table_source()
-        .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` has no source")))?;
-    let ds = def.datasources.get(&source.datasource).ok_or_else(|| {
-        ApiError::NotFound(format!("datasource `{}` not found", source.datasource))
-    })?;
-
     let mut request = report_request(&params)?;
     request.include_keys = region.row_link.is_some();
-    let table = state
-        .datasources()
-        .describe(ds, source.schema.as_deref(), &source.table)
-        .await
-        .map_err(|e| {
-            tracing::warn!(%slug, region = %region_id, error = %e, "report catalogue lookup failed");
-            ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
+    let result = if let Some(source) = region.query_source() {
+        // Query source (#123): parameters from the page's values as the server holds them
+        // for this viewer, never from the request (ADR-0022).
+        let planned = crate::queries::plan(
+            state.datasources(),
+            def,
+            page,
+            &source.datasource,
+            &source.query,
+        )
+        .await?;
+        let values = super::form::page_values(&state, &viewer, &record, page).await?;
+        let user = viewer.identity.as_ref().map(|i| i.username.as_str());
+        let bound = planned.bind(&values, user)?;
+        let report = rustapex_data::ReportAccess::for_query(
+            planned.db.dialect(),
+            source,
+            &planned.rendered.sql,
+            planned.rendered.params.len(),
+            &planned.described.columns,
+        )?;
+        report
+            .fetch_with(planned.db.as_ref(), &request, bound)
+            .await?
+    } else {
+        let source = region
+            .table_source()
+            .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` has no source")))?;
+        let ds = def.datasources.get(&source.datasource).ok_or_else(|| {
+            ApiError::NotFound(format!("datasource `{}` not found", source.datasource))
         })?;
-    let adapter = state.datasources().adapter(ds)?;
-    let report = rustapex_data::ReportAccess::new(adapter.dialect(), source, &table)?;
-    let result = report.fetch(adapter.as_ref(), &request).await?;
+        let table = state
+            .datasources()
+            .describe(ds, source.schema.as_deref(), &source.table)
+            .await
+            .map_err(|e| {
+                tracing::warn!(%slug, region = %region_id, error = %e, "report catalogue lookup failed");
+                ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
+            })?;
+        let adapter = state.datasources().adapter(ds)?;
+        let report = rustapex_data::ReportAccess::new(adapter.dialect(), source, &table)?;
+        report.fetch(adapter.as_ref(), &request).await?
+    };
     let rows: Vec<Vec<Value>> = result
         .rows
         .iter()

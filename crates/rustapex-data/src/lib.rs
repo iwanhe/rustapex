@@ -4,9 +4,12 @@
 //! safe SQL:
 //!
 //! - [`FormAccess`] — fetch / create / update / delete one record by primary key (E05-006).
-//! - [`ReportAccess`] — paged, sorted, filtered rows for report regions (E05-007, E06-009).
-//! - [`LovAccess`] — bounded, searchable table lists of values (E06-012).
-//! - [`render_query`] — query sources (schema 1.1) as dialect SQL with bound parameters (E03-011).
+//! - [`ReportAccess`] — paged, sorted, filtered rows for report regions over a table or a query
+//!   source (E05-007, E06-009, #123).
+//! - [`LovAccess`] — bounded, searchable table and query lists of values, cascading by parent
+//!   items (E06-012, #122, #124).
+//! - [`render_query`] / [`bind_values`] — query sources (schema 1.1) as dialect SQL with bound,
+//!   typed parameters (E03-011, ADR-0022).
 //!
 //! Safety rules (ADR-0008): identifiers come only from metadata that was verified against the
 //! catalogue and are emitted through [`rustapex_db::Dialect::quote_ident`]; every value is a
@@ -26,10 +29,12 @@ use async_trait::async_trait;
 use rustapex_db::DatabaseError;
 use serde::Serialize;
 
-pub use coerce::{coerce_json, coerce_str};
+pub use coerce::{coerce_json, coerce_str, supported_type};
 pub use crud::{Expected, FormAccess, Record};
-pub use lov::{DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, MAX_LOV_ROWS, MAX_LOV_SEARCH};
-pub use query::{ParamSource, RenderedQuery, render_query};
+pub use lov::{
+    DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, LovScope, MAX_LOV_ROWS, MAX_LOV_SEARCH,
+};
+pub use query::{AppValue, ParamSource, RenderedQuery, bind_values, render_query};
 pub use report::{
     Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
 };

@@ -17,6 +17,7 @@ mod datasources;
 mod error;
 mod metadata_cache;
 mod page_state;
+mod queries;
 mod routes;
 pub mod security;
 mod state;

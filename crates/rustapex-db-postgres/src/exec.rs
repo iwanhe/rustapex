@@ -2,7 +2,12 @@
 
 use async_trait::async_trait;
 use futures_util::TryStreamExt as _;
-use rustapex_db::{DatabaseError, DatabaseTransaction, ExecuteResult, QueryRequest, QueryResult};
+use rustapex_db::{
+    DatabaseError, DatabaseTransaction, DescribedColumn, ExecuteResult, QueryDescription,
+    QueryRequest, QueryResult,
+};
+use sqlx::Column as _;
+use sqlx::Either;
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Postgres, Row as _, SqlSafeStr as _, Statement as _};
 
@@ -58,6 +63,32 @@ pub(crate) async fn query_on(
         rows,
         truncated,
     })
+}
+
+/// Prepares a statement (never runs it) and reads its columns and parameter types.
+pub(crate) async fn describe_on(
+    conn: &mut PgConnection,
+    sql: &str,
+) -> Result<QueryDescription, DatabaseError> {
+    // ADR-0008: the statement carries placeholders only; preparing it binds nothing.
+    let statement = conn
+        .prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())
+        .await
+        .map_err(codec::map_error)?;
+    let columns = statement
+        .columns()
+        .iter()
+        .map(|c| DescribedColumn {
+            name: c.name().to_owned(),
+            data_type: codec::catalog_type(c.type_info()),
+        })
+        .collect();
+    let params = match statement.parameters() {
+        Some(Either::Left(types)) => types.iter().map(codec::catalog_type).collect(),
+        Some(Either::Right(n)) => vec!["unknown".to_owned(); n],
+        None => Vec::new(),
+    };
+    Ok(QueryDescription { columns, params })
 }
 
 /// Runs a data-changing statement on one connection.

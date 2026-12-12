@@ -506,7 +506,89 @@ pub enum Lov {
         table: String,
         value_column: String,
         label_column: String,
+        /// Cascading list (#122): rows are limited to those whose `column` equals the current
+        /// value of `item` (an item on the same page). Empty for an independent list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parents: Vec<LovParent>,
     },
+    /// A list read from a query (schema 1.1): the first selected column is the label, the
+    /// second the stored value. Bind variables name items on the same page or `:APP_USER`.
+    Query { datasource: String, query: Query },
+}
+
+impl Lov {
+    /// The datasource a table or query list reads from (`None` for a static list).
+    #[must_use]
+    pub fn datasource(&self) -> Option<&str> {
+        match self {
+            Self::Static { .. } => None,
+            Self::Table { datasource, .. } | Self::Query { datasource, .. } => Some(datasource),
+        }
+    }
+
+    /// Names of the page items this list depends on: the parents of a cascading table list
+    /// and the item bind variables of a query list (`:APP_USER` is not an item). In order,
+    /// without duplicates; names that are not items on `page` are left out.
+    #[must_use]
+    pub fn depends_on(&self, page: &Page) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |name: &str| {
+            if !out.iter().any(|n| n == name) {
+                out.push(name.to_owned());
+            }
+        };
+        match self {
+            Self::Static { .. } => {}
+            Self::Table { parents, .. } => {
+                for p in parents {
+                    if page.all_items().any(|i| i.name == p.item) {
+                        add(&p.item);
+                    }
+                }
+            }
+            Self::Query { query, .. } => {
+                for bind in query.binds() {
+                    if let Some(item) = page.item_for_bind(&bind) {
+                        add(&item.name);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Query {
+    /// Bind variable names (uppercase, without the colon) in order of first appearance.
+    /// A SQL statement that does not parse has none.
+    #[must_use]
+    pub fn binds(&self) -> Vec<String> {
+        match self {
+            Self::Sql(sql) => crate::sql::check(sql.dialect, &sql.statement)
+                .map(|c| c.binds)
+                .unwrap_or_default(),
+            Self::QueryBuilder(b) => {
+                let mut out: Vec<String> = Vec::new();
+                for f in &b.filters {
+                    if let Some(bind) = &f.bind {
+                        let name = bind.trim_start_matches(':').to_ascii_uppercase();
+                        if !out.contains(&name) {
+                            out.push(name);
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
+/// One parent of a cascading table list: the child's `column` must equal `item`'s value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LovParent {
+    pub item: String,
+    pub column: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

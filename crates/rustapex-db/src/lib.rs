@@ -176,6 +176,22 @@ pub struct QueryResult {
     pub truncated: bool,
 }
 
+/// What a statement returns and expects, read from the database without running it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QueryDescription {
+    /// Output columns in order; `data_type` uses the catalogue's spelling (as in
+    /// [`ColumnMetadata::data_type`], e.g. `bigint`, `character varying`).
+    pub columns: Vec<DescribedColumn>,
+    /// Type of each positional parameter (`$1` first), in the same spelling.
+    pub params: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DescribedColumn {
+    pub name: String,
+    pub data_type: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ExecuteResult {
     pub rows_affected: u64,
@@ -281,6 +297,11 @@ pub trait DatabaseAdapter: Send + Sync + std::fmt::Debug {
 
     /// Runs a row-returning statement with bound parameters.
     async fn query(&self, request: QueryRequest) -> Result<QueryResult, DatabaseError>;
+
+    /// Prepares `sql` without running it and returns its output columns and parameter types
+    /// (`PREPARE` / describe). Fails like a query would when the statement refers to tables or
+    /// columns that do not exist.
+    async fn describe_query(&self, sql: &str) -> Result<QueryDescription, DatabaseError>;
 
     /// Runs a statement that changes data, with bound parameters.
     async fn execute(&self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError>;

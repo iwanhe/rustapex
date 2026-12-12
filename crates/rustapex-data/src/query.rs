@@ -4,7 +4,8 @@
 //!
 //! - **SQL** sources are validated again (single read-only SELECT, see
 //!   [`rustapex_metadata::sql`]), normalised from the parsed statement (comments dropped) and
-//!   their `:P10_ITEM` bind variables rewritten to positional placeholders.
+//!   their `:P10_ITEM` bind variables rewritten to positional placeholders — one per distinct
+//!   name, shared by its occurrences, as APEX binds by name (ADR-0022).
 //! - **Query builder** sources are rendered per adapter dialect: identifiers only through
 //!   [`Dialect::quote_ident`], every operand — page item or constant — as a bound parameter.
 //!
@@ -27,6 +28,16 @@ pub enum ParamSource {
     Item(String),
     /// A constant from the metadata.
     Constant(Value),
+    /// An application value (`:APP_USER`).
+    App(AppValue),
+}
+
+/// Application values a query may bind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppValue {
+    /// The signed-in user's name; `null` for anonymous viewers.
+    User,
 }
 
 /// One statement with positional placeholders; `params[i]` feeds placeholder `i + 1`.
@@ -61,12 +72,14 @@ fn render_sql(dialect: Dialect, page: &Page, query: &SqlQuery) -> Result<Rendere
     let checked = rustapex_metadata::sql::check(query.dialect, &query.statement)
         .map_err(DataError::Unsupported)?;
     let named = NamedQuery::parse(&checked.normalized)?;
+    // One parameter per distinct bind name (APEX semantics, ADR-0022).
     let params = named
-        .occurrences()
+        .names()
+        .iter()
         .map(|bind| item_param(page, bind))
         .collect::<Result<_, _>>()?;
     Ok(RenderedQuery {
-        sql: named.render(dialect),
+        sql: named.render_by_name(dialect),
         params,
     })
 }
@@ -144,15 +157,52 @@ fn condition(
 }
 
 fn item_param(page: &Page, bind: &str) -> Result<ParamSource, DataError> {
+    if rustapex_metadata::is_application_bind(bind) {
+        return Ok(ParamSource::App(AppValue::User));
+    }
     page.item_for_bind(bind)
         .map(|item| ParamSource::Item(item.name.clone()))
         .ok_or_else(|| {
             DataError::Unsupported(format!(
-                "bind variable `:{}` does not name an item on page {}",
+                "bind variable `:{}` does not name an item on page {} (or :APP_USER)",
                 bind.trim_start_matches(':').to_ascii_uppercase(),
                 page.page_number
             ))
         })
+}
+
+/// Typed values for the parameters of `rendered`, in order. `param_types` are the
+/// database's types for each placeholder (from describing the statement, ADR-0022);
+/// `resolve` gives the current JSON value of an item or application parameter. Every value is
+/// coerced to its parameter's type, so a value that does not fit is refused
+/// ([`DataError::InvalidValue`]) instead of reaching the database as text.
+pub fn bind_values(
+    rendered: &RenderedQuery,
+    param_types: &[String],
+    mut resolve: impl FnMut(&ParamSource) -> serde_json::Value,
+) -> Result<Vec<Value>, DataError> {
+    if param_types.len() != rendered.params.len() {
+        return Err(DataError::Unsupported(format!(
+            "the statement has {} parameters but {} were described",
+            rendered.params.len(),
+            param_types.len()
+        )));
+    }
+    rendered
+        .params
+        .iter()
+        .zip(param_types)
+        .map(|(source, data_type)| {
+            let (name, json) = match source {
+                ParamSource::Constant(v) => ("constant".to_owned(), v.to_json()),
+                ParamSource::Item(item) => (item.clone(), resolve(source)),
+                ParamSource::App(AppValue::User) => {
+                    (rustapex_metadata::APP_USER_BIND.to_owned(), resolve(source))
+                }
+            };
+            crate::coerce_json(&name, data_type, &json)
+        })
+        .collect()
 }
 
 /// A metadata constant as a typed value: whole numbers → integer, other numbers → exact
