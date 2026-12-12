@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -12,13 +12,13 @@ authors = ["RustAPEX contributors"]
 
 [workspace.dependencies]
 # Internal crates
-rustapex-auth = { path = "crates/rustapex-auth", version = "0.2.0" }
-rustapex-core = { path = "crates/rustapex-core", version = "0.2.0" }
-rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.2.0" }
-rustapex-db = { path = "crates/rustapex-db", version = "0.2.0" }
-rustapex-data = { path = "crates/rustapex-data", version = "0.2.0" }
-rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.2.0" }
-rustapex-server = { path = "crates/rustapex-server", version = "0.2.0" }
+rustapex-auth = { path = "crates/rustapex-auth", version = "0.3.0" }
+rustapex-core = { path = "crates/rustapex-core", version = "0.3.0" }
+rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.3.0" }
+rustapex-db = { path = "crates/rustapex-db", version = "0.3.0" }
+rustapex-data = { path = "crates/rustapex-data", version = "0.3.0" }
+rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.3.0" }
+rustapex-server = { path = "crates/rustapex-server", version = "0.3.0" }
 
 # External crates
 anyhow = "1"
