@@ -6,8 +6,28 @@ import { Suspense } from "react";
 import { DesignerCanvas } from "@/components/builder/designer-canvas";
 import { PageDesigner, type PaletteOption } from "@/components/builder/page-designer";
 import { ErrorPanel } from "@/components/ui/error-panel";
-import { ApiError, getApplication, getDefinition, getSession } from "@/lib/api";
-import { componentTree, exists, formatRef, paletteEntries, parseRef, placement } from "@/lib/builder/design";
+import type { InspectorData } from "@/components/builder/inspector-panel";
+import { ApiError, describeTable, getApplication, getDefinition, getSession, listTables } from "@/lib/api";
+import type { Definition } from "@/lib/builder/definition";
+import {
+  componentPointer,
+  componentTree,
+  dropZones,
+  exists,
+  formatRef,
+  paletteEntries,
+  parseRef,
+  placement,
+  type ComponentRef,
+} from "@/lib/builder/design";
+import {
+  discoveryNeeds,
+  inspectorFields,
+  inspectorTabs,
+  parseTab,
+  tableKey,
+  type Discovery,
+} from "@/lib/builder/inspector";
 import { editableRevision } from "@/lib/builder/state";
 
 import { signInAgainOn401 } from "../../../../guard";
@@ -62,7 +82,12 @@ async function Designer({
   }));
   const tree = componentTree(page);
   const pagePaths = Object.fromEntries(definition.pages.map((p) => [p.id, p.path]));
-  const label = selected ? findLabel(tree, formatRef(selected)) : undefined;
+  const node = selected ? findNode(tree, formatRef(selected)) : undefined;
+  const label = node?.label;
+  const inspector =
+    selected && node
+      ? await inspectorData(slug, definition, page, selected, node, typeof query.tab === "string" ? query.tab : undefined)
+      : undefined;
   const notice = query.added === "1" && label ? `“${label}” added. Saved to draft r${revision.revision}.` : undefined;
 
   return (
@@ -76,6 +101,11 @@ async function Designer({
         <h1 className="text-2xl font-semibold tracking-tight">
           Page {page.page_number}: {page.name}
         </h1>
+        <p className="mt-2 text-sm">
+          <Link href={`${here}/preview`} className="font-medium text-orange-700 hover:underline">
+            Preview at device widths
+          </Link>
+        </p>
         <p className="mt-1 text-xs text-slate-500">
           {revision.status === "draft"
             ? `Page Designer · draft r${revision.revision}. Changes are saved to this draft and checked by the server at once.`
@@ -93,11 +123,13 @@ async function Designer({
         tree={tree}
         designHref={here}
         notice={notice}
+        inspector={inspector}
         canvas={
           <DesignerCanvas
             ctx={{ appSlug: slug, appName: definition.application.name, pagePaths, page }}
             selected={selected}
             hrefFor={(ref) => `${here}?sel=${encodeURIComponent(formatRef(ref))}`}
+            zones={canWrite ? dropZones(definition, page) : undefined}
           />
         }
       />
@@ -105,14 +137,63 @@ async function Designer({
   );
 }
 
-function findLabel(tree: ReturnType<typeof componentTree>, ref: string): string | undefined {
-  const walk = (nodes: ReturnType<typeof componentTree>["regions"]): string | undefined => {
+type Node = ReturnType<typeof componentTree>["regions"][number];
+
+function findNode(tree: ReturnType<typeof componentTree>, ref: string): Node | undefined {
+  const walk = (nodes: Node[]): Node | undefined => {
     for (const node of nodes) {
-      if (formatRef(node.ref) === ref) return node.label;
+      if (formatRef(node.ref) === ref) return node;
       const found = walk(node.children);
       if (found) return found;
     }
     return undefined;
   };
   return walk([...tree.regions, ...tree.validations, ...tree.actions]);
+}
+
+/**
+ * The inspector of the selected component (E08-007), with what schema discovery knows about
+ * its tables and columns. Discovery needs a reachable datasource; without it the pickers are
+ * free text and the server checks the names when the draft is published.
+ */
+async function inspectorData(
+  slug: string,
+  definition: Definition,
+  page: Definition["pages"][number],
+  ref: ComponentRef,
+  node: Node,
+  requestedTab: string | undefined,
+): Promise<InspectorData> {
+  const needs = discoveryNeeds(page, ref);
+  const discovery: Discovery = { tables: {}, columns: {} };
+  let failed = false;
+  await Promise.all([
+    ...[...new Set(needs.datasources.concat(needs.tables.map((t) => t.datasource)))].map(async (datasource) => {
+      try {
+        discovery.tables[datasource] = (await listTables(slug, datasource)).map((t) => t.name);
+      } catch {
+        failed = true;
+      }
+    }),
+    ...needs.tables.map(async ({ datasource, table, schema }) => {
+      try {
+        discovery.columns[tableKey(datasource, table, schema)] = (await describeTable(slug, datasource, table, schema)).map((c) => c.name);
+      } catch {
+        failed = true;
+      }
+    }),
+  ]);
+  const fields = inspectorFields(definition, page, ref, discovery);
+  const tabs = inspectorTabs(fields);
+  const tab = parseTab(requestedTab);
+  return {
+    ref: formatRef(ref),
+    label: node.label,
+    detail: node.detail,
+    fields,
+    tabs,
+    tab: tab && tabs.includes(tab) ? tab : tabs[0] ?? "general",
+    pointer: componentPointer(definition, page.id, ref),
+    discoveryNote: failed ? "Some tables or columns could not be read from the database, so they are typed by hand." : undefined,
+  };
 }

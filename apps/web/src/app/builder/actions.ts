@@ -31,7 +31,17 @@ import {
   type NavigationType,
   type PageType,
 } from "@/lib/builder/definition";
-import { addComponent, formatRef, moveComponent, parseRef, removeComponent, type ComponentKind, type DesignEdit } from "@/lib/builder/design";
+import {
+  addComponent,
+  formatRef,
+  moveComponent,
+  moveComponentTo,
+  parseRef,
+  removeComponent,
+  type ComponentKind,
+  type DesignEdit,
+} from "@/lib/builder/design";
+import { parseTab, setProperties } from "@/lib/builder/inspector";
 import { editableRevision, type ActionState, type NewApplicationState } from "@/lib/builder/state";
 
 /**
@@ -172,9 +182,25 @@ const OPERATIONS: Record<string, Operation> = {
     const ref = component(f);
     return ref ? moveComponent(d, text(f, "page_id", 63), ref, 1) : stale;
   },
+  // Drag and drop on the canvas (E08-008): `ref` takes the place of its sibling `target`.
+  move_component_to: (d, f) => {
+    const ref = component(f);
+    const target = parseRef(text(f, "target", 80));
+    return ref && target ? moveComponentTo(d, text(f, "page_id", 63), ref, target) : stale;
+  },
   remove_component: (d, f) => {
     const ref = component(f);
     return ref ? removeComponent(d, text(f, "page_id", 63), ref) : stale;
+  },
+  // Inspector (E08-007): one tab's fields, named `f.<property>`.
+  set_properties: (d, f) => {
+    const ref = component(f);
+    const tab = parseTab(text(f, "tab", 20));
+    if (!ref || !tab) return stale;
+    return setProperties(d, text(f, "page_id", 63), ref, tab, (name) => {
+      const value = f.get(name);
+      return typeof value === "string" ? value.slice(0, 8000) : undefined;
+    });
   },
 };
 
@@ -193,6 +219,10 @@ export async function editDraftAction(_prev: ActionState, form: FormData): Promi
   for (const field of ECHOED_FIELDS) {
     const value = text(form, field, 500);
     if (value) values[field] = value;
+  }
+  // Inspector fields come back as sent (a cleared field included), so the tab shows the refused values.
+  for (const [name, value] of form.entries()) {
+    if (name.startsWith("f.") && name.length <= 80 && typeof value === "string") values[name] = value.slice(0, 8000);
   }
   return { ...result, values };
 }
@@ -230,7 +260,7 @@ async function applyEdit(form: FormData): Promise<ActionState & { redirectTo?: s
     const current = await getDefinition(slug, revision.revision);
     if (current.checksum !== base) return failure(new ApiError(412, "precondition_failed", ""), "");
     const edit = operation(current.definition, form);
-    if (!edit.ok) return { status: "error", message: edit.message, issues: [] };
+    if (!edit.ok) return { status: "error", message: edit.message, issues: "issues" in edit ? (edit.issues ?? []) : [] };
     const saved = await saveDraft(slug, token, edit.definition, base);
     revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
     const pageId = text(form, "page_id", 63);

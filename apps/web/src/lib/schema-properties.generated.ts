@@ -1,0 +1,916 @@
+/* Generated from schema/metadata/v1/application.schema.json by npm run gen:types. Do not edit. */
+
+import type { SchemaShape } from "./builder/schema-shape";
+
+/**
+ * The properties of each Page Designer component and of the objects inside them, as the
+ * schema defines them: type, enum, pattern, length and range limits, whether required, and
+ * the `if`/`then` rules that make a property required. Inline objects are named
+ * `parent.property`; alternatives (`oneOf`) are numbered.
+ */
+export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
+  "authorization": {
+    "properties": {
+      "roles": {
+        "required": true,
+        "type": "array",
+        "element": {
+          "required": true,
+          "type": "string",
+          "format": "role_name",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "maxLength": 63
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "roles"
+    ],
+    "when": []
+  },
+  "button": {
+    "properties": {
+      "name": {
+        "required": true,
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]*$",
+        "maxLength": 63
+      },
+      "label": {
+        "required": false,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "action": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "save",
+          "submit",
+          "delete",
+          "cancel",
+          "navigate"
+        ]
+      },
+      "target_page": {
+        "required": false,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "style": {
+        "required": false,
+        "default": "secondary",
+        "type": "enum",
+        "enum": [
+          "primary",
+          "secondary",
+          "danger"
+        ]
+      },
+      "authorization": {
+        "required": false,
+        "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
+        "type": "object",
+        "shape": "authorization"
+      }
+    },
+    "required": [
+      "name",
+      "action"
+    ],
+    "when": [
+      {
+        "property": "action",
+        "values": [
+          "navigate"
+        ],
+        "required": [
+          "target_page"
+        ]
+      }
+    ]
+  },
+  "dynamic_action": {
+    "properties": {
+      "id": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "event": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "click",
+          "change",
+          "submit",
+          "load",
+          "before_save"
+        ]
+      },
+      "target": {
+        "required": false,
+        "description": "Item name or region id the event is bound to. Omit for page-level events such as load.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "condition": {
+        "required": false,
+        "type": "object",
+        "shape": "dynamic_action.condition"
+      },
+      "execute": {
+        "required": true,
+        "type": "array",
+        "shape": "dynamic_action.execute[]",
+        "minItems": 1
+      }
+    },
+    "required": [
+      "id",
+      "event",
+      "execute"
+    ],
+    "when": []
+  },
+  "dynamic_action.condition": {
+    "properties": {
+      "operator": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "equals",
+          "not_equals",
+          "greater_than",
+          "less_than",
+          "is_null",
+          "is_not_null"
+        ]
+      },
+      "value": {
+        "required": false,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "required": [
+      "operator"
+    ],
+    "when": []
+  },
+  "dynamic_action.execute[]": {
+    "properties": {
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "show",
+          "hide",
+          "set_value",
+          "enable",
+          "disable",
+          "refresh",
+          "navigate",
+          "submit",
+          "alert",
+          "execute_query"
+        ]
+      },
+      "target": {
+        "required": false,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "value": {
+        "required": false,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "when": []
+  },
+  "item": {
+    "properties": {
+      "name": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "text",
+          "textarea",
+          "number",
+          "date",
+          "checkbox",
+          "select",
+          "hidden",
+          "display_only",
+          "lov"
+        ]
+      },
+      "label": {
+        "required": false,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "source": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "default": {
+        "required": false,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      },
+      "required": {
+        "required": false,
+        "default": false,
+        "type": "boolean"
+      },
+      "read_only": {
+        "required": false,
+        "default": false,
+        "type": "boolean"
+      },
+      "hidden": {
+        "required": false,
+        "default": false,
+        "type": "boolean"
+      },
+      "format_mask": {
+        "required": false,
+        "type": "string",
+        "maxLength": 64
+      },
+      "help_text": {
+        "required": false,
+        "description": "Plain text. Always output-encoded by the renderer; HTML is never interpreted.",
+        "type": "string",
+        "format": "plain_text",
+        "maxLength": 4000
+      },
+      "css_class": {
+        "required": false,
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_ -]*$",
+        "maxLength": 200
+      },
+      "lov": {
+        "required": false,
+        "type": "object",
+        "variants": [
+          "lov.0",
+          "lov.1"
+        ]
+      },
+      "authorization": {
+        "required": false,
+        "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
+        "type": "object",
+        "shape": "authorization"
+      }
+    },
+    "required": [
+      "name",
+      "type"
+    ],
+    "when": []
+  },
+  "lov.0": {
+    "properties": {
+      "static": {
+        "required": true,
+        "type": "array",
+        "shape": "lov.0.static[]",
+        "minItems": 1
+      }
+    },
+    "required": [
+      "static"
+    ],
+    "when": []
+  },
+  "lov.0.static[]": {
+    "properties": {
+      "value": {
+        "required": true,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number"
+        ]
+      },
+      "label": {
+        "required": true,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "value",
+      "label"
+    ],
+    "when": []
+  },
+  "lov.1": {
+    "properties": {
+      "datasource": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "table": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "value_column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "label_column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "datasource",
+      "table",
+      "value_column",
+      "label_column"
+    ],
+    "when": []
+  },
+  "query_builder": {
+    "properties": {
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "query_builder"
+        ]
+      },
+      "source": {
+        "required": true,
+        "type": "object",
+        "shape": "query_builder.source"
+      },
+      "select": {
+        "required": true,
+        "type": "array",
+        "element": {
+          "required": true,
+          "description": "Database column or table name (unquoted identifier).",
+          "type": "string",
+          "format": "column_name",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      },
+      "filters": {
+        "required": false,
+        "description": "Conditions combined with AND.",
+        "type": "array",
+        "shape": "query_filter"
+      }
+    },
+    "required": [
+      "type",
+      "source",
+      "select"
+    ],
+    "when": []
+  },
+  "query_builder.source": {
+    "properties": {
+      "schema": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "table": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "table"
+    ],
+    "when": []
+  },
+  "query_filter": {
+    "properties": {
+      "column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "operator": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "equals",
+          "not_equals",
+          "greater_than",
+          "greater_than_or_equal",
+          "less_than",
+          "less_than_or_equal",
+          "contains",
+          "is_null",
+          "is_not_null"
+        ]
+      },
+      "bind": {
+        "required": false,
+        "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10.",
+        "type": "string",
+        "format": "bind_name",
+        "pattern": "^P[1-9][0-9]*_[A-Z][A-Z0-9_]*$",
+        "maxLength": 80
+      },
+      "value": {
+        "required": false,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "required": [
+      "column",
+      "operator"
+    ],
+    "when": []
+  },
+  "query_source": {
+    "properties": {
+      "datasource": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "query": {
+        "required": true,
+        "type": "object",
+        "variants": [
+          "sql_query",
+          "query_builder"
+        ]
+      },
+      "primary_key": {
+        "required": false,
+        "description": "Output column that identifies a row (needed for `row_link`).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "order_by": {
+        "required": false,
+        "type": "array",
+        "shape": "query_source.order_by[]"
+      },
+      "page_size": {
+        "required": false,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "datasource",
+      "query"
+    ],
+    "when": []
+  },
+  "query_source.order_by[]": {
+    "properties": {
+      "column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "direction": {
+        "required": false,
+        "default": "asc",
+        "type": "enum",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "column"
+    ],
+    "when": []
+  },
+  "region": {
+    "properties": {
+      "id": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "type": {
+        "required": true,
+        "description": "Allowlisted component type. Unknown types are rejected.",
+        "type": "enum",
+        "enum": [
+          "container",
+          "region",
+          "form",
+          "report",
+          "interactive_report",
+          "breadcrumb",
+          "alert"
+        ]
+      },
+      "title": {
+        "required": false,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "text": {
+        "required": false,
+        "description": "Plain text. Always output-encoded by the renderer; HTML is never interpreted.",
+        "type": "string",
+        "format": "plain_text",
+        "maxLength": 4000
+      },
+      "variant": {
+        "required": false,
+        "type": "enum",
+        "enum": [
+          "info",
+          "success",
+          "warning",
+          "danger"
+        ]
+      },
+      "column": {
+        "required": false,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3
+      },
+      "source": {
+        "required": false,
+        "description": "Where the region's rows come from: a table (forms and reports) or a query (reports only, schema 1.1).",
+        "type": "object",
+        "variants": [
+          "query_source",
+          "table_source"
+        ]
+      },
+      "authorization": {
+        "required": false,
+        "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
+        "type": "object",
+        "shape": "authorization"
+      },
+      "row_link": {
+        "required": false,
+        "description": "Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).",
+        "type": "object",
+        "shape": "region.row_link"
+      },
+      "items": {
+        "required": false,
+        "type": "array",
+        "shape": "item"
+      },
+      "buttons": {
+        "required": false,
+        "type": "array",
+        "shape": "button"
+      },
+      "regions": {
+        "required": false,
+        "description": "Child regions (only meaningful for containers).",
+        "type": "array",
+        "shape": "region"
+      }
+    },
+    "required": [
+      "id",
+      "type"
+    ],
+    "when": []
+  },
+  "region.row_link": {
+    "properties": {
+      "page": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "label": {
+        "required": false,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "page"
+    ],
+    "when": []
+  },
+  "sql_query": {
+    "properties": {
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "sql"
+        ]
+      },
+      "dialect": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "postgres"
+        ]
+      },
+      "statement": {
+        "required": true,
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      }
+    },
+    "required": [
+      "type",
+      "dialect",
+      "statement"
+    ],
+    "when": []
+  },
+  "table_source": {
+    "properties": {
+      "datasource": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "schema": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "table": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "primary_key": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "columns": {
+        "required": false,
+        "type": "array",
+        "element": {
+          "required": true,
+          "description": "Database column or table name (unquoted identifier).",
+          "type": "string",
+          "format": "column_name",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "uniqueItems": true
+      },
+      "order_by": {
+        "required": false,
+        "type": "array",
+        "shape": "table_source.order_by[]"
+      },
+      "page_size": {
+        "required": false,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "datasource",
+      "table"
+    ],
+    "when": []
+  },
+  "table_source.order_by[]": {
+    "properties": {
+      "column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "direction": {
+        "required": false,
+        "default": "asc",
+        "type": "enum",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "column"
+    ],
+    "when": []
+  },
+  "validation": {
+    "properties": {
+      "id": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "required",
+          "min_length",
+          "max_length",
+          "greater_than",
+          "less_than",
+          "range",
+          "pattern",
+          "email"
+        ]
+      },
+      "item": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "value": {
+        "required": false,
+        "type": "scalar",
+        "types": [
+          "string",
+          "number"
+        ]
+      },
+      "min": {
+        "required": false,
+        "type": "number"
+      },
+      "max": {
+        "required": false,
+        "type": "number"
+      },
+      "message": {
+        "required": false,
+        "description": "Plain text. Always output-encoded by the renderer; HTML is never interpreted.",
+        "type": "string",
+        "format": "plain_text",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "id",
+      "type",
+      "item"
+    ],
+    "when": [
+      {
+        "property": "type",
+        "values": [
+          "min_length",
+          "max_length",
+          "greater_than",
+          "less_than",
+          "pattern"
+        ],
+        "required": [
+          "value"
+        ]
+      },
+      {
+        "property": "type",
+        "values": [
+          "range"
+        ],
+        "required": [
+          "min",
+          "max"
+        ]
+      }
+    ]
+  }
+};

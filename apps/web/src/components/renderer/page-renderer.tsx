@@ -32,6 +32,16 @@ export interface RenderContext {
   reports?: Record<string, ReportView>;
   /** Page Designer only (E08-005); the runtime never sets it. */
   designer?: DesignerHooks;
+  /**
+   * Builder preview only (E08-009): where a link to a page path goes, so the preview's links
+   * stay in the preview. The runtime links to `runtimeHref`.
+   */
+  href?: (path: string) => string;
+}
+
+/** The URL of a page path of the application: the runtime's, or the preview's. */
+function pageHref(ctx: RenderContext, path: string): string {
+  return ctx.href ? ctx.href(path) : runtimeHref(ctx.appSlug, path);
 }
 
 /**
@@ -191,7 +201,7 @@ function AlertRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
 }
 
 function BreadcrumbRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
-  const home = runtimeHref(ctx.appSlug, "/");
+  const home = pageHref(ctx, "/");
   return (
     <nav aria-label="Breadcrumb" data-region-id={region.id} data-region-type="breadcrumb">
       <ol className="flex items-center gap-2 text-sm text-slate-500">
@@ -249,7 +259,7 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const view = ctx.reports?.[region.id];
   const data = view?.rows;
   const columns = data?.columns ?? declaredColumns(region);
-  const base = runtimeHref(ctx.appSlug, ctx.page.path);
+  const base = pageHref(ctx, ctx.page.path);
   const params = view?.params ?? {};
   const query = view?.query ?? {};
   const href = (change: ReportQuery) => reportHref(base, params, region.id, change);
@@ -297,7 +307,7 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
             <td className="px-3 py-2 text-right">
               {key !== null && (
                 <Link
-                  href={`${runtimeHref(ctx.appSlug, linkPath)}?key=${encodeURIComponent(key)}`}
+                  href={`${pageHref(ctx, linkPath)}?key=${encodeURIComponent(key)}`}
                   className="font-medium text-slate-900 underline-offset-2 hover:underline"
                   // Each link names its row for screen readers.
                   aria-label={`${linkLabel} ${cellText(row[0])}`}
@@ -506,7 +516,7 @@ function ButtonControl({ button, ctx }: { button: Button; ctx: RenderContext }) 
   const targetPath = button.action === "navigate" && button.target_page ? ctx.pagePaths[button.target_page] : undefined;
   if (targetPath !== undefined) {
     return (
-      <Link href={runtimeHref(ctx.appSlug, targetPath)} className={className} data-button={button.name}>
+      <Link href={pageHref(ctx, targetPath)} className={className} data-button={button.name}>
         {label}
       </Link>
     );

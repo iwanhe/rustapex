@@ -239,6 +239,16 @@ describe("PageRenderer", () => {
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("sends links through the preview's own mapping when one is set (E08-009)", () => {
+    const p = page([
+      { id: "trail", type: "breadcrumb" },
+      { id: "actions", type: "region", buttons: [{ name: "ABOUT", label: "About", action: "navigate", target_page: "about" }] },
+    ]);
+    render(<PageRenderer ctx={{ ...ctxFor(p), href: (path) => `/preview/demo${path === "/" ? "/home" : path}` }} />);
+    expect(screen.getByRole("link", { name: "About" }).getAttribute("href")).toBe("/preview/demo/about");
+    expect(screen.getByRole("link", { name: "Demo App" }).getAttribute("href")).toBe("/preview/demo/home");
+  });
+
   it("lays out two-column pages", () => {
     const p = page([{ id: "a", type: "region", column: 2 }], { layout: { type: "two_column" } });
     const { container } = render(<PageRenderer ctx={ctxFor(p)} />);

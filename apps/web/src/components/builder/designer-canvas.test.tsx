@@ -2,6 +2,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { PageRenderer, type RenderContext } from "@/components/renderer/page-renderer";
+import { dropZones } from "@/lib/builder/design";
+import type { Definition } from "@/lib/builder/definition";
 import type { Page } from "@/lib/metadata.generated";
 
 import { DesignerCanvas } from "./designer-canvas";
@@ -103,5 +105,20 @@ describe("DesignerCanvas (E08-005)", () => {
     const { container } = render(<PageRenderer ctx={ctx} />);
     expect(container.querySelector("[data-designer-frame]")).toBeNull();
     expect(container.querySelector("[data-designer-overlay]")).toBeNull();
+  });
+
+  it("marks what each frame accepts on drop and the list it sits in (E08-008)", () => {
+    const definition: Definition = {
+      schema_version: "1.1",
+      application: { id: "demo", name: "Demo", slug: "demo", version: "1.0.0" },
+      datasources: { primary: { type: "postgres", connection_secret: "RUSTAPEX_DB_PRIMARY" } },
+      pages: [page],
+    };
+    const { container } = render(<DesignerCanvas ctx={ctx} hrefFor={hrefFor} zones={dropZones(definition, page)} />);
+    const header = container.querySelector('[data-designer-frame="region:header"]')!;
+    expect(header.getAttribute("data-drop-accepts")!.split(" ")).toContain("item:text");
+    expect(header.getAttribute("data-drop-list")).toBe("regions@page");
+    expect(container.querySelector('[data-designer-frame="region:note"]')!.getAttribute("data-drop-list")).toBe("regions@side");
+    expect(screen.getByRole("region", { name: "Canvas" }).getAttribute("data-drop-accepts")!.split(" ")).toContain("region:container");
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, type ReactNode } from "react";
+import { useActionState, useRef, type DragEvent, type ReactNode, type RefObject } from "react";
 
 import { editDraftAction } from "@/app/builder/actions";
 import {
@@ -13,9 +13,11 @@ import {
   type Placement,
   type TreeNode,
 } from "@/lib/builder/design";
+import type { InspectorTab } from "@/lib/builder/inspector";
 import { IDLE } from "@/lib/builder/state";
 
 import { ActionFeedback } from "./feedback";
+import { InspectorPanel, type InspectorData } from "./inspector-panel";
 
 export type PaletteOption = PaletteEntry & { placement: Placement };
 
@@ -36,6 +38,8 @@ interface Props {
   designHref: string;
   /** Confirmation of the component just added (after the redirect that selects it). */
   notice?: string;
+  /** The selected component's properties (E08-007). */
+  inspector?: InspectorData;
 }
 
 const button = "rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50";
@@ -56,9 +60,13 @@ function addName(entry: PaletteEntry): string {
  * the server validates every save.
  */
 export function PageDesigner(props: Props) {
-  const { slug, pageId, base, canWrite, selected, palette, datasources, tree, canvas, designHref, notice } = props;
+  const { slug, pageId, base, canWrite, selected, palette, datasources, tree, canvas, designHref, notice, inspector } = props;
   const [state, action, pending] = useActionState(editDraftAction, IDLE);
   const hrefFor = (ref: ComponentRef) => `${designHref}?sel=${encodeURIComponent(formatRef(ref))}`;
+  const tabHref = (tab: InspectorTab) =>
+    `${designHref}?sel=${encodeURIComponent(selected ?? "")}${tab === "general" ? "" : `&tab=${tab}`}`;
+  // The inspector shows its own issues next to the fields they are about.
+  const feedback = { ...state, issues: state.issues.filter((i) => i.kind !== "inspector") };
 
   const hidden = (op: string, ref?: string) => (
     <>
@@ -71,16 +79,33 @@ export function PageDesigner(props: Props) {
     </>
   );
 
+  const dropForm = useRef<HTMLFormElement>(null);
+  const dropHandlers = useCanvasDrop(canWrite, dropForm);
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" {...dropHandlers}>
+      {canWrite && (
+        <form ref={dropForm} action={action} hidden aria-hidden="true">
+          <input type="hidden" name="slug" value={slug} />
+          <input type="hidden" name="base" value={base} />
+          <input type="hidden" name="page_id" value={pageId} />
+          {/* Filled in on drop. */}
+          <input type="hidden" name="op" defaultValue="" />
+          <input type="hidden" name="kind" defaultValue="" />
+          <input type="hidden" name="type" defaultValue="" />
+          <input type="hidden" name="sel" defaultValue="" />
+          <input type="hidden" name="ref" defaultValue="" />
+          <input type="hidden" name="target" defaultValue="" />
+        </form>
+      )}
       {state.status === "idle" && notice ? (
         <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
           {notice}
         </p>
       ) : (
-        <ActionFeedback state={state} />
+        <ActionFeedback state={feedback} />
       )}
-      <div className="grid items-start gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="grid items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_19rem]">
         <div className="flex flex-col gap-6">
           {canWrite && (
             <Palette entries={palette} datasources={datasources} pending={pending} action={action} hidden={hidden} />
@@ -96,9 +121,117 @@ export function PageDesigner(props: Props) {
           />
         </div>
         <div className="min-w-0">{canvas}</div>
+        <div className="lg:col-span-2 xl:col-span-1">
+          <InspectorPanel
+            data={inspector}
+            canWrite={canWrite}
+            tabHref={tabHref}
+            state={state}
+            pending={pending}
+            action={action}
+            hidden={hidden}
+          />
+        </div>
       </div>
     </div>
   );
+}
+
+// --- drag and drop (E08-008) -------------------------------------------------------------
+
+type Payload = { kind: "palette"; entry: string } | { kind: "move"; ref: string; list: string };
+
+const ZONE = "[data-drop-accepts]";
+
+/**
+ * Drag and drop between the palette and the canvas, and among siblings on the canvas. The
+ * canvas frames say what they accept (`data-drop-accepts`, worked out on the server by the
+ * same rules as the Add buttons) and which list they sit in (`data-drop-list`). A drop fills
+ * the hidden form and submits it as the matching Designer edit, so the server saves and
+ * validates it like any other. The Add buttons and the tree's Up and Down buttons do the
+ * same from the keyboard.
+ */
+function useCanvasDrop(enabled: boolean, form: RefObject<HTMLFormElement | null>) {
+  const payload = useRef<Payload | null>(null);
+  const over = useRef<Element | null>(null);
+
+  const accepts = (zone: Element, p: Payload) => {
+    if (p.kind === "palette") return (zone.getAttribute("data-drop-accepts") ?? "").split(" ").includes(p.entry);
+    return zone.getAttribute("data-drop-list") === p.list && zone.getAttribute("data-designer-frame") !== p.ref;
+  };
+  /** The innermost zone around `target` that takes the payload. */
+  const zoneFor = (target: EventTarget | null): Element | null => {
+    const p = payload.current;
+    if (!p || !(target instanceof Element)) return null;
+    for (let zone = target.closest(ZONE); zone; zone = zone.parentElement?.closest(ZONE) ?? null) {
+      if (accepts(zone, p)) return zone;
+    }
+    return null;
+  };
+  const clear = () => {
+    for (const el of document.querySelectorAll("[data-drop-zone],[data-drop-target]")) {
+      el.removeAttribute("data-drop-zone");
+      el.removeAttribute("data-drop-target");
+    }
+    over.current = null;
+  };
+  const submit = (fields: Record<string, string>) => {
+    const f = form.current;
+    if (!f) return;
+    for (const name of ["op", "kind", "type", "sel", "ref", "target"]) {
+      const input = f.elements.namedItem(name) as HTMLInputElement | null;
+      if (input) input.value = fields[name] ?? "";
+    }
+    f.requestSubmit();
+  };
+
+  const handlers = {
+    onDragStart: (e: DragEvent) => {
+      if (!(e.target instanceof Element)) return;
+      const row = e.target.closest("[data-palette-entry]");
+      const frame = row ? null : e.target.closest("[data-designer-frame]");
+      const list = frame?.getAttribute("data-drop-list");
+      if (row) payload.current = { kind: "palette", entry: row.getAttribute("data-palette-entry") ?? "" };
+      else if (frame && list) payload.current = { kind: "move", ref: frame.getAttribute("data-designer-frame") ?? "", list };
+      else return;
+      e.dataTransfer.setData("text/plain", row?.textContent ?? payload.current.kind);
+      e.dataTransfer.effectAllowed = row ? "copy" : "move";
+      for (const zone of document.querySelectorAll(ZONE)) {
+        if (accepts(zone, payload.current)) zone.setAttribute("data-drop-zone", "");
+      }
+    },
+    onDragOver: (e: DragEvent) => {
+      const zone = zoneFor(e.target);
+      if (!zone) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = payload.current?.kind === "palette" ? "copy" : "move";
+      if (over.current !== zone) {
+        over.current?.removeAttribute("data-drop-target");
+        zone.setAttribute("data-drop-target", "");
+        over.current = zone;
+      }
+    },
+    onDrop: (e: DragEvent) => {
+      const zone = zoneFor(e.target);
+      const p = payload.current;
+      clear();
+      payload.current = null;
+      if (!zone || !p) return;
+      e.preventDefault();
+      const frame = zone.getAttribute("data-designer-frame") ?? "";
+      if (p.kind === "palette") {
+        const [kind, type] = p.entry.split(":");
+        submit({ op: "add_component", kind, type, sel: frame });
+      } else {
+        submit({ op: "move_component_to", ref: p.ref, target: frame });
+      }
+    },
+    onDragEnd: () => {
+      clear();
+      payload.current = null;
+    },
+  };
+  return enabled ? handlers : {};
 }
 
 // --- palette (E08-004) ------------------------------------------------------------------
@@ -208,8 +341,14 @@ function PaletteRow({
   }
 
   return (
-    <li className="flex items-start justify-between gap-2 border-t border-slate-100 py-1.5 first:border-t-0">
-      <div>
+    <li
+      className="flex items-start justify-between gap-2 border-t border-slate-100 py-1.5 first:border-t-0"
+      // Data regions need a table chosen first, so they are added with the form only.
+      draggable={!entry.needsSource}
+      data-palette-entry={entry.needsSource ? undefined : `${entry.kind}:${entry.type}`}
+      title={entry.needsSource ? undefined : "Drag onto the canvas, or use Add"}
+    >
+      <div className={entry.needsSource ? undefined : "cursor-grab"}>
         <span className="text-sm">{entry.label}</span>
         {reason}
       </div>
