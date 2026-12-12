@@ -1,108 +1,125 @@
-//! Lists of values for select and LOV items (E06-012).
+//! Lists of values for select and LOV items (E06-012, #122, #124).
 //!
 //! ```text
-//! GET /api/v1/runtime/apps/{slug}/page/lov?path=/x&item=P1_DEPT[&search=fin][&limit=50]
+//! GET /api/v1/runtime/apps/{slug}/page/lov?path=/x&item=P1_DEPT[&search=..][&limit=50][&P1_PARENT=v]
 //! ```
 //!
 //! Static lists come from metadata; table lists (`lov: {datasource, table, value_column,
-//! label_column}`) are read through [`rustapex_data::LovAccess`]: bounded, ordered by label and
-//! searchable by label. The page state (`GET …/page/state`) carries the first entries of every
-//! table list on the page; this endpoint serves searches in large lists. The item must be
-//! visible to the viewer (same rule as the page state).
+//! label_column, parents}`) and query lists (`lov: {datasource, query}`) are read through
+//! [`rustapex_data::LovAccess`]: bounded, ordered by label and searchable by label. The page
+//! state (`GET …/page/state`) carries the first entries of every such list on the page; this
+//! endpoint serves searches in large lists and refreshes a cascading list when a parent item
+//! changes. The item must be visible to the viewer (same rule as the page state).
 //!
-//! On submit, a value for a select/LOV item must be one of the list's values; anything else is
-//! a `422` item error (`validation: "lov"`), checked on the server against the table.
+//! **Values a list depends on** — the parents of a cascading table list and the item bind
+//! variables of a query list — come from the page state (or the items' defaults). A request
+//! may override one with `P1_PARENT=value` only for an item the viewer could submit
+//! (`form::editable`): what the browser shows before it is submitted. Anything else is
+//! refused (400 for items the list does not depend on, 403 for items the viewer cannot change).
+//! `:APP_USER` is always the signed-in user.
 //!
-//! [`Lovs`] caches the catalogue lookup and the first page of each distinct table list for the
-//! length of one request, so a page with several items over the same list reads it once.
+//! On submit, a value for a select/LOV item must be one of the list's values for the submitted
+//! values of the items it depends on; anything else is a `422` item error (`validation:
+//! "lov"`), checked on the server against the database.
+//!
+//! [`Lovs`] plans each item's list once per request.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json as Body, Router};
-use rustapex_data::{DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, MAX_LOV_SEARCH};
+use rustapex_data::{
+    DEFAULT_LOV_ROWS, DataError, LovAccess, LovEntry, LovPage, LovScope, MAX_LOV_ROWS,
+    MAX_LOV_SEARCH,
+};
 use rustapex_db::DatabaseAdapter;
 use rustapex_metadata::ApplicationDefinition;
-use rustapex_metadata::model::{Item, ItemType, Lov};
-use serde::Deserialize;
+use rustapex_metadata::model::{Item, ItemType, Lov, Page};
 use serde_json::{Value as Json, json};
 
-use super::form::page_items;
+use super::form::{page_items, page_values, submittable};
 use super::runtime::{load, open_page};
 use crate::error::{ApiError, ApiResult};
+use crate::queries::{PlannedQuery, plan};
 use crate::state::AppState;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new().route("/apps/{slug}/page/lov", get(lov))
 }
 
-#[derive(Debug, Deserialize)]
-struct LovQuery {
-    path: Option<String>,
-    item: String,
-    search: Option<String>,
-    limit: Option<u32>,
-}
-
 async fn lov(
     State(state): State<AppState>,
     Path(slug): Path<String>,
-    Query(q): Query<LovQuery>,
+    Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> ApiResult<Body<Json>> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
     let def = &record.definition;
-    let page = open_page(def, q.path.as_deref(), &viewer)?;
+    let mut path = None;
+    let mut item_name = None;
+    let mut search = None;
+    let mut limit = None;
+    let mut overrides = Vec::new();
+    for (key, value) in params {
+        match key.as_str() {
+            "path" => path = Some(value),
+            "item" => item_name = Some(value),
+            "search" => search = Some(value),
+            "limit" => {
+                limit = Some(value.parse::<u32>().map_err(|_| {
+                    ApiError::BadRequest("`limit` must be a positive integer".to_owned())
+                })?);
+            }
+            _ => overrides.push((key, value)),
+        }
+    }
+    let item_name =
+        item_name.ok_or_else(|| ApiError::BadRequest("`item` is required".to_owned()))?;
+    let page = open_page(def, path.as_deref(), &viewer)?;
     let items = page_items(page, &viewer);
     let (item, visible) = items
         .iter()
-        .find(|(i, _)| page.qualified_item_name(&i.name) == q.item)
+        .find(|(i, _)| page.qualified_item_name(&i.name) == item_name)
         .copied()
-        .ok_or_else(|| ApiError::NotFound(format!("item `{}` not found on this page", q.item)))?;
+        .ok_or_else(|| ApiError::NotFound(format!("item `{item_name}` not found on this page")))?;
     if !visible {
         return Err(viewer.denied("item"));
     }
     let lov = item
         .lov
         .as_ref()
-        .ok_or_else(|| ApiError::BadRequest(format!("item `{}` has no list of values", q.item)))?;
-    let limit = q.limit.unwrap_or(DEFAULT_LOV_ROWS);
-    let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let result = match lov {
-        Lov::Static { values } => {
-            if search.is_some_and(|s| s.chars().count() > MAX_LOV_SEARCH) {
-                return Err(ApiError::BadRequest(format!(
-                    "search text is longer than {MAX_LOV_SEARCH} characters"
-                )));
-            }
-            let needle = search.map(str::to_lowercase);
-            let matching: Vec<LovEntry> = values
-                .iter()
-                .filter(|e| {
-                    needle
-                        .as_deref()
-                        .is_none_or(|n| e.label.to_lowercase().contains(n))
-                })
-                .map(|e| LovEntry {
-                    value: e.value.clone(),
-                    label: e.label.clone(),
-                })
-                .collect();
-            let limit = limit.clamp(1, rustapex_data::MAX_LOV_ROWS) as usize;
-            LovPage {
-                has_more: matching.len() > limit,
-                entries: matching.into_iter().take(limit).collect(),
-            }
+        .ok_or_else(|| ApiError::BadRequest(format!("item `{item_name}` has no list of values")))?;
+
+    let mut values = page_values(&state, &viewer, &record, page).await?;
+    let depends_on = lov.depends_on(page);
+    let submittable = submittable(page, &items);
+    for (key, raw) in overrides {
+        let target = depends_on
+            .iter()
+            .find(|name| page.qualified_item_name(name) == key)
+            .ok_or_else(|| ApiError::BadRequest(format!("unknown parameter `{key}`")))?;
+        if !submittable.contains(target.as_str()) {
+            return Err(ApiError::Forbidden(format!(
+                "item `{key}` cannot be changed on this page"
+            )));
         }
-        Lov::Table { .. } => {
-            let mut lovs = Lovs::new(&state, def);
-            let (access, db) = lovs.access(lov).await?;
-            access.fetch(db.as_ref(), search, limit).await?
-        }
-    };
+        let value = if raw.trim().is_empty() {
+            Json::Null
+        } else {
+            Json::String(raw)
+        };
+        values.insert(target.clone(), value);
+    }
+
+    let user = viewer.identity.as_ref().map(|i| i.username.clone());
+    let mut lovs = Lovs::new(&state, def, page, values, user);
+    let search = search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let result = lovs
+        .fetch(item, search, limit.unwrap_or(DEFAULT_LOV_ROWS))
+        .await?;
     Ok(Body(json!({
         "entries": result.entries,
         "has_more": result.has_more,
@@ -127,106 +144,221 @@ fn same(a: &Json, b: &Json) -> bool {
     matches!((text(a), text(b)), (Some(x), Some(y)) if x == y)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct LovKey {
-    datasource: String,
-    table: String,
-    value_column: String,
-    label_column: String,
+/// A planned table or query list.
+#[derive(Clone)]
+struct Planned {
+    access: LovAccess,
+    db: Arc<dyn DatabaseAdapter>,
+    query: Option<PlannedQuery>,
 }
 
-type Planned = (LovAccess, Arc<dyn DatabaseAdapter>);
-
-/// Table lists of one request: plans and first pages are read once per distinct list.
+/// The lists of one page for one request, with the item values they depend on. Each item's
+/// list is planned once.
 pub(super) struct Lovs<'a> {
     state: &'a AppState,
     def: &'a ApplicationDefinition,
-    plans: HashMap<LovKey, Planned>,
-    first: HashMap<LovKey, LovPage>,
+    page: &'a Page,
+    values: BTreeMap<String, Json>,
+    user: Option<String>,
+    plans: HashMap<String, Planned>,
 }
 
 impl<'a> Lovs<'a> {
-    pub(super) fn new(state: &'a AppState, def: &'a ApplicationDefinition) -> Self {
+    pub(super) fn new(
+        state: &'a AppState,
+        def: &'a ApplicationDefinition,
+        page: &'a Page,
+        values: BTreeMap<String, Json>,
+        user: Option<String>,
+    ) -> Self {
         Self {
             state,
             def,
+            page,
+            values,
+            user,
             plans: HashMap::new(),
-            first: HashMap::new(),
         }
     }
 
-    fn key(lov: &Lov) -> Option<LovKey> {
-        match lov {
+    async fn plan(&mut self, item: &Item, lov: &Lov) -> ApiResult<Planned> {
+        if let Some(planned) = self.plans.get(&item.name) {
+            return Ok(planned.clone());
+        }
+        let planned = match lov {
+            Lov::Static { .. } => {
+                return Err(ApiError::BadRequest(
+                    "a static list is not read from a datasource".to_owned(),
+                ));
+            }
             Lov::Table {
                 datasource,
                 table,
                 value_column,
                 label_column,
-            } => Some(LovKey {
-                datasource: datasource.clone(),
-                table: table.clone(),
-                value_column: value_column.clone(),
-                label_column: label_column.clone(),
-            }),
-            Lov::Static { .. } => None,
-        }
-    }
-
-    async fn access(&mut self, lov: &Lov) -> ApiResult<Planned> {
-        let key = Self::key(lov)
-            .ok_or_else(|| ApiError::BadRequest("not a table list of values".to_owned()))?;
-        if let Some(planned) = self.plans.get(&key) {
-            return Ok(planned.clone());
-        }
-        let ds = self.def.datasources.get(&key.datasource).ok_or_else(|| {
-            ApiError::NotFound(format!("datasource `{}` not found", key.datasource))
-        })?;
-        let table = self
-            .state
-            .datasources()
-            .describe(ds, None, &key.table)
-            .await
-            .map_err(|e| {
-                tracing::warn!(table = %key.table, error = %e, "LOV catalogue lookup failed");
-                ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
-            })?;
-        let db = self.state.datasources().adapter(ds)?;
-        let access = LovAccess::new(db.dialect(), &table, &key.value_column, &key.label_column)?;
-        let planned = (access, db);
-        self.plans.insert(key, planned.clone());
+                parents,
+            } => {
+                let ds = self.def.datasources.get(datasource).ok_or_else(|| {
+                    ApiError::NotFound(format!("datasource `{datasource}` not found"))
+                })?;
+                let meta = self
+                    .state
+                    .datasources()
+                    .describe(ds, None, table)
+                    .await
+                    .map_err(|e| {
+                        tracing::warn!(%table, error = %e, "LOV catalogue lookup failed");
+                        ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
+                    })?;
+                let db = self.state.datasources().adapter(ds)?;
+                let columns: Vec<String> = parents.iter().map(|p| p.column.clone()).collect();
+                let access =
+                    LovAccess::table(db.dialect(), &meta, value_column, label_column, &columns)?;
+                Planned {
+                    access,
+                    db,
+                    query: None,
+                }
+            }
+            Lov::Query { datasource, query } => {
+                let planned = plan(
+                    self.state.datasources(),
+                    self.def,
+                    self.page,
+                    datasource,
+                    query,
+                )
+                .await?;
+                let access = LovAccess::for_query(
+                    planned.db.dialect(),
+                    &planned.rendered.sql,
+                    planned.rendered.params.len(),
+                    &planned.described.columns,
+                )?;
+                Planned {
+                    access,
+                    db: Arc::clone(&planned.db),
+                    query: Some(planned),
+                }
+            }
+        };
+        self.plans.insert(item.name.clone(), planned.clone());
         Ok(planned)
     }
 
-    /// The first entries of a table list (cached), plus the entry for `current` when it is
-    /// not among them, so the selected value always has its label.
-    pub(super) async fn options(&mut self, lov: &Lov, current: &Json) -> ApiResult<LovPage> {
-        let key = Self::key(lov)
-            .ok_or_else(|| ApiError::BadRequest("not a table list of values".to_owned()))?;
-        let (access, db) = self.access(lov).await?;
-        let mut page = match self.first.get(&key) {
-            Some(p) => p.clone(),
-            None => {
-                let p = access.fetch(db.as_ref(), None, DEFAULT_LOV_ROWS).await?;
-                self.first.insert(key, p.clone());
-                p
-            }
+    /// The scope of a list for the current values; `None` when a value it depends on cannot
+    /// be bound (the list is then empty).
+    fn scope(&self, lov: &Lov, planned: &Planned) -> ApiResult<Option<LovScope>> {
+        let parents = match lov {
+            Lov::Table { parents, .. } => parents
+                .iter()
+                .map(|p| self.values.get(&p.item).cloned().unwrap_or(Json::Null))
+                .collect(),
+            _ => Vec::new(),
         };
+        let query_params = match &planned.query {
+            None => Vec::new(),
+            Some(q) => match q.bind(&self.values, self.user.as_deref()) {
+                Ok(v) => v,
+                Err(DataError::InvalidValue { .. }) => return Ok(None),
+                Err(other) => return Err(other.into()),
+            },
+        };
+        Ok(Some(LovScope {
+            query_params,
+            parents,
+        }))
+    }
+
+    /// Up to `limit` entries of the item's list whose label contains `search`.
+    pub(super) async fn fetch(
+        &mut self,
+        item: &Item,
+        search: Option<&str>,
+        limit: u32,
+    ) -> ApiResult<LovPage> {
+        let lov = item
+            .lov
+            .as_ref()
+            .ok_or_else(|| ApiError::BadRequest("the item has no list of values".to_owned()))?;
+        if let Lov::Static { values } = lov {
+            if search.is_some_and(|s| s.chars().count() > MAX_LOV_SEARCH) {
+                return Err(ApiError::BadRequest(format!(
+                    "search text is longer than {MAX_LOV_SEARCH} characters"
+                )));
+            }
+            let needle = search.map(str::to_lowercase);
+            let matching: Vec<LovEntry> = values
+                .iter()
+                .filter(|e| {
+                    needle
+                        .as_deref()
+                        .is_none_or(|n| e.label.to_lowercase().contains(n))
+                })
+                .map(|e| LovEntry {
+                    value: e.value.clone(),
+                    label: e.label.clone(),
+                })
+                .collect();
+            let limit = limit.clamp(1, MAX_LOV_ROWS) as usize;
+            return Ok(LovPage {
+                has_more: matching.len() > limit,
+                entries: matching.into_iter().take(limit).collect(),
+            });
+        }
+        let planned = self.plan(item, lov).await?;
+        let Some(scope) = self.scope(lov, &planned)? else {
+            return Ok(LovPage {
+                entries: Vec::new(),
+                has_more: false,
+            });
+        };
+        Ok(planned
+            .access
+            .fetch(planned.db.as_ref(), &scope, search, limit)
+            .await?)
+    }
+
+    /// The first entries of a table or query list, plus the entry for `current` when it is
+    /// not among them, so the selected value always has its label.
+    pub(super) async fn options(&mut self, item: &Item, current: &Json) -> ApiResult<LovPage> {
+        let mut page = self.fetch(item, None, DEFAULT_LOV_ROWS).await?;
         if !current.is_null()
             && !page.entries.iter().any(|e| same(&e.value, current))
-            && let Some(entry) = access.lookup(db.as_ref(), current).await?
+            && let Some(lov) = item
+                .lov
+                .as_ref()
+                .filter(|l| !matches!(l, Lov::Static { .. }))
         {
-            page.entries.push(entry);
+            let planned = self.plan(item, lov).await?;
+            if let Some(scope) = self.scope(lov, &planned)?
+                && let Some(entry) = planned
+                    .access
+                    .lookup(planned.db.as_ref(), &scope, current)
+                    .await?
+            {
+                page.entries.push(entry);
+            }
         }
         Ok(page)
     }
 
-    /// Whether `value` (not null) is one of the list's values.
-    pub(super) async fn contains(&mut self, lov: &Lov, value: &Json) -> ApiResult<bool> {
-        match lov {
-            Lov::Static { values } => Ok(values.iter().any(|e| same(&e.value, value))),
-            Lov::Table { .. } => {
-                let (access, db) = self.access(lov).await?;
-                Ok(access.lookup(db.as_ref(), value).await?.is_some())
+    /// Whether `value` (not null) is one of the item's list values, for the current values of
+    /// the items the list depends on.
+    pub(super) async fn contains(&mut self, item: &Item, value: &Json) -> ApiResult<bool> {
+        match item.lov.as_ref() {
+            None => Ok(true),
+            Some(Lov::Static { values }) => Ok(values.iter().any(|e| same(&e.value, value))),
+            Some(lov) => {
+                let planned = self.plan(item, lov).await?;
+                let Some(scope) = self.scope(lov, &planned)? else {
+                    return Ok(false);
+                };
+                Ok(planned
+                    .access
+                    .lookup(planned.db.as_ref(), &scope, value)
+                    .await?
+                    .is_some())
             }
         }
     }

@@ -97,7 +97,7 @@ Plan (milestone `0.4.0 — Phase 3: Enterprise Essentials`), one pull request pe
 | Session | Issues | Scope |
 | --- | --- | --- |
 | 14 | #49, #121, #129 | dynamic actions run in the browser and are re-checked on submit (ADR-0021); optimistic locking (409); stricter publish checks |
-| 15 | #123, #124, #122 | query sources at runtime; SQL-query LOVs; cascading LOVs |
+| 15 | #123, #124, #122 | query sources described on publish and run by reports, binds from the page state and `:APP_USER`, filter regions; query LOVs; cascading LOVs (ADR-0022) |
 | 16 | #55, #50, #56 | row-level access policies; interactive report features; audit viewer |
 | 17 | #42, #43, #44 | workflow metadata, state engine, task inbox |
 | 18 | #45, #46, #47 | approve/reject/return/cancel; conditional routing and sequential approval; approval history |

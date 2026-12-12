@@ -19,12 +19,13 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0012](0012-rbac-and-personal-api-tokens.md) | Roles, object authorization and personal API tokens | Accepted |
 | [0013](0013-page-submit-pipeline.md) | Server-side page state, validation and the page submit pipeline | Accepted |
 | [0014](0014-runtime-data-regions-lov-status-pages.md) | Report and form data, table LOVs and runtime status codes | Accepted |
-| [0015](0015-query-sources.md) | Query sources: validated SQL text and the query builder | Accepted |
+| [0015](0015-query-sources.md) | Query sources: validated SQL text and the query builder | Accepted; decision 4 superseded by [0022](0022-runtime-query-sources-and-cascading-lists.md) |
 | [0016](0016-runtime-metadata-cache.md) | Runtime metadata cache with notifications and a TTL bound | Accepted |
 | [0017](0017-builder-edits-and-if-match.md) | Builder edits as whole-document drafts, guarded by `If-Match` | Accepted |
 | [0018](0018-page-designer-canvas.md) | Page Designer canvas on the runtime renderer, palette from the schema | Accepted |
 | [0019](0019-inspector-drag-drop-preview.md) | Schema-driven inspector, constrained drag and drop, draft preview | Accepted |
 | [0020](0020-undo-diff-crud-generator.md) | Undo and redo from draft snapshots, structural diff, server-side CRUD generator | Accepted |
 | [0021](0021-dynamic-actions-and-optimistic-locking.md) | Dynamic actions as shared state rules, re-checked on submit; optimistic locking | Accepted |
+| [0022](0022-runtime-query-sources-and-cascading-lists.md) | Runtime query sources, query lists of values and cascading lists | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

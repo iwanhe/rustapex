@@ -344,9 +344,18 @@ export async function getRegionRows(slug: string, regionId: string, query: Repor
 }
 
 /** Searches the list of values of a page item (`P2_DEPARTMENT_ID`) by label (E06-012). */
-export async function getLov(slug: string, path: string, item: string, search: string): Promise<LovPage> {
+export async function getLov(
+  slug: string,
+  path: string,
+  item: string,
+  search: string,
+  parents: Record<string, string> = {},
+): Promise<LovPage> {
   const params = new URLSearchParams({ path, item });
   if (search) params.set("search", search);
+  // Values of the items the list depends on, as the user has them now (#122); the server
+  // accepts only the list's own parents that the viewer can change.
+  for (const [parent, value] of Object.entries(parents)) params.set(parent, value);
   return request(`/api/v1/runtime/apps/${enc(slug)}/page/lov?${params.toString()}`, { session: true });
 }
 

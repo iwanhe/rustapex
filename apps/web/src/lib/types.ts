@@ -78,8 +78,10 @@ export interface PageState {
   key: string | null;
   items: ItemValues;
   validation_rules: ClientRule[];
-  /** First entries of each visible table-LOV item, by qualified name (E06-012). */
+  /** First entries of each visible table or query list, by qualified name (E06-012, #124). */
   lovs?: Record<string, LovPage>;
+  /** Items whose list depends on other items the viewer can change (#122): item → parents. */
+  lov_parents?: Record<string, string[]>;
   revision: number;
 }
 

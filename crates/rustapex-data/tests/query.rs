@@ -34,6 +34,7 @@ fn describe(rendered: &RenderedQuery) -> String {
                 "constant {}",
                 serde_json::to_string(value).unwrap_or_else(|e| e.to_string())
             ),
+            ParamSource::App(app) => format!("application {app:?}"),
         };
         let _ = writeln!(out, "-- ${}: {what}", i + 1);
     }
@@ -207,6 +208,7 @@ async fn rendered_queries_run_on_postgres(pool: sqlx::PgPool) {
             .map(|p| match p {
                 ParamSource::Item(name) => values(name),
                 ParamSource::Constant(v) => v.clone(),
+                ParamSource::App(app) => panic!("unexpected application value {app:?}"),
             })
             .collect();
         let result = db

@@ -304,7 +304,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "type": "object",
         "variants": [
           "lov.0",
-          "lov.1"
+          "lov.1",
+          "lov.2"
         ]
       },
       "authorization": {
@@ -391,6 +392,12 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "format": "column_name",
         "pattern": "^[a-z_][a-z0-9_]*$",
         "maxLength": 63
+      },
+      "parents": {
+        "required": false,
+        "description": "Cascading list: only rows whose `column` equals the current value of `item` (an item on the same page). The list is empty while a parent has no value.",
+        "type": "array",
+        "shape": "lov.1.parents[]"
       }
     },
     "required": [
@@ -398,6 +405,56 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       "table",
       "value_column",
       "label_column"
+    ],
+    "when": []
+  },
+  "lov.1.parents[]": {
+    "properties": {
+      "item": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "item",
+      "column"
+    ],
+    "when": []
+  },
+  "lov.2": {
+    "properties": {
+      "datasource": {
+        "required": true,
+        "description": "Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "query": {
+        "required": true,
+        "type": "object",
+        "variants": [
+          "sql_query",
+          "query_builder"
+        ]
+      }
+    },
+    "required": [
+      "datasource",
+      "query"
     ],
     "when": []
   },
@@ -494,10 +551,10 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       },
       "bind": {
         "required": false,
-        "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10.",
+        "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, or APP_USER for the signed-in user's name.",
         "type": "string",
         "format": "bind_name",
-        "pattern": "^P[1-9][0-9]*_[A-Z][A-Z0-9_]*$",
+        "pattern": "^(P[1-9][0-9]*_[A-Z][A-Z0-9_]*|APP_USER)$",
         "maxLength": 80
       },
       "value": {

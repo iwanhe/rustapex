@@ -20,12 +20,31 @@ All notable changes to this project are documented here. The format follows
   `finance_threshold`); Playwright spec `09-dynamic-actions`.
 - Builder inspector: publish issues on named paths (`regions[id]`, `items[name]`) are shown on their
   fields (#129).
+- Query sources run (FR-DATA-005, #123, ADR-0022): publish describes every SQL and query-builder
+  source on its datasource (prepared, never executed) and reports refused statements, untyped or
+  unsupported binds and unusable column names; report regions read the query with paging, sorting
+  and search. Binds come from the signed-in user's page state; `:APP_USER` is the signed-in
+  username.
+- Filter regions: a plain `region` with items and a `submit` button on a page without a sourced
+  form keeps its values in the page state, and the page's reports read them after Apply.
+- Query lists of values (#124): `lov: {datasource, query}` (schema 1.1), label first and value
+  second, paged and searched like table lists; submitted values must be in the list.
+- Cascading lists of values (#122): `lov.parents: [{item, column}]` filters a table list by other
+  items; query lists cascade through their binds. The web app clears and reloads dependent lists
+  when a parent changes; the list endpoint accepts a changed parent value only for items the
+  viewer may submit.
+- Purchase Request demo 1.3.0 (schema 1.1): page "Requests by Department" with a department list
+  from a query, a status filter and an SQL report; Playwright spec `10-query-report`.
 
 ### Changed
 
 - **Breaking (publish):** dynamic actions the runtime cannot run are refused: steps not allowed for
   their event, wrong targets, missing `alert` messages or `submit` buttons, `refresh` on
-  `change`/`load`, and `execute_query` (until #123) (#49).
+  `change`/`load`, and `execute_query` (#49; it stays refused, ADR-0022).
+- **Breaking (publish):** query sources are no longer refused as "not supported yet"; they are
+  described on the datasource, so a statement with a missing table or column, an untyped bind or
+  a duplicate or unnamed column is a `catalog` issue, and an unreachable datasource answers 503
+  (#123).
 - **Breaking (publish):** a table report may only sort by columns in its `columns` list, and
   `settings.timezone` must be an exact IANA time zone name (#129).
 

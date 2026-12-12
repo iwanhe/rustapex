@@ -43,6 +43,22 @@ describe("PageRenderer", () => {
     expect(screen.getByText("Rendered from metadata.")).toBeDefined();
   });
 
+  it("shows the items of a plain region as a filter form, after its text (#123)", () => {
+    const p = page([
+      {
+        id: "filters",
+        type: "region",
+        title: "Filters",
+        text: "Pick a department.",
+        items: [{ name: "department", type: "text" }],
+      },
+    ]);
+    render(<PageRenderer ctx={ctxFor(p)} />);
+    expect(screen.getByText("Pick a department.")).toBeDefined();
+    expect(screen.getByRole("form", { name: "Filters" })).toBeDefined();
+    expect(screen.getByLabelText("Department")).toHaveProperty("disabled", true);
+  });
+
   it("escapes HTML in metadata text (no markup injection)", () => {
     const payload = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
     const p = page([{ id: "xss", type: "region", title: payload, text: payload }]);

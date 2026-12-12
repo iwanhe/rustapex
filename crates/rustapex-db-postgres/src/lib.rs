@@ -11,8 +11,8 @@ mod exec;
 use async_trait::async_trait;
 use rustapex_db::{
     ColumnMetadata, ColumnReference, DatabaseAdapter, DatabaseError, DatabaseTransaction, Dialect,
-    ExecuteResult, HealthStatus, QueryRequest, QueryResult, TableKind, TableMetadata, TableRef,
-    TableSummary, TransactionOptions,
+    ExecuteResult, HealthStatus, QueryDescription, QueryRequest, QueryResult, TableKind,
+    TableMetadata, TableRef, TableSummary, TransactionOptions,
 };
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
@@ -122,6 +122,11 @@ impl DatabaseAdapter for PostgresAdapter {
     async fn execute(&self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError> {
         let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
         exec::execute_on(&mut conn, request).await
+    }
+
+    async fn describe_query(&self, sql: &str) -> Result<QueryDescription, DatabaseError> {
+        let mut conn = self.pool.acquire().await.map_err(codec::map_error)?;
+        exec::describe_on(&mut conn, sql).await
     }
 
     async fn begin(

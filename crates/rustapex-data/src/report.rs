@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use rustapex_db::{DatabaseAdapter, Dialect, QueryRequest, TableMetadata, Value};
-use rustapex_metadata::model::{SortDirection, TableSource};
+use rustapex_db::{DatabaseAdapter, DescribedColumn, Dialect, QueryRequest, TableMetadata, Value};
+use rustapex_metadata::model::{OrderBy, QuerySource, SortDirection, TableSource};
 use serde::{Deserialize, Serialize};
 
 use crate::{DEFAULT_PAGE_SIZE, DataError, MAX_PAGE_SIZE};
@@ -81,12 +81,15 @@ struct Col {
     quoted: String,
 }
 
-/// Report plan for one table source. Only the source's columns can be returned, sorted or
-/// filtered; everything else is rejected.
+/// Report plan for one table or query source. Only the source's columns can be returned,
+/// sorted or filtered; everything else is rejected.
 #[derive(Debug, Clone)]
 pub struct ReportAccess {
     dialect: Dialect,
-    table_sql: String,
+    /// `"schema"."table"`, or `(<query>) as q` for a query source.
+    from_sql: String,
+    /// Parameters of a query source ($1..$n), bound before any search or filter value.
+    query_params: usize,
     /// Returned columns in order.
     columns: Vec<String>,
     /// Allowlist: column → type/quoted name.
@@ -154,20 +157,13 @@ impl ReportAccess {
             // Views without a key: order by every returned column for a deterministic page order.
             tiebreak.clone_from(&columns);
         }
-        let default_sort = source
-            .order_by
-            .iter()
-            .map(|o| SortSpec {
-                column: o.column.clone(),
-                descending: o.direction == Some(SortDirection::Desc),
-            })
-            .collect();
         Ok(Self {
             dialect,
-            table_sql: dialect.quote_qualified(Some(&table.schema), &table.name)?,
+            from_sql: dialect.quote_qualified(Some(&table.schema), &table.name)?,
+            query_params: 0,
+            default_sort: default_sort(&source.order_by),
             columns,
             allowed,
-            default_sort,
             tiebreak,
             key_column,
             page_size: source
@@ -177,18 +173,120 @@ impl ReportAccess {
         })
     }
 
+    /// Report plan for a query source (#123). `rendered_sql` is the source rendered for this
+    /// dialect ([`crate::render_query`]) and `columns` its output columns as the database
+    /// describes them: they are what can be returned, sorted, filtered and searched. Rows are
+    /// ordered by the primary key, or by every column that can be ordered, after any sort.
+    pub fn for_query(
+        dialect: Dialect,
+        source: &QuerySource,
+        rendered_sql: &str,
+        param_count: usize,
+        columns: &[DescribedColumn],
+    ) -> Result<Self, DataError> {
+        let mut allowed = BTreeMap::new();
+        for c in columns {
+            let plain = c
+                .name
+                .starts_with(|ch: char| ch.is_ascii_lowercase() || ch == '_')
+                && c.name
+                    .chars()
+                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_');
+            if !plain {
+                return Err(DataError::Unsupported(format!(
+                    "query column `{}` needs a plain name (lowercase letters, digits and `_`); give it an alias",
+                    c.name
+                )));
+            }
+            let col = Col {
+                data_type: c.data_type.clone(),
+                quoted: dialect.quote_ident(&c.name).map_err(|_| {
+                    DataError::Unsupported(format!(
+                        "query column `{}` needs a plain name (lowercase letters, digits and `_`); give it an alias",
+                        c.name
+                    ))
+                })?,
+            };
+            if allowed.insert(c.name.clone(), col).is_some() {
+                return Err(DataError::Unsupported(format!(
+                    "the query returns two columns named `{}`; give them different aliases",
+                    c.name
+                )));
+            }
+        }
+        let names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
+        let (tiebreak, key_column) = match &source.primary_key {
+            Some(pk) => {
+                let col = allowed.get(pk).ok_or_else(|| {
+                    DataError::Unsupported(format!(
+                        "primary key `{pk}` is not selected by the query"
+                    ))
+                })?;
+                (vec![pk.clone()], Some(col.quoted.clone()))
+            }
+            None => (
+                columns
+                    .iter()
+                    .filter(|c| !matches!(c.data_type.as_str(), "json" | "jsonb"))
+                    .map(|c| c.name.clone())
+                    .collect(),
+                None,
+            ),
+        };
+        for o in &source.order_by {
+            if !allowed.contains_key(&o.column) {
+                return Err(DataError::Unsupported(format!(
+                    "column `{}` is not selected by the query",
+                    o.column
+                )));
+            }
+        }
+        Ok(Self {
+            dialect,
+            from_sql: format!("({rendered_sql}) as q"),
+            query_params: param_count,
+            default_sort: default_sort(&source.order_by),
+            columns: names,
+            allowed,
+            tiebreak,
+            key_column,
+            page_size: source
+                .page_size
+                .unwrap_or(DEFAULT_PAGE_SIZE)
+                .clamp(1, MAX_PAGE_SIZE),
+        })
+    }
+
+    /// Rows of a table source.
     pub async fn fetch(
         &self,
         db: &dyn DatabaseAdapter,
         req: &ReportRequest,
     ) -> Result<ReportPage, DataError> {
+        self.fetch_with(db, req, Vec::new()).await
+    }
+
+    /// Rows of a query source, with the values of its parameters ([`crate::bind_values`]).
+    pub async fn fetch_with(
+        &self,
+        db: &dyn DatabaseAdapter,
+        req: &ReportRequest,
+        query_params: Vec<Value>,
+    ) -> Result<ReportPage, DataError> {
+        if query_params.len() != self.query_params {
+            return Err(DataError::Unsupported(format!(
+                "the query needs {} parameters, {} were given",
+                self.query_params,
+                query_params.len()
+            )));
+        }
         let page = req.page.max(1);
         let page_size = req
             .page_size
             .unwrap_or(self.page_size)
             .clamp(1, MAX_PAGE_SIZE);
 
-        let mut params = Vec::new();
+        let mut params = query_params;
         let where_sql = self.where_clause(&req.filters, req.search.as_deref(), &mut params)?;
         let order_sql = self.order_clause(&req.sort)?;
         let key_column = self.key_column.as_deref().filter(|_| req.include_keys);
@@ -209,7 +307,7 @@ impl ReportAccess {
         let n = page_params.len();
         let sql = format!(
             "select {select} from {}{where_sql} order by {order_sql} limit {} offset {}",
-            self.table_sql,
+            self.from_sql,
             self.dialect.placeholder(n - 1),
             self.dialect.placeholder(n)
         );
@@ -228,7 +326,7 @@ impl ReportAccess {
         });
 
         let total = if req.include_total {
-            let sql = format!("select count(*) from {}{where_sql}", self.table_sql);
+            let sql = format!("select count(*) from {}{where_sql}", self.from_sql);
             match db
                 .query(QueryRequest::new(sql, params))
                 .await?
@@ -340,6 +438,16 @@ impl ReportAccess {
         }
         Ok(parts.join(", "))
     }
+}
+
+fn default_sort(order_by: &[OrderBy]) -> Vec<SortSpec> {
+    order_by
+        .iter()
+        .map(|o| SortSpec {
+            column: o.column.clone(),
+            descending: o.direction == Some(SortDirection::Desc),
+        })
+        .collect()
 }
 
 /// Escapes `\`, `%` and `_` so user input is matched literally by LIKE/ILIKE.

@@ -127,6 +127,8 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/0/regions[request_report]/source/table",
             "/pages/1/regions[request_header]/items[department]/lov/table",
             "/pages/1/regions[request_header]/source/table",
+            "/pages/2/regions[department_requests]/source/query",
+            "/pages/2/regions[filters]/items[department]/lov/query",
         ]
     );
     assert!(b.to_string().contains("public.purchase_requests"));
@@ -152,6 +154,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/0/regions[request_report]/source/columns/5",
             "/pages/1/regions[request_header]/items[description]/source",
             "/pages/1/regions[request_header]/items[status]/source",
+            "/pages/2/regions[department_requests]/source/query",
         ]
     );
 
@@ -180,7 +183,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.2.0", "version: 1.2.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.3.0", "version: 1.3.1");
     call(
         &app,
         Method::PUT,
@@ -363,16 +366,17 @@ async fn table_lov_references_are_verified(pool: PgPool) {
     );
 }
 
-/// Schema 1.1 query sources validate and save as drafts, but cannot go live until the runtime
-/// executes them (E03-011, ADR-0015); invalid SQL is refused already at import.
+/// Schema 1.1 query sources are described by the datasource on publish (#123, ADR-0022): a
+/// statement it refuses, or whose columns a report cannot use, is a catalogue issue; invalid SQL
+/// is refused already at import. Nothing is executed.
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
-async fn query_sources_save_as_drafts_but_are_not_published(pool: PgPool) {
+async fn query_sources_are_described_on_publish(pool: PgPool) {
     let app = app_for(pool.clone()).await;
     sqlx::raw_sql(PURCHASE_TABLE).execute(&pool).await.unwrap();
-    let doc = |statement: &str| {
+    let doc = |slug: &str, statement: &str| {
         json!({
             "schema_version": "1.1",
-            "application": { "id": "app_q", "name": "Q", "slug": "q", "version": "0.1.0" },
+            "application": { "id": format!("app_{slug}"), "name": "Q", "slug": slug, "version": "0.1.0" },
             "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
             "pages": [ {
                 "id": "list", "page_number": 10, "name": "List", "path": "/",
@@ -386,52 +390,89 @@ async fn query_sources_save_as_drafts_but_are_not_published(pool: PgPool) {
         })
         .to_string()
     };
+    let create = |body: String| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/applications",
+                "application/json",
+                &body,
+                true,
+            )
+            .await
+        }
+    };
 
     let (s, b) = call(
         &app,
         Method::POST,
         "/api/v1/metadata/validate",
         "application/json",
-        &doc("select id from purchase_requests where department = :P10_DEPARTMENT"),
+        &doc(
+            "q",
+            "select id from purchase_requests where department = :P10_DEPARTMENT",
+        ),
         true,
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
 
-    let (s, b) = call(
-        &app,
-        Method::POST,
-        "/api/v1/applications",
-        "application/json",
-        &doc("select id from purchase_requests; drop table purchase_requests"),
-        true,
-    )
+    let (s, b) = create(doc(
+        "q",
+        "select id from purchase_requests; drop table purchase_requests",
+    ))
     .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     assert!(b.to_string().contains("exactly one statement"), "{b}");
 
-    let (s, b) = call(
-        &app,
-        Method::POST,
-        "/api/v1/applications",
-        "application/json",
-        &doc("select id from purchase_requests where department = :P10_DEPARTMENT"),
-        true,
-    )
+    // Refused statements and unusable columns are issues at the query's path.
+    for (slug, statement, expect) in [
+        (
+            "missing",
+            "select id, nope from purchase_requests where department = :P10_DEPARTMENT",
+            "nope",
+        ),
+        (
+            "untyped",
+            "select id from purchase_requests where (:P10_DEPARTMENT is null or department = :P10_DEPARTMENT)",
+            "::text is null",
+        ),
+        (
+            "unnamed",
+            "select id, amount * 2 from purchase_requests",
+            "?column?",
+        ),
+        (
+            "twice",
+            "select id, id from purchase_requests",
+            "two columns named",
+        ),
+    ] {
+        let (s, b) = create(doc(slug, statement)).await;
+        assert_eq!(s, StatusCode::CREATED, "{slug}: {b}");
+        let (s, b) = publish(&app, slug).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{slug}: {b}");
+        assert_eq!(
+            issue_paths(&b),
+            ["/pages/0/regions[requests]/source/query"],
+            "{slug}"
+        );
+        assert!(b.to_string().contains(expect), "{slug}: {b}");
+    }
+
+    // A query the datasource accepts goes live.
+    let (s, b) = create(doc(
+        "q",
+        "select id, request_number, amount from purchase_requests \
+         where (:P10_DEPARTMENT::text is null or department = :P10_DEPARTMENT) \
+         and status <> :APP_USER",
+    ))
     .await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
-
     let (s, b) = publish(&app, "q").await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
-    let issues = b["error"]["issues"].as_array().unwrap();
-    assert_eq!(issues.len(), 1, "{b}");
-    assert_eq!(issues[0]["path"], "/pages/0/regions[requests]/source/query");
-    assert!(
-        issues[0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("cannot be published")
-    );
+    assert_eq!(s, StatusCode::OK, "{b}");
 
     // The table still exists: nothing was executed.
     let n: i64 = sqlx::query_scalar("select count(*) from purchase_requests")

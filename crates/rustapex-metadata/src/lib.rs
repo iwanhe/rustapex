@@ -40,6 +40,19 @@ pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1"];
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
 pub const DATASOURCE_SECRET_PREFIX: &str = "RUSTAPEX_DB_";
 
+/// Application bind variable for the signed-in user's name (`null` for anonymous viewers),
+/// usable in query sources and query lists of values next to page item binds.
+pub const APP_USER_BIND: &str = "APP_USER";
+
+/// Whether a bind variable (with or without its colon) is an application bind such as
+/// `:APP_USER` rather than a page item.
+#[must_use]
+pub fn is_application_bind(bind: &str) -> bool {
+    bind.strip_prefix(':')
+        .unwrap_or(bind)
+        .eq_ignore_ascii_case(APP_USER_BIND)
+}
+
 /// Raw text of the embedded JSON Schema for metadata v1.
 pub const SCHEMA_V1: &str = include_str!("../../../schema/metadata/v1/application.schema.json");
 

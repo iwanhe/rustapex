@@ -285,3 +285,44 @@ async fn parameter_count_mismatch_is_rejected(pool: PgPool) {
         .await;
     assert!(r.is_err());
 }
+
+#[sqlx::test]
+async fn describe_query_reads_columns_and_parameter_types_without_running(pool: PgPool) {
+    let db = adapter_with_table(pool).await;
+    let d = db
+        .describe_query(
+            "select id, code, price, due_on, created_at, attrs from items \
+             where qty > $1 and due_on <= $2 and code = $3",
+        )
+        .await
+        .unwrap();
+    let cols: Vec<(&str, &str)> = d
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.data_type.as_str()))
+        .collect();
+    assert_eq!(
+        cols,
+        [
+            ("id", "bigint"),
+            ("code", "character varying"),
+            ("price", "numeric"),
+            ("due_on", "date"),
+            ("created_at", "timestamp with time zone"),
+            ("attrs", "jsonb"),
+        ]
+    );
+    assert_eq!(d.params, ["integer", "date", "text"]);
+
+    // A column that does not exist fails like the query would, and nothing ran.
+    let err = db
+        .describe_query("select missing_column from items")
+        .await
+        .unwrap_err();
+    assert!(!matches!(err, DatabaseError::Unavailable(_)), "{err:?}");
+    assert!(
+        db.describe_query("select * from no_such_table")
+            .await
+            .is_err()
+    );
+}

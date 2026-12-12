@@ -3,14 +3,16 @@
 # Uses every Phase 1 runtime capability: sign-in and application roles, role-guarded pages,
 # navigation and buttons, a report with paging, sorting, search and row links, a form bound to a
 # table with validations, a format mask and a table LOV, create / update / delete with audit.
-# Phase 3 adds a dynamic action: a large amount shows the finance-review notice (E04-006).
+# Phase 3 adds a dynamic action: a large amount shows the finance-review notice (E04-006), and a
+# page of requests by department: a report over a SQL query whose filters, a list of values from
+# a query among them, are kept per user (ADR-0022).
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.0"
+schema_version: "1.1"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.2.0
+  version: 1.3.0
   home_page: request_list
   settings:
     theme: default
@@ -65,6 +67,12 @@ pages:
             action: navigate
             target_page: request_form
             style: primary
+            authorization:
+              roles: [APP_USER]
+          - name: BY_DEPARTMENT
+            label: By Department
+            action: navigate
+            target_page: requests_by_department
             authorization:
               roles: [APP_USER]
 
@@ -166,3 +174,66 @@ pages:
         item: description
         value: 200
         message: Description must be at most 200 characters.
+
+  - id: requests_by_department
+    page_number: 20
+    name: Requests by Department
+    path: /requests/by-department
+    type: report
+    authorization:
+      roles: [APP_USER]
+    regions:
+      # A region with items is a filter form: Apply keeps the values in the user's page state,
+      # where the report's query reads them.
+      - id: filters
+        type: region
+        title: Filters
+        items:
+          - name: department
+            type: select
+            label: Department
+            # A list of values from a query: the first column is the label, the second the value.
+            lov:
+              datasource: primary
+              query:
+                type: sql
+                dialect: postgres
+                statement: select name, code from departments order by name
+          - name: status
+            type: select
+            label: Status
+            lov:
+              static:
+                - { value: DRAFT, label: Draft }
+                - { value: SUBMITTED, label: Submitted }
+                - { value: APPROVED, label: Approved }
+                - { value: REJECTED, label: Rejected }
+        buttons:
+          - name: APPLY
+            label: Apply
+            action: submit
+            style: primary
+          - name: BACK
+            label: All Requests
+            action: navigate
+            target_page: request_list
+      - id: department_requests
+        type: report
+        title: Requests by Department
+        source:
+          datasource: primary
+          # Bind variables are bound, never written into the SQL; an empty filter matches all.
+          query:
+            type: sql
+            dialect: postgres
+            statement: |-
+              select request_number, request_date, description, amount, status
+                from purchase_requests
+               where (:P20_DEPARTMENT::text is null or department = :P20_DEPARTMENT)
+                 and (:P20_STATUS::text is null or status = :P20_STATUS)
+          order_by:
+            - column: request_date
+              direction: desc
+            - column: request_number
+              direction: desc
+          page_size: 10

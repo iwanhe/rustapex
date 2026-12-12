@@ -1,0 +1,5 @@
+{ "page": { "id": "mine", "page_number": 12, "name": "Mine", "path": "/mine",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "status", "type": "text" } ] } ] },
+  "query": { "type": "sql", "dialect": "postgres",
+             "statement": "select id, request_number from purchase_requests where requested_by = :APP_USER and (:P12_STATUS is null or status = :p12_status)" } }

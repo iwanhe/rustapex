@@ -51,6 +51,7 @@ use super::lov::{Lovs, has_list};
 use super::runtime::{Viewer, load, open_page, region_visible};
 use crate::PlatformAuditSink;
 use crate::error::{ApiError, ApiResult, ItemError};
+use crate::metadata_cache::PublishedApp;
 use crate::page_state::{self, PageState, StateKey};
 use crate::security::RequestContext;
 use crate::state::AppState;
@@ -79,7 +80,13 @@ async fn page_state(
     let locale = locale(def);
     let form = form_region(page);
     let items = page_items(page, &viewer);
-    let mut values = defaults(page);
+    // A page without a form keeps what was entered (e.g. report filters, #123); a form starts
+    // from its defaults (a new record) or from the record.
+    let mut values = if form.is_none() {
+        page_values(&state, &viewer, &record, page).await?
+    } else {
+        defaults(page)
+    };
     let mut record_key = None;
 
     if let Some(key) = q.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
@@ -105,15 +112,34 @@ async fn page_state(
         page_state::save(state.pool(), state_key(id, page), &saved).await?;
     }
     let rules = RuleSet::for_page(page, |i| items.visible(&i.name)).client_rules(page, locale);
-    // First entries of every table list on the page (E06-012), each list read once.
-    let mut lovs = Lovs::new(&state, def);
+    // First entries of every table and query list on the page (E06-012, #124), for the
+    // current values of the items each list depends on (#122).
+    let user = viewer.identity.as_ref().map(|i| i.username.clone());
+    let mut lovs = Lovs::new(&state, def, page, values.clone(), user);
     let mut lov_options = Map::new();
+    // Parents the viewer can change: the browser reloads the list when one of them changes,
+    // passing its value (`GET …/page/lov?P10_PARENT=…`); other parents keep the server's value.
+    let changeable = submittable(page, &items);
+    let mut lov_parents = Map::new();
     for (item, visible) in items.iter() {
-        if let (true, Some(lov @ Lov::Table { .. })) = (*visible && has_list(item), &item.lov) {
+        let Some(lov) = item.lov.as_ref().filter(|_| *visible && has_list(item)) else {
+            continue;
+        };
+        let name = page.qualified_item_name(&item.name);
+        let parents: Vec<String> = lov
+            .depends_on(page)
+            .iter()
+            .filter(|p| changeable.contains(p.as_str()))
+            .map(|p| page.qualified_item_name(p))
+            .collect();
+        if !parents.is_empty() {
+            lov_parents.insert(name.clone(), json!(parents));
+        }
+        if !matches!(lov, Lov::Static { .. }) {
             let current = values.get(&item.name).cloned().unwrap_or(Json::Null);
-            let options = lovs.options(lov, &current).await?;
+            let options = lovs.options(item, &current).await?;
             lov_options.insert(
-                page.qualified_item_name(&item.name),
+                name,
                 json!({ "entries": options.entries, "has_more": options.has_more }),
             );
         }
@@ -123,6 +149,7 @@ async fn page_state(
         "items": display(page, &items, &values, locale),
         "validation_rules": rules,
         "lovs": lov_options,
+        "lov_parents": lov_parents,
         "revision": record.info.revision,
     })))
 }
@@ -273,16 +300,21 @@ async fn submit(
     for e in rules.validate(&values, locale) {
         errors.push(&e.item, e.validation, e.message);
     }
-    // A submitted select/LOV value must be one of the list's values (E06-012).
-    let mut lovs = Lovs::new(&state, def);
+    // A submitted select/LOV value must be one of the list's values (E06-012), for the
+    // submitted values of the items the list depends on (#122).
+    let mut lovs = Lovs::new(
+        &state,
+        def,
+        page,
+        values.clone(),
+        Some(identity.username.clone()),
+    );
     for item in listed {
         let value = values.get(&item.name).cloned().unwrap_or(Json::Null);
         if value.is_null() || errors.has(&item.name) {
             continue;
         }
-        if let Some(lov) = &item.lov
-            && !lovs.contains(lov, &value).await?
-        {
+        if !lovs.contains(item, &value).await? {
             errors.push(
                 &item.name,
                 "lov".to_owned(),
@@ -375,6 +407,38 @@ async fn submit(
 
 // --- items ----------------------------------------------------------------------------
 
+/// The page's item values as the server holds them for this viewer: the signed-in viewer's
+/// page state when it was made for the published revision, over the items' defaults.
+pub(super) async fn page_values(
+    state: &AppState,
+    viewer: &Viewer,
+    record: &PublishedApp,
+    page: &Page,
+) -> ApiResult<BTreeMap<String, Json>> {
+    let mut values = defaults(page);
+    if let Some(id) = &viewer.identity
+        && let Some(stored) = page_state::load(state.pool(), state_key(id, page)).await?
+        && stored.revision == record.info.revision
+    {
+        for (name, value) in stored.values {
+            if let Some(slot) = values.get_mut(&name) {
+                *slot = value;
+            }
+        }
+    }
+    Ok(values)
+}
+
+/// Names of the items the viewer could submit a value for (see [`editable`]).
+pub(super) fn submittable<'a>(page: &'a Page, items: &PageItems<'a>) -> HashSet<&'a str> {
+    let revealable = actions::revealable_items(page);
+    items
+        .iter()
+        .filter(|(i, v)| editable(i, *v, &revealable))
+        .map(|(i, _)| i.name.as_str())
+        .collect()
+}
+
 /// The page's items and whether the viewer may see them (the item and every enclosing region
 /// authorized).
 pub(super) struct PageItems<'a> {
@@ -382,7 +446,7 @@ pub(super) struct PageItems<'a> {
 }
 
 impl<'a> PageItems<'a> {
-    fn visible(&self, name: &str) -> bool {
+    pub(super) fn visible(&self, name: &str) -> bool {
         self.items.iter().any(|(i, v)| *v && i.name == name)
     }
 

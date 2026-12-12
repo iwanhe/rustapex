@@ -194,6 +194,7 @@ impl Checker<'_> {
         for region in page.all_regions() {
             self.region(page, region, base);
         }
+        self.lov_cycles(page, base);
 
         // Buttons are submitted by name (E04-011), so a name must identify one button.
         let mut button_names = HashSet::new();
@@ -320,7 +321,7 @@ impl Checker<'_> {
             if kind == ActionStepType::ExecuteQuery {
                 self.push(
                     format!("{spath}/type"),
-                    "`execute_query` is not supported yet; it arrives with runtime query sources (#123)",
+                    "`execute_query` is not supported: a report reads its query again when the page is submitted, or with step `refresh`",
                 );
                 continue;
             }
@@ -536,12 +537,12 @@ impl Checker<'_> {
 
         for item in &region.items {
             self.format_mask(item, &format!("{rbase}/items[{}]/format_mask", item.name));
-            if let Some(Lov::Table { datasource, .. }) = &item.lov
-                && !self.def.datasources.contains_key(datasource)
-            {
-                self.push(
-                    format!("{rbase}/items[{}]/lov/datasource", item.name),
-                    format!("unknown datasource `{datasource}`"),
+            if let Some(lov) = &item.lov {
+                self.lov(
+                    page,
+                    item,
+                    lov,
+                    &format!("{rbase}/items[{}]/lov", item.name),
                 );
             }
         }
@@ -630,17 +631,149 @@ impl Checker<'_> {
         }
         let qpath = format!("{path}/query");
         // Output columns, when the metadata knows them (query builder).
-        let mut known_columns: Option<&[String]> = None;
-        match &source.query {
+        let known_columns = self.query(page, &source.datasource, &source.query, &qpath);
+        if let Some(columns) = known_columns {
+            let unknown = |c: &String| !columns.contains(c);
+            if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
+                self.push(
+                    format!("{path}/primary_key"),
+                    format!("column `{pk}` is not selected by the query"),
+                );
+            }
+            for (i, o) in source.order_by.iter().enumerate() {
+                if unknown(&o.column) {
+                    self.push(
+                        format!("{path}/order_by/{i}/column"),
+                        format!("column `{}` is not selected by the query", o.column),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Table and query lists of values (E06-012, #122, #124).
+    fn lov(&mut self, page: &Page, item: &Item, lov: &Lov, lpath: &str) {
+        if let Some(ds) = lov.datasource()
+            && !self.def.datasources.contains_key(ds)
+        {
+            self.push(
+                format!("{lpath}/datasource"),
+                format!("unknown datasource `{ds}`"),
+            );
+        }
+        match lov {
+            Lov::Static { .. } => {}
+            Lov::Table { parents, .. } => {
+                let mut seen = HashSet::new();
+                for (i, parent) in parents.iter().enumerate() {
+                    let ppath = format!("{lpath}/parents/{i}");
+                    if parent.item == item.name {
+                        self.push(
+                            format!("{ppath}/item"),
+                            "a list of values cannot depend on its own item",
+                        );
+                    } else if !page.all_items().any(|i| i.name == parent.item) {
+                        self.push(
+                            format!("{ppath}/item"),
+                            format!("unknown item `{}` on this page", parent.item),
+                        );
+                    }
+                    if !seen.insert(parent.item.as_str()) {
+                        self.push(
+                            format!("{ppath}/item"),
+                            format!("item `{}` is listed twice", parent.item),
+                        );
+                    }
+                }
+            }
+            Lov::Query { datasource, query } => {
+                let qpath = format!("{lpath}/query");
+                if self.def.schema_version == "1.0" {
+                    self.push(
+                        qpath.clone(),
+                        "lists of values from a query need `schema_version: \"1.1\"`",
+                    );
+                }
+                if let Some(columns) = self.query(page, datasource, query, &qpath)
+                    && columns.len() != 2
+                {
+                    self.push(
+                        format!("{qpath}/select"),
+                        "a list of values selects exactly two columns: the label, then the value",
+                    );
+                }
+                let own = page.qualified_item_name(&item.name);
+                if query.binds().iter().any(|b| b.eq_ignore_ascii_case(&own)) {
+                    self.push(qpath, "a list of values cannot depend on its own item");
+                }
+            }
+        }
+    }
+
+    /// Lists of values that depend on each other in a circle can never be filled (#122).
+    fn lov_cycles(&mut self, page: &Page, base: &str) {
+        let deps: HashMap<&str, Vec<String>> = page
+            .all_items()
+            .filter_map(|i| {
+                i.lov
+                    .as_ref()
+                    .map(|l| (i.name.as_str(), l.depends_on(page)))
+            })
+            .collect();
+        let mut reported = HashSet::new();
+        for start in deps.keys().copied() {
+            // Depth-first walk from `start`; a path that returns to `start` is a cycle.
+            let mut stack: Vec<(String, Vec<String>)> = vec![(start.to_owned(), vec![])];
+            let mut visited = HashSet::new();
+            while let Some((node, path)) = stack.pop() {
+                for next in deps.get(node.as_str()).into_iter().flatten() {
+                    let mut p = path.clone();
+                    p.push(next.clone());
+                    if next == start {
+                        // Report each cycle once, at its alphabetically first item.
+                        let mut members = p.clone();
+                        members.sort();
+                        if members.first().map(String::as_str) == Some(start)
+                            && reported.insert(members.join(","))
+                            && next != &node
+                        {
+                            self.push(
+                                format!("{base}/items[{start}]/lov"),
+                                format!(
+                                    "lists of values depend on each other in a circle: {start} → {}",
+                                    p.join(" → ")
+                                ),
+                            );
+                        }
+                    } else if visited.insert(next.clone()) {
+                        stack.push((next.clone(), p));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A query (region source or list of values): valid SQL in the datasource's dialect or a
+    /// valid builder, and every bind names an item on `page` or is `:APP_USER`. Returns the
+    /// output columns when the metadata knows them (query builder).
+    fn query<'q>(
+        &mut self,
+        page: &Page,
+        datasource: &str,
+        query: &'q Query,
+        qpath: &str,
+    ) -> Option<&'q [String]> {
+        let mut known_columns: Option<&'q [String]> = None;
+        match query {
             Query::Sql(sql) => {
-                if let Some(ds) = self.def.datasources.get(&source.datasource)
+                if let Some(ds) = self.def.datasources.get(datasource)
                     && !sql.dialect.runs_on(ds.kind)
                 {
                     self.push(
                         format!("{qpath}/dialect"),
                         format!(
                             "dialect `{:?}` does not match datasource `{}`",
-                            sql.dialect, source.datasource
+                            sql.dialect, datasource
                         ),
                     );
                 }
@@ -682,31 +815,15 @@ impl Checker<'_> {
                 }
             }
         }
-        if let Some(columns) = known_columns {
-            let unknown = |c: &String| !columns.contains(c);
-            if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
-                self.push(
-                    format!("{path}/primary_key"),
-                    format!("column `{pk}` is not selected by the query"),
-                );
-            }
-            for (i, o) in source.order_by.iter().enumerate() {
-                if unknown(&o.column) {
-                    self.push(
-                        format!("{path}/order_by/{i}/column"),
-                        format!("column `{}` is not selected by the query", o.column),
-                    );
-                }
-            }
-        }
+        known_columns
     }
 
     fn bind(&mut self, page: &Page, bind: &str, path: &str) {
-        if page.item_for_bind(bind).is_none() {
+        if !crate::is_application_bind(bind) && page.item_for_bind(bind).is_none() {
             self.push(
                 path,
                 format!(
-                    "unknown bind variable `:{}`: it must name an item on this page (P{}_<ITEM>)",
+                    "unknown bind variable `:{}`: it must name an item on this page (P{}_<ITEM>) or be :APP_USER",
                     bind.to_ascii_uppercase(),
                     page.page_number
                 ),

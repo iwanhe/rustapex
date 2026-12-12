@@ -152,6 +152,10 @@ impl Demo {
     }
 
     async fn submit(&self, s: &Session, button: &str, items: Value) -> Reply {
+        self.submit_on(FORM, s, button, items).await
+    }
+
+    async fn submit_on(&self, path: &str, s: &Session, button: &str, items: Value) -> Reply {
         let req = Request::post(format!("{API}/page/submit"))
             .header(header::CONTENT_TYPE, "application/json")
             .header(
@@ -160,7 +164,7 @@ impl Demo {
             )
             .header("x-csrf-token", &s.csrf)
             .body(Body::from(
-                json!({ "path": FORM, "button": button, "items": items }).to_string(),
+                json!({ "path": path, "button": button, "items": items }).to_string(),
             ))
             .unwrap();
         self.send(req).await.0
@@ -446,4 +450,81 @@ async fn purchase_request_phase_1_acceptance(pool: PgPool) {
         .get(&format!("{API}/page?path=/requests"), Some(&andi))
         .await;
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Phase 3 Session 15: the requests-by-department page filters a report over a SQL query with
+/// values kept in the user's page state; the department list comes from a query (ADR-0022).
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn requests_by_department_filters_a_query_report(pool: PgPool) {
+    const PAGE: &str = "/requests/by-department";
+    let demo = Demo::new(pool).await;
+    let andi = demo.user("andi", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let state = demo
+        .get(&format!("{API}/page/state?path={PAGE}"), Some(&andi))
+        .await;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.json);
+    let departments = state.json["lovs"]["P20_DEPARTMENT"]["entries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(departments.len(), 6);
+    assert_eq!(
+        departments[0],
+        json!({ "value": "FIN", "label": "Finance" })
+    );
+
+    let all = department_rows(&demo, &andi).await;
+    assert_eq!(all["total"], 40);
+    assert_eq!(all["rows"].as_array().unwrap().len(), 10);
+
+    let applied = demo
+        .submit_on(
+            PAGE,
+            &andi,
+            "APPLY",
+            json!({ "P20_DEPARTMENT": "IT", "P20_STATUS": "APPROVED" }),
+        )
+        .await;
+    assert_eq!(applied.status, StatusCode::OK, "{}", applied.json);
+    let filtered = department_rows(&demo, &andi).await;
+    let expected: i64 = sqlx::query_scalar(
+        "select count(*) from purchase_requests where department = 'IT' and status = 'APPROVED'",
+    )
+    .fetch_one(&demo.pool)
+    .await
+    .unwrap();
+    assert!(expected > 0);
+    assert_eq!(filtered["total"], expected);
+    assert!(
+        filtered["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r[4] == "APPROVED")
+    );
+
+    let refused = demo
+        .submit_on(PAGE, &andi, "APPLY", json!({ "P20_DEPARTMENT": "XX" }))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The page is for requesters only.
+    let denied = demo
+        .get(
+            &format!("{API}/regions/department_requests/rows"),
+            Some(&rina),
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+}
+
+async fn department_rows(demo: &Demo, s: &Session) -> Value {
+    let r = demo
+        .get(
+            &format!("{API}/regions/department_requests/rows?total=true"),
+            Some(s),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    r.json
 }

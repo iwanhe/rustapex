@@ -42,26 +42,38 @@ export async function submitPageAction(
 }
 
 /**
- * Searches an item's list of values (E06-012). The Rust server checks that the viewer may
- * see the page and the item; this action only forwards the session and the search text.
+ * Searches an item's list of values (E06-012), for the current values of the items the list
+ * depends on (#122). The Rust server checks that the viewer may see the page and the item,
+ * and may change each parent it is given; this action only forwards the session, the search
+ * text and those values.
  */
 export async function searchLovAction(
   slug: string,
   path: string,
   item: string,
   search: string,
+  parents: Record<string, string> = {},
 ): Promise<LovSearchOutcome> {
+  const parentsValid =
+    typeof parents === "object" &&
+    parents !== null &&
+    !Array.isArray(parents) &&
+    Object.keys(parents).length <= 20 &&
+    Object.entries(parents).every(
+      ([name, value]) => /^P[1-9][0-9]*_[A-Z][A-Z0-9_]*$/.test(name) && typeof value === "string" && value.length <= 4000,
+    );
   if (
     typeof slug !== "string" ||
     typeof path !== "string" ||
     typeof item !== "string" ||
     typeof search !== "string" ||
-    search.length > 200
+    search.length > 200 ||
+    !parentsValid
   ) {
     return { ok: false, message: "The search is not valid." };
   }
   try {
-    return { ok: true, lov: await getLov(slug, path, item, search.trim()) };
+    return { ok: true, lov: await getLov(slug, path, item, search.trim(), parents) };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
     console.error("list of values search failed", error);

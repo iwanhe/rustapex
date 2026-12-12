@@ -87,7 +87,7 @@ share one connection pool.
 | `type` | Purpose | Requires `source` |
 |---|---|---|
 | `container` | Groups child `regions` | no |
-| `region` | Titled panel with plain `text` | no |
+| `region` | Titled panel with plain `text`; with `items` a filter region (see below) | no |
 | `alert` | Message with `variant` info/success/warning/danger | no |
 | `breadcrumb` | Application › page trail | no |
 | `form` | Data entry over a table | **yes** |
@@ -150,8 +150,9 @@ SQL text is checked when the document is validated:
   (`pg_*`, `information_schema`, `lo_*`, `dblink*`, `set_config`, `current_setting`, `nextval`,
   `setval`, `currval`, `lastval`, `txid_current`, `query_to_xml`, `cursor_to_xml`, …);
 - bind variables are written `:P{page}_{ITEM}` and must name an item on the same page
-  (case-insensitive); positional parameters such as `$1` are refused. An unknown bind is a
-  semantic issue at `…/source/query/statement`.
+  (case-insensitive), or are the application bind `:APP_USER` (the signed-in username, null on an
+  anonymous page); positional parameters such as `$1` are refused. An unknown bind is a
+  semantic issue at `…/source/query/statement`. A bind used twice is one parameter.
 
 Query builder filters take either `bind` (an item on the page) or a constant `value`
 (string, number or boolean), except `is_null`/`is_not_null`, which take neither. Operators:
@@ -160,9 +161,16 @@ Query builder filters take either `bind` (an item on the page) or a constant `va
 builder's `primary_key` and `order_by` columns must be in its `select` list. Identifiers are
 quoted and every operand is a bind parameter, never SQL text.
 
-Query sources can be validated and saved as drafts. **Publishing an application with a query
-source is refused** (semantic issue at `…/source/query`) until the runtime executes them; the
-report rows endpoint answers 404 for such a region.
+On publish and rollback the runtime asks the datasource to **describe** every query (prepared,
+never executed; [ADR-0022](adr/0022-runtime-query-sources-and-cascading-lists.md)). A statement
+the database refuses, a bind type the runtime cannot bind, a column without a plain lowercase name
+(`?column?`) or a column name used twice is a `catalog` issue at `…/source/query`. PostgreSQL must
+infer each bind's type from its first use, so write `:P10_DEPARTMENT::text is null or …` rather
+than `:P10_DEPARTMENT is null or …`. If the datasource cannot be reached, publish answers 503.
+
+At runtime the report reads `select … from (<statement>) as q`, with paging, sorting and search on
+the described columns. Item binds take their values from the signed-in user's **page state** (see
+filter regions below), over the item defaults; request parameters never set a bind.
 
 `row_link` (report and interactive report regions only) links every row to a page that has a form
 region with a source; the row's primary key opens the record there as `?key=`
@@ -181,6 +189,32 @@ At runtime a report shows its rows with paging, column sorting (source columns o
 across the returned columns; the state lives in the page URL as `{region}_page`, `{region}_sort`
 and `{region}_q`.
 
+A **filter region** is a plain `region` with `items` and a `submit` button on a page without a
+form region with a source. Submitting it runs the validations and keeps the values in the
+signed-in user's page state; nothing is written to a table. Reports and lists on the page bind
+those values, and they are still there when the user comes back. The web app reloads the page's
+reports after a filter is applied:
+
+```yaml
+- id: filters
+  type: region
+  title: Filters
+  items:
+    - { name: department, type: select, lov: { datasource: primary, query: { type: sql, dialect: postgres, statement: "select name, code from departments order by name" } } }
+  buttons:
+    - { name: APPLY, action: submit, label: Apply, style: primary }
+- id: department_requests
+  type: report
+  source:
+    datasource: primary
+    query:
+      type: sql
+      dialect: postgres
+      statement: >
+        select request_number, amount from purchase_requests
+         where (:P20_DEPARTMENT::text is null or department = :P20_DEPARTMENT)
+```
+
 ### Items
 
 | Field | Notes |
@@ -193,8 +227,48 @@ and `{region}_q`.
 | `required`, `read_only`, `hidden` | booleans |
 | `format_mask` | number (`999G999D00`, `9,990.00`, `FM` prefix) or date (`DD-MON-YYYY`, `DD/MM/YYYY HH24:MI`) mask; see below |
 | `css_class` | letters, digits, `_`, `-`, spaces only |
-| `lov` | `{static: [{value, label}]}` or `{datasource, table, value_column, label_column}`. Table lists are loaded in pages of up to 100 entries ordered by label, with a server search for longer lists; a submitted value must be in the list (validation `lov`, ADR-0014) |
+| `lov` | `{static: [{value, label}]}`, `{datasource, table, value_column, label_column, parents?}` or (schema 1.1) `{datasource, query}`. Table and query lists are loaded in pages of up to 100 entries ordered by label, with a server search for longer lists; a submitted value must be in the list (validation `lov`, ADR-0014). See *Lists of values* below |
 | `authorization` | roles |
+
+### Lists of values
+
+A **table list** reads `value_column`/`label_column` from a table. A **query list** (schema 1.1)
+reads from a query, SQL text or query builder, whose first column is the label and second the
+value; it must have exactly two columns ([ADR-0022](adr/0022-runtime-query-sources-and-cascading-lists.md)):
+
+```yaml
+- name: approver
+  type: select
+  lov:
+    datasource: primary
+    query:
+      type: sql
+      dialect: postgres
+      statement: >
+        select full_name, username from approvers
+         where department = :P10_DEPARTMENT and active
+```
+
+A **cascading table list** only holds rows whose `column` equals the current value of
+each parent item (at most 4); while a parent has no value the list is empty. A query list cascades
+by binding the parent items in its statement.
+
+```yaml
+- name: cost_center
+  type: select
+  lov:
+    datasource: primary
+    table: cost_centers
+    value_column: code
+    label_column: name
+    parents: [{ item: department, column: department_code }]
+```
+
+Parents must be items on the same page, a list cannot depend on itself, directly or through other
+lists, and publish checks every parent column against the catalogue. When a parent changes in the
+browser, every dependent list is cleared and loaded again. The list endpoint reads parent values
+from the page state and accepts a changed parent value only for items the viewer may submit; on
+submit a value must be in its list for the parent values submitted with it.
 
 ### Buttons
 
@@ -266,7 +340,8 @@ alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dyna
   actions run on the server on submit. `click` actions run in the browser.
 - **Allowed steps per event** (publish refuses others): `change`/`load`: show, hide, enable,
   disable, set_value, alert; `click`: alert, navigate, submit, refresh; `submit`/`before_save`:
-  set_value. `execute_query` is refused until runtime query sources (#123).
+  set_value. `execute_query` is not supported: a report reads its query again when the page
+  loads, after a filter is applied, or on a `refresh` step.
 - **Targets.** A `change` action and any action with a `condition` target an item; `click` needs a
   target. `set_value`, `enable` and `disable` target items, `refresh` a region, `navigate` a page;
   `alert` and `submit` take none. `alert` needs its message in `value`, `submit` the name of a
@@ -285,14 +360,17 @@ alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dyna
    a number or date, `min > max`, or a pattern that does not compile; format masks that are not
    supported or do not fit the item type; query sources in a 1.0 document, on regions that are
    not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
-   query; unknown bind variables; query builder filters with a missing or superfluous operand;
+   query; unknown bind variables; query lists in a 1.0 document or with other than two columns;
+   list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
+   with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
    name; dynamic actions the runtime cannot run (see above).
 4. **Canonicalise** — typed round trip → canonical JSON → SHA-256. YAML and JSON forms of the same
    application produce the same checksum.
 5. **Catalogue (on publish and rollback)** — every referenced table/view, source column, primary key,
-   `order_by` column, item `source` and table-LOV column is checked against the datasource's live
-   catalogue. Mismatches are `catalog` issues (422) with exact paths, e.g.
+   `order_by` column, item `source`, table-LOV column and list parent column is checked against
+   the datasource's live catalogue, and every query source and query list is described by the
+   datasource (columns and bind types, see query sources above). Mismatches are `catalog` issues (422) with exact paths, e.g.
    `/pages/1/regions[request_header]/items[approval_level]/source`. If a datasource cannot be reached
    the publish is refused with 503 `datasource_unavailable` — an unverified version never goes live.
    Drafts can be saved without a reachable datasource.
@@ -324,7 +402,7 @@ migration: { from: "1.0", to: "1.1" }
 ```
 
 Additive, optional fields can ship in a minor version. Schema **1.1** is such a version: it adds
-query sources, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
-migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources require
+query sources and query lists of values, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
+migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources and query lists require
 `schema_version: "1.1"`. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

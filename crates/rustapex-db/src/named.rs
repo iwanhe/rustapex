@@ -116,6 +116,25 @@ impl NamedQuery {
         sql
     }
 
+    /// SQL text with one positional placeholder per distinct bind name (`$n` is the `n`-th
+    /// of [`names`](Self::names)), the way APEX binds by name: every occurrence of a name
+    /// shares one parameter, so `(:P10_X is null or col = :P10_X)` lets the database infer
+    /// the parameter's type from `col`.
+    #[must_use]
+    pub fn render_by_name(&self, dialect: Dialect) -> String {
+        let mut sql = String::with_capacity(
+            self.parts.iter().map(String::len).sum::<usize>() + 4 * self.slots.len(),
+        );
+        for (part, &slot) in self.parts.iter().zip(&self.slots) {
+            sql.push_str(part);
+            sql.push_str(&dialect.placeholder(slot + 1));
+        }
+        if let Some(last) = self.parts.last() {
+            sql.push_str(last);
+        }
+        sql
+    }
+
     /// Builds a positional request, taking each bind value by (case-insensitive) name.
     /// Every bind variable must have a value; extra values are ignored.
     pub fn bind(
@@ -197,6 +216,19 @@ fn skip_dollar(bytes: &[u8], i: usize) -> Result<usize, DatabaseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_by_name_shares_one_placeholder_per_name() {
+        let q = NamedQuery::parse(
+            "select 1 where (:p10_x is null or a = :P10_X) and b = :P10_Y and ':P10_Z' = c",
+        )
+        .unwrap();
+        assert_eq!(
+            q.render_by_name(Dialect::Postgres),
+            "select 1 where ($1 is null or a = $1) and b = $2 and ':P10_Z' = c"
+        );
+        assert_eq!(q.names(), ["P10_X", "P10_Y"]);
+    }
 
     fn pg(sql: &str) -> (String, Vec<String>) {
         let q = NamedQuery::parse(sql).unwrap();

@@ -789,7 +789,7 @@ fn dynamic_actions_are_checked_against_what_the_runtime_can_run() {
             serde_json::json!({ "id": "a", "event": "change", "target": "amount",
                 "execute": [ { "type": "execute_query", "target": "main" } ] }),
             "/pages/0/actions/0/execute/0/type",
-            "not supported yet",
+            "is not supported",
         ),
         (
             serde_json::json!({ "id": "a", "event": "change", "target": "main",
@@ -883,4 +883,188 @@ fn dynamic_actions_are_checked_against_what_the_runtime_can_run() {
             "missing `{needle}` at {path} in {found:?}"
         );
     }
+}
+
+// ---- Session 15: APP_USER, query lists of values (#124), cascading lists (#122) -------------
+
+#[test]
+fn app_user_is_a_valid_bind_in_sql_and_builder_queries() {
+    validate(&with_query_source(sql_source(
+        "select id from purchase_requests where requested_by = :APP_USER",
+    )))
+    .unwrap();
+    validate(&with_query_source(builder_source(serde_json::json!([
+        { "column": "requested_by", "operator": "equals", "bind": "APP_USER" }
+    ]))))
+    .unwrap();
+    assert!(is_application_bind(":app_user"));
+    assert!(!is_application_bind("P10_APP_USER"));
+}
+
+/// Page 10 with `department` (text), `cost_center` (select with `lov`) and `city`.
+fn with_lov(lov: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": "1.1",
+        "application": { "id": "app_l", "name": "L", "slug": "l", "version": "0.1.0" },
+        "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+        "pages": [ {
+            "id": "edit", "page_number": 10, "name": "Edit", "path": "/",
+            "regions": [ { "id": "main", "type": "region", "items": [
+                { "name": "department", "type": "text" },
+                { "name": "cost_center", "type": "select", "lov": lov }
+            ] } ]
+        } ]
+    })
+}
+
+fn sql_lov(statement: &str) -> serde_json::Value {
+    serde_json::json!({
+        "datasource": "primary",
+        "query": { "type": "sql", "dialect": "postgres", "statement": statement }
+    })
+}
+
+#[test]
+fn query_lov_parses_and_lists_its_item_dependencies() {
+    let v = validate(&with_lov(sql_lov(
+        "select name, code from cost_centers where department = :P10_DEPARTMENT and owner = :APP_USER",
+    )))
+    .unwrap();
+    let page = &v.definition.pages[0];
+    let lov = page.all_items().nth(1).unwrap().lov.as_ref().unwrap();
+    assert!(matches!(lov, model::Lov::Query { .. }));
+    assert_eq!(lov.datasource(), Some("primary"));
+    assert_eq!(lov.depends_on(page), ["department"]);
+}
+
+#[test]
+fn query_lov_rejects_bad_sql_unknown_binds_its_own_item_and_schema_1_0() {
+    for (statement, needle) in [
+        ("delete from cost_centers", "/lov/query/statement"),
+        (
+            "select name, code from t where d = :P10_NOPE",
+            "unknown bind variable",
+        ),
+        (
+            "select name, code from t where code = :P10_COST_CENTER",
+            "cannot depend on its own item",
+        ),
+    ] {
+        let found = issues(&with_lov(sql_lov(statement)));
+        assert!(
+            has_issue(&found, IssueKind::Semantic, needle),
+            "{statement}: {found:?}"
+        );
+    }
+    let mut doc = with_lov(sql_lov("select name, code from cost_centers"));
+    doc["schema_version"] = "1.0".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "need `schema_version: \"1.1\"`"
+    ));
+    let mut doc = with_lov(sql_lov("select name, code from cost_centers"));
+    doc["pages"][0]["regions"][0]["items"][1]["lov"]["datasource"] = "other".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "unknown datasource `other`"
+    ));
+}
+
+#[test]
+fn builder_lov_selects_exactly_two_columns() {
+    let lov = |select: serde_json::Value| {
+        serde_json::json!({
+            "datasource": "primary",
+            "query": { "type": "query_builder", "source": { "table": "cost_centers" }, "select": select }
+        })
+    };
+    validate(&with_lov(lov(serde_json::json!(["name", "code"])))).unwrap();
+    for select in [
+        serde_json::json!(["name"]),
+        serde_json::json!(["name", "code", "x"]),
+    ] {
+        let found = issues(&with_lov(lov(select.clone())));
+        assert!(
+            has_issue(&found, IssueKind::Semantic, "exactly two columns"),
+            "{select}: {found:?}"
+        );
+    }
+}
+
+fn table_lov(parents: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "datasource": "primary", "table": "cost_centers",
+        "value_column": "code", "label_column": "name", "parents": parents
+    })
+}
+
+#[test]
+fn cascading_table_lov_parents_must_be_other_items_on_the_page() {
+    let v = validate(&with_lov(table_lov(serde_json::json!([
+        { "item": "department", "column": "department_code" }
+    ]))))
+    .unwrap();
+    let page = &v.definition.pages[0];
+    assert_eq!(
+        page.all_items()
+            .nth(1)
+            .unwrap()
+            .lov
+            .as_ref()
+            .unwrap()
+            .depends_on(page),
+        ["department"]
+    );
+    for (parents, needle) in [
+        (
+            serde_json::json!([{ "item": "nope", "column": "x" }]),
+            "unknown item `nope`",
+        ),
+        (
+            serde_json::json!([{ "item": "cost_center", "column": "x" }]),
+            "cannot depend on its own item",
+        ),
+        (
+            serde_json::json!([{ "item": "department", "column": "a" }, { "item": "department", "column": "b" }]),
+            "listed twice",
+        ),
+    ] {
+        let found = issues(&with_lov(table_lov(parents.clone())));
+        assert!(
+            has_issue(&found, IssueKind::Semantic, needle),
+            "{parents}: {found:?}"
+        );
+    }
+    // Unknown keys in a parent are schema errors.
+    let found = issues(&with_lov(table_lov(serde_json::json!([
+        { "item": "department", "column": "x", "where": "1=1" }
+    ]))));
+    assert!(
+        found.iter().any(|i| i.kind == IssueKind::Schema),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn lists_of_values_that_depend_on_each_other_in_a_circle_are_rejected() {
+    let mut doc = with_lov(table_lov(serde_json::json!([
+        { "item": "department", "column": "department_code" }
+    ])));
+    // department's list depends on cost_center (through a bind) → circle.
+    doc["pages"][0]["regions"][0]["items"][0] = serde_json::json!({
+        "name": "department", "type": "select",
+        "lov": sql_lov("select name, code from departments where code in (select department_code from cost_centers where code = :P10_COST_CENTER)")
+    });
+    let found = issues(&doc);
+    let circles: Vec<&Issue> = found
+        .iter()
+        .filter(|i| i.message.contains("in a circle"))
+        .collect();
+    assert_eq!(circles.len(), 1, "{found:?}");
+    assert!(
+        circles[0].path.ends_with("/items[cost_center]/lov"),
+        "{found:?}"
+    );
 }

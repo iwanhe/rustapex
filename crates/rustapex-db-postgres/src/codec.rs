@@ -66,6 +66,33 @@ pub(crate) fn value_type(db_type: &str) -> Option<ValueType> {
     })
 }
 
+/// The catalogue spelling (`information_schema.columns.data_type`) of a prepared statement's
+/// column or parameter type, so callers coerce values the same way as for table columns.
+pub(crate) fn catalog_type(info: &PgTypeInfo) -> String {
+    let name = info.name();
+    match name {
+        "INT2" => "smallint",
+        "INT4" => "integer",
+        "INT8" => "bigint",
+        "NUMERIC" => "numeric",
+        "FLOAT4" => "real",
+        "FLOAT8" => "double precision",
+        "BOOL" => "boolean",
+        "DATE" => "date",
+        "TIMESTAMP" => "timestamp without time zone",
+        "TIMESTAMPTZ" => "timestamp with time zone",
+        "UUID" => "uuid",
+        "JSON" => "json",
+        "JSONB" => "jsonb",
+        "TEXT" => "text",
+        "VARCHAR" => "character varying",
+        "BPCHAR" | "CHAR" => "character",
+        "NAME" => "name",
+        other => return other.to_ascii_lowercase(),
+    }
+    .to_owned()
+}
+
 pub(crate) fn result_column(column: &PgColumn) -> ResultColumn {
     let db_type = column.type_info().name().to_owned();
     ResultColumn {
