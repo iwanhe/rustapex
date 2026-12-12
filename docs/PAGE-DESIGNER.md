@@ -111,15 +111,15 @@ changed (with the changed properties) or removed, then the YAML text diff.
 
 | ID | Requirement | Priority |
 |---|---|---|
-| UI-001 | Component palette | P0 |
-| UI-002 | Canvas | P0 |
-| UI-003 | Drag/drop | P0 |
-| UI-004 | Property inspector | P0 |
-| UI-005 | Component tree | P0 |
-| UI-006 | Preview | P0 |
-| UI-007 | Save metadata | P0 |
+| UI-001 | Component palette | P0 ✅ |
+| UI-002 | Canvas | P0 ✅ |
+| UI-003 | Drag/drop | P0 ✅ |
+| UI-004 | Property inspector | P0 ✅ |
+| UI-005 | Component tree | P0 ✅ |
+| UI-006 | Preview | P0 ✅ |
+| UI-007 | Save metadata | P0 ✅ |
 | UI-008 | Undo/redo | P1 ✅ |
-| UI-009 | Responsive preview | P1 |
+| UI-009 | Responsive preview | P1 ✅ |
 | UI-010 | Keyboard shortcuts | P1 ✅ |
 | UI-011 | AI component generation | P2 |
 

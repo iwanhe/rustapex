@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-12 — Visual Builder MVP (Phase 2)
+
 ### Added
 
 - Builder: create an application (name, slug, id, theme, time zone, locale, sign-in) as draft r1
@@ -63,6 +65,10 @@ All notable changes to this project are documented here. The format follows
 - Playwright spec `08-generator-undo-diff`: generate pages from `purchase_requests` in a new
   application, undo and redo an edit, diff r1 against r2, publish and create a record through the
   generated form.
+
+### Changed
+
+- Workspace and web package version 0.3.0.
 
 ## [0.2.0] — 2026-12-11 — Runtime MVP (Phase 1)
 
@@ -264,5 +270,6 @@ All notable changes to this project are documented here. The format follows
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
 
-[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.2.0

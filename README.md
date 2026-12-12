@@ -7,10 +7,12 @@ RustAPEX is a low-code / high-productivity platform inspired by Oracle APEX, red
 modern, open, database-agnostic and AI-ready architecture. Applications are **versioned,
 schema-validated metadata**; a single Rust runtime serves any number of them.
 
-> **Status: `0.2.0` — Runtime MVP (Phase 1).** Sign-in, roles, forms and reports with real
-> PostgreSQL data, validation, table LOVs, CRUD with audit and a runtime metadata cache work end to
-> end; the Purchase Request reference application runs from metadata alone. The visual Builder is
-> next ([Phase 2](ROADMAP.md)). Not for production use yet.
+> **Status: `0.3.0` — Visual Builder MVP (Phase 2).** Applications are built in the browser:
+> create an application, manage pages and the menu, design pages with a palette, canvas, component
+> tree and property inspector, drag and drop, preview, undo/redo, generate CRUD pages from a table,
+> compare revisions, publish and roll back. They run on the Phase 1 runtime with sign-in, roles,
+> real PostgreSQL data, validation, LOVs and audit. Workflow, dynamic actions and the REST API are
+> next ([Phase 3](ROADMAP.md)). Not for production use yet.
 
 ## What works today
 
@@ -21,7 +23,7 @@ schema-validated metadata**; a single Rust runtime serves any number of them.
 | Draft → publish → rollback lifecycle, idempotent import, YAML/JSON export | `rustapex app …`, `/api/v1/applications` |
 | Runtime API serving only published metadata, with server-side authorization filtering | `/api/v1/runtime` |
 | Next.js runtime UI rendering pages from metadata via an allowlisted component registry | `apps/web` → `/apps/{slug}` |
-| Read-only Builder dashboard (applications, version history), behind sign-in | `apps/web` → `/builder` |
+| Builder: applications, pages and menu, Page Designer (palette, canvas, tree, inspector, drag and drop, preview, undo/redo), CRUD generator, revision diff, publish and rollback, behind sign-in | `apps/web` → `/builder`, `rustapex app generate`, [`docs/PAGE-DESIGNER.md`](docs/PAGE-DESIGNER.md) |
 | Users, sessions, CSRF, rate limits; platform and application roles; personal API tokens | `rustapex user …`, `rustapex token …`, [`docs/SECURITY.md`](docs/SECURITY.md) |
 | Purchase Request reference application: report, form, table LOV, validation, roles, audit | [`examples/purchase-request`](examples/purchase-request/README.md) |
 | `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test and Playwright browser tests | [`deploy/`](deploy), [`.github/workflows`](.github/workflows), [`tests/e2e`](tests/e2e) |
