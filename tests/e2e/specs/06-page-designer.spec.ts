@@ -60,6 +60,8 @@ test("a developer adds, moves and removes a text item in the Page Designer", asy
 
   // Remove the added item again.
   await tree.getByRole("link", { name: new RegExp(`^Text ${qualified} `) }).click();
+  // Wait for the selection to move: until then "Remove…" still belongs to Amount (IDR).
+  await expect(tree.getByRole("link", { name: new RegExp(`^Text ${qualified} `) })).toHaveAttribute("aria-current", "true");
   await page.getByText("Remove…").click();
   await page.getByRole("button", { name: "Remove Text" }).click();
   await expect(notice(page, "“Text” removed.")).toBeVisible();
