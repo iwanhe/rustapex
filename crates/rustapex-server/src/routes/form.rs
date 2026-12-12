@@ -39,6 +39,7 @@ use rustapex_data::validate::{RuleSet, invalid_value_message, item_label, not_in
 use rustapex_data::{DataError, FormAccess, Record};
 use rustapex_db::DatabaseAdapter;
 use rustapex_metadata::ApplicationDefinition;
+use rustapex_metadata::actions::{self, Effects, Phase};
 use rustapex_metadata::mask::FormatMask;
 use rustapex_metadata::model::{
     Button, ButtonAction, Item, ItemType, Lov, Page, Region, RegionType,
@@ -245,6 +246,7 @@ async fn submit(
         .map(|(i, _)| *i)
         .filter(|i| has_list(i))
         .collect();
+    let submitted_items = submitted.clone();
     for (item, raw) in submitted {
         match normalize(item, raw, locale) {
             Ok(v) => {
@@ -253,7 +255,14 @@ async fn submit(
             Err(reason) => errors.invalid(item, &reason),
         }
     }
-    let rules = RuleSet::for_page(page, |i| items.visible(&i.name));
+    // Dynamic actions (ADR-0021): what the browser showed for these values decides which
+    // items could be sent; then the submit-time actions set their values.
+    let shown = actions::evaluate(page, &mut values.clone(), Phase::Display);
+    check_dynamic(page, &submitted_items, &shown)?;
+    let effects = actions::evaluate(page, &mut values, Phase::Submit);
+    let rules = RuleSet::for_page(page, |i| {
+        items.visible(&i.name) && !effects.hidden_by_action(page, i)
+    });
     for e in rules.validate(&values, locale) {
         errors.push(&e.item, e.validation, e.message);
     }
@@ -395,12 +404,30 @@ pub(super) fn page_items<'a>(page: &'a Page, viewer: &Viewer) -> PageItems<'a> {
     PageItems { items }
 }
 
-/// Whether the viewer may send a value for this item.
-fn editable(item: &Item, visible: bool) -> bool {
+/// Whether the viewer may ever send a value for this item: authorized, not read-only, not a
+/// hidden or display-only item, and shown — by the metadata or, for an item the metadata hides,
+/// by a dynamic action that may reveal it (`revealable`). Whether it is shown and enabled *now*
+/// is checked after the actions ran ([`check_dynamic`]).
+fn editable(item: &Item, visible: bool, revealable: &HashSet<&str>) -> bool {
     visible
-        && item.hidden != Some(true)
+        && (item.hidden != Some(true) || revealable.contains(item.name.as_str()))
         && item.read_only != Some(true)
         && !matches!(item.kind, ItemType::Hidden | ItemType::DisplayOnly)
+}
+
+/// A submitted item must be shown and enabled under the page's dynamic actions, evaluated on
+/// the submitted values exactly as the browser does (ADR-0021); otherwise the browser could not
+/// have sent it, so it is tampering (403).
+fn check_dynamic(page: &Page, submitted: &[(&Item, Json)], effects: &Effects) -> ApiResult<()> {
+    for (item, _) in submitted {
+        if !effects.item_shown(page, item) || !effects.item_enabled(&item.name) {
+            return Err(ApiError::Forbidden(format!(
+                "item `{}` cannot be changed on this page",
+                page.qualified_item_name(&item.name)
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Maps submitted qualified names (`P10_AMOUNT`) to items, refusing unknown items (400) and
@@ -414,6 +441,7 @@ fn bind_items<'a>(
         .iter()
         .map(|(i, v)| (page.qualified_item_name(&i.name), (*i, *v)))
         .collect();
+    let revealable = actions::revealable_items(page);
     submitted
         .iter()
         .map(|(name, value)| {
@@ -421,7 +449,7 @@ fn bind_items<'a>(
                 .get(name)
                 .copied()
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown item `{name}`")))?;
-            if !editable(item, visible) {
+            if !editable(item, visible, &revealable) {
                 return Err(ApiError::Forbidden(format!(
                     "item `{name}` cannot be changed on this page"
                 )));

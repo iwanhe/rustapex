@@ -11,6 +11,7 @@
 //! Only a fully valid document produces a typed [`ApplicationDefinition`] together with a
 //! canonical JSON form and its SHA-256 checksum, which the platform stores per version.
 
+pub mod actions;
 pub mod generate;
 pub mod mask;
 pub mod model;
