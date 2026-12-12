@@ -553,9 +553,10 @@ impl Checker<'_> {
 fn event_allows(event: ActionEvent, step: ActionStepType) -> bool {
     use ActionStepType as S;
     match event {
+        // `refresh` reloads the page's data and so the form: only a click may ask for that.
         ActionEvent::Change | ActionEvent::Load => matches!(
             step,
-            S::Show | S::Hide | S::Enable | S::Disable | S::SetValue | S::Alert | S::Refresh
+            S::Show | S::Hide | S::Enable | S::Disable | S::SetValue | S::Alert
         ),
         ActionEvent::Click => matches!(step, S::Alert | S::Navigate | S::Submit | S::Refresh),
         ActionEvent::Submit | ActionEvent::BeforeSave => step == S::SetValue,
@@ -565,7 +566,7 @@ fn event_allows(event: ActionEvent, step: ActionStepType) -> bool {
 fn allowed_steps(event: ActionEvent) -> &'static str {
     match event {
         ActionEvent::Change | ActionEvent::Load => {
-            "show, hide, enable, disable, set_value, alert, refresh"
+            "show, hide, enable, disable, set_value, alert"
         }
         ActionEvent::Click => "alert, navigate, submit, refresh",
         ActionEvent::Submit | ActionEvent::BeforeSave => "set_value",

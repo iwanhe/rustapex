@@ -247,17 +247,24 @@ async fn submit(
         .filter(|i| has_list(i))
         .collect();
     let submitted_items = submitted.clone();
+    // What the browser evaluated its actions on: like it, take text that does not parse as is.
+    let mut as_sent = BTreeMap::new();
     for (item, raw) in submitted {
-        match normalize(item, raw, locale) {
+        match normalize(item, raw.clone(), locale) {
             Ok(v) => {
                 values.insert(item.name.clone(), v);
             }
-            Err(reason) => errors.invalid(item, &reason),
+            Err(reason) => {
+                errors.invalid(item, &reason);
+                as_sent.insert(item.name.clone(), raw);
+            }
         }
     }
     // Dynamic actions (ADR-0021): what the browser showed for these values decides which
     // items could be sent; then the submit-time actions set their values.
-    let shown = actions::evaluate(page, &mut values.clone(), Phase::Display);
+    let mut seen = values.clone();
+    seen.extend(as_sent);
+    let shown = actions::evaluate(page, &mut seen, Phase::Display);
     check_dynamic(page, &submitted_items, &shown)?;
     let effects = actions::evaluate(page, &mut values, Phase::Submit);
     let rules = RuleSet::for_page(page, |i| {

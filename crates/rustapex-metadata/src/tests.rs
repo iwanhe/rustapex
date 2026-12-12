@@ -758,11 +758,11 @@ fn dynamic_actions_that_the_runtime_runs_validate() {
           "condition": { "operator": "greater_than", "value": 100 },
           "execute": [ { "type": "show", "target": "level" }, { "type": "hide", "target": "main" },
                        { "type": "set_value", "target": "level", "value": "HIGH" },
-                       { "type": "enable", "target": "amount" }, { "type": "alert", "value": "High." },
-                       { "type": "refresh", "target": "main" } ] },
+                       { "type": "enable", "target": "amount" }, { "type": "alert", "value": "High." } ] },
         { "id": "start", "event": "load", "execute": [ { "type": "disable", "target": "level" } ] },
         { "id": "go", "event": "click", "target": "main",
-          "execute": [ { "type": "navigate", "target": "home" }, { "type": "submit", "value": "SAVE" } ] },
+          "execute": [ { "type": "navigate", "target": "home" }, { "type": "submit", "value": "SAVE" },
+                       { "type": "refresh", "target": "main" } ] },
         { "id": "stamp", "event": "before_save", "target": "amount",
           "condition": { "operator": "is_not_null" },
           "execute": [ { "type": "set_value", "target": "level", "value": null } ] }
@@ -839,6 +839,12 @@ fn dynamic_actions_are_checked_against_what_the_runtime_can_run() {
         ),
         (
             serde_json::json!({ "id": "a", "event": "change", "target": "amount",
+                "execute": [ { "type": "refresh", "target": "main" } ] }),
+            "/pages/0/actions/0/execute/0/type",
+            "cannot run `refresh`",
+        ),
+        (
+            serde_json::json!({ "id": "a", "event": "click", "target": "amount",
                 "execute": [ { "type": "refresh", "target": "amount" } ] }),
             "/pages/0/actions/0/execute/0/target",
             "targets a region",
