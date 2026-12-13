@@ -150,3 +150,17 @@ export type SubmitOutcome =
       redirect: string | null;
     }
   | { ok: false; errors: ItemError[]; message: string };
+
+/** A workflow of the record open on a form page (E09-004). */
+export interface PageWorkflow {
+  id: string;
+  name: string;
+  status: WorkflowOutcome["instance"]["status"] | null;
+  current_step: string | null;
+  current_step_name: string | null;
+  submitted_by: string | null;
+  can_submit: boolean;
+  can_cancel: boolean;
+}
+
+export type WorkflowAction = "submit" | "cancel";

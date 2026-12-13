@@ -42,7 +42,10 @@ state, so one transaction cannot span both.
    column assignees and route condition columns (`catalog` issues, ADR-0014).
 9. **Library first.** `rustapex-workflow` exposes `WorkflowEngine::{submit, decide, cancel,
    instance, latest, tasks, events}`; the server owns one and resolves subjects through its
-   datasource registry. HTTP endpoints, the inbox and audit entries come with E09-003/E09-004.
+   datasource registry. HTTP endpoints and the inbox came with E09-003. Since E09-004 every applied transition also writes
+   an `audit_logs` row (`workflow_submit|approve|reject|return|cancel`, object `workflow_instance`)
+   inside the same transaction, carrying the actor, comment, from/to step, new status, IP and
+   request ID; idempotent replays write nothing.
 
 ## Consequences
 

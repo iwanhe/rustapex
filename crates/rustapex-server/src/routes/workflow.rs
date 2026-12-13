@@ -4,8 +4,17 @@
 //! ```text
 //! GET  /api/v1/runtime/apps/{slug}/inbox                            open tasks for the viewer
 //! POST /api/v1/runtime/apps/{slug}/tasks/{task}/decision            {decision, comment?}
-//! POST /api/v1/runtime/apps/{slug}/workflows/{workflow}/submit      {key}
+//! POST /api/v1/runtime/apps/{slug}/workflows/{workflow}/submit      {key, comment?}
+//! POST /api/v1/runtime/apps/{slug}/workflows/{workflow}/cancel      {key, comment?}
+//! GET  /api/v1/runtime/apps/{slug}/page/workflow?path=/x            workflows of the page's record
+//! POST /api/v1/runtime/apps/{slug}/page/workflow                    {path, workflow, action, comment?}
 //! ```
+//!
+//! The `page/workflow` pair (E09-004) acts on the record the viewer opened on a form page: the
+//! key comes from the server-side page state (ADR-0013), never from the request, and the
+//! viewer must be allowed to open the page and its form region. Every action that changes
+//! state is written to `audit_logs` with the actor, the comment, the client IP and the request
+//! id (`workflow_submit`, `workflow_approve`, …), in the transition's transaction.
 //!
 //! All three need a signed-in viewer (anonymous: 401) and an application with workflows (404
 //! otherwise). The viewer's application roles are read fresh for every request (RBAC); the
@@ -14,18 +23,24 @@
 //! application is not found (404). POSTs carry the session's CSRF token like every
 //! state-changing request (ADR-0011).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use rustapex_metadata::ApplicationDefinition;
-use rustapex_workflow::{Actor, InboxItem, Outcome, TaskDecision, WorkflowError};
+use rustapex_metadata::model::{Page, Workflow};
+use rustapex_workflow::{
+    Actor, InboxItem, Instance, InstanceStatus, Outcome, TaskDecision, WorkflowError,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::runtime::{Viewer, load};
+use super::form::{form_region, state_key};
+use super::runtime::{Viewer, load, open_page, region_visible};
 use crate::error::{ApiError, ApiResult};
+use crate::page_state;
+use crate::security::RequestContext;
 use crate::state::AppState;
 
 pub(super) fn router() -> Router<AppState> {
@@ -33,16 +48,27 @@ pub(super) fn router() -> Router<AppState> {
         .route("/apps/{slug}/inbox", get(inbox))
         .route("/apps/{slug}/tasks/{task}/decision", post(decide))
         .route("/apps/{slug}/workflows/{workflow}/submit", post(submit))
+        .route("/apps/{slug}/workflows/{workflow}/cancel", post(cancel))
+        .route(
+            "/apps/{slug}/page/workflow",
+            get(page_workflows).post(page_action),
+        )
 }
 
-/// The signed-in viewer as a workflow actor; anonymous viewers are asked to sign in.
-fn actor(viewer: &Viewer) -> ApiResult<Actor> {
+type Context = Option<Extension<RequestContext>>;
+
+/// The signed-in viewer as a workflow actor (with the request's IP and id for the audit);
+/// anonymous viewers are asked to sign in.
+fn actor(viewer: &Viewer, context: Context) -> ApiResult<Actor> {
     let identity = viewer.identity.as_ref().ok_or_else(|| {
         ApiError::AuthenticationRequired("sign in to see and act on your tasks".to_owned())
     })?;
+    let ctx = context.map(|Extension(c)| c).unwrap_or_default();
     Ok(Actor {
         username: identity.username.clone(),
         roles: viewer.roles.iter().cloned().collect(),
+        ip: ctx.ip.map(|ip| ip.to_string()),
+        request_id: ctx.request_id,
     })
 }
 
@@ -145,12 +171,13 @@ fn outcome_body(def: &ApplicationDefinition, o: &Outcome) -> Value {
 async fn inbox(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    context: Context,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer)?;
+    let actor = actor(&viewer, context)?;
     let items = state
         .workflows()
         .inbox(app.application_id, &actor)
@@ -170,13 +197,14 @@ struct DecisionBody {
 async fn decide(
     State(state): State<AppState>,
     Path((slug, task_id)): Path<(String, String)>,
+    context: Context,
     headers: HeaderMap,
     Json(body): Json<DecisionBody>,
 ) -> ApiResult<Json<Value>> {
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer)?;
+    let actor = actor(&viewer, context)?;
     let decision = match body.decision.as_str() {
         "approve" => TaskDecision::Approve,
         "reject" => TaskDecision::Reject,
@@ -208,24 +236,256 @@ async fn decide(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SubmitBody {
+struct RecordBody {
     key: String,
+    comment: Option<String>,
 }
 
 async fn submit(
     State(state): State<AppState>,
     Path((slug, workflow_id)): Path<(String, String)>,
+    context: Context,
     headers: HeaderMap,
-    Json(body): Json<SubmitBody>,
+    Json(body): Json<RecordBody>,
 ) -> ApiResult<Json<Value>> {
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer)?;
+    let actor = actor(&viewer, context)?;
     let outcome = state
         .workflows()
-        .submit(app.application_id, &workflow_id, &body.key, &actor)
+        .submit(
+            app.application_id,
+            &workflow_id,
+            &body.key,
+            &actor,
+            body.comment.as_deref(),
+        )
         .await
         .map_err(workflow_error)?;
+    Ok(Json(outcome_body(def, &outcome)))
+}
+
+async fn cancel(
+    State(state): State<AppState>,
+    Path((slug, workflow_id)): Path<(String, String)>,
+    context: Context,
+    headers: HeaderMap,
+    Json(body): Json<RecordBody>,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    let def = &app.record.definition;
+    require_workflows(def, &slug)?;
+    let actor = actor(&viewer, context)?;
+    let outcome = cancel_record(
+        &state,
+        app.application_id,
+        &workflow_id,
+        &body.key,
+        &actor,
+        body.comment.as_deref(),
+    )
+    .await?;
+    Ok(Json(outcome_body(def, &outcome)))
+}
+
+/// Cancels the running instance of a workflow for one record.
+async fn cancel_record(
+    state: &AppState,
+    application_id: uuid::Uuid,
+    workflow_id: &str,
+    key: &str,
+    actor: &Actor,
+    comment: Option<&str>,
+) -> ApiResult<Outcome> {
+    let latest = state
+        .workflows()
+        .latest(application_id, workflow_id, key)
+        .await
+        .map_err(workflow_error)?
+        .ok_or_else(|| ApiError::Conflict("this record is not in approval".to_owned()))?;
+    // A cancel already done by this user is replayed by the engine; anything else that is
+    // not running cannot be cancelled.
+    if latest.status != InstanceStatus::Running && latest.status != InstanceStatus::Cancelled {
+        return Err(ApiError::Conflict(format!(
+            "this record is already {}",
+            latest.status.as_str()
+        )));
+    }
+    state
+        .workflows()
+        .cancel(latest.id, actor, comment)
+        .await
+        .map_err(workflow_error)
+}
+
+// --- the workflows of a form page's record (E09-004) ------------------------------------
+
+/// Workflows whose subject is the table of the page's form region.
+fn page_workflows_of<'d>(def: &'d ApplicationDefinition, page: &Page) -> Vec<&'d Workflow> {
+    let Some(source) = form_region(page).and_then(|r| r.table_source()) else {
+        return Vec::new();
+    };
+    def.workflows
+        .iter()
+        .filter(|w| {
+            w.subject.datasource == source.datasource
+                && w.subject.table == source.table
+                && w.subject.schema == source.schema
+        })
+        .collect()
+}
+
+/// The page, its workflows and the record the viewer has open on it.
+struct PageRecord<'d> {
+    page: &'d Page,
+    workflows: Vec<&'d Workflow>,
+    key: Option<String>,
+}
+
+async fn page_record<'d>(
+    state: &AppState,
+    def: &'d ApplicationDefinition,
+    viewer: &Viewer,
+    path: &str,
+) -> ApiResult<PageRecord<'d>> {
+    let identity = viewer.identity.as_ref().ok_or_else(|| {
+        ApiError::AuthenticationRequired("sign in to use the workflow of this page".to_owned())
+    })?;
+    let page = open_page(def, Some(path), viewer)?;
+    let workflows = page_workflows_of(def, page);
+    if let Some(region) = form_region(page)
+        && !region_visible(page, &region.id, viewer)
+    {
+        return Err(viewer.denied("region"));
+    }
+    let key = page_state::load(state.pool(), state_key(identity, page))
+        .await?
+        .and_then(|s| s.record_key);
+    Ok(PageRecord {
+        page,
+        workflows,
+        key,
+    })
+}
+
+fn may_start(wf: &Workflow, actor: &Actor) -> bool {
+    wf.start.roles.is_empty() || wf.start.roles.iter().any(|r| actor.has_role(r))
+}
+
+fn record_status(
+    def: &ApplicationDefinition,
+    wf: &Workflow,
+    latest: Option<&Instance>,
+    key: Option<&str>,
+    actor: &Actor,
+) -> Value {
+    let status = latest.map(|i| i.status);
+    let resubmittable = matches!(
+        status,
+        None | Some(InstanceStatus::Returned | InstanceStatus::Cancelled)
+    );
+    json!({
+        "id": wf.id,
+        "name": wf.name,
+        "status": status,
+        "current_step": latest.map(|i| i.current_step.clone()),
+        "current_step_name": latest.map(|i| step_name(def, &wf.id, &i.current_step)),
+        "submitted_by": latest.map(|i| i.started_by.clone()),
+        "can_submit": key.is_some() && resubmittable && may_start(wf, actor),
+        "can_cancel": latest.is_some_and(|i| {
+            i.status == InstanceStatus::Running && i.started_by == actor.username
+        }),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct PageQuery {
+    path: String,
+}
+
+async fn page_workflows(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<PageQuery>,
+    context: Context,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    let def = &app.record.definition;
+    let actor = actor(&viewer, context)?;
+    let record = page_record(&state, def, &viewer, &q.path).await?;
+    let mut workflows = Vec::new();
+    for wf in &record.workflows {
+        let latest = match &record.key {
+            Some(key) => state
+                .workflows()
+                .latest(app.application_id, &wf.id, key)
+                .await
+                .map_err(workflow_error)?,
+            None => None,
+        };
+        workflows.push(record_status(
+            def,
+            wf,
+            latest.as_ref(),
+            record.key.as_deref(),
+            &actor,
+        ));
+    }
+    Ok(Json(json!({
+        "page": record.page.id,
+        "key": record.key,
+        "workflows": workflows,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageActionBody {
+    path: String,
+    workflow: String,
+    action: String,
+    comment: Option<String>,
+}
+
+async fn page_action(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    context: Context,
+    headers: HeaderMap,
+    Json(body): Json<PageActionBody>,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    let def = &app.record.definition;
+    let actor = actor(&viewer, context)?;
+    let record = page_record(&state, def, &viewer, &body.path).await?;
+    let wf = record
+        .workflows
+        .iter()
+        .find(|w| w.id == body.workflow)
+        .ok_or_else(|| {
+            ApiError::NotFound(format!(
+                "workflow `{}` does not apply to this page",
+                body.workflow
+            ))
+        })?;
+    let key = record.key.as_deref().ok_or_else(|| {
+        ApiError::BadRequest("save the record before submitting it for approval".to_owned())
+    })?;
+    let comment = body.comment.as_deref();
+    let outcome = match body.action.as_str() {
+        "submit" => state
+            .workflows()
+            .submit(app.application_id, &wf.id, key, &actor, comment)
+            .await
+            .map_err(workflow_error)?,
+        "cancel" => cancel_record(&state, app.application_id, &wf.id, key, &actor, comment).await?,
+        other => {
+            return Err(ApiError::BadRequest(format!(
+                "unknown action `{other}`; use submit or cancel"
+            )));
+        }
+    };
     Ok(Json(outcome_body(def, &outcome)))
 }

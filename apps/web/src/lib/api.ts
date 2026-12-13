@@ -11,12 +11,14 @@ import type {
   InboxTask,
   ItemError,
   LovPage,
+  PageWorkflow,
   PageState,
   ReportRows,
   RuntimePageEntry,
   SubmitOutcome,
   TaskDecision,
   VersionInfo,
+  WorkflowAction,
   WorkflowOutcome,
 } from "./types";
 
@@ -413,6 +415,31 @@ export async function decideTask(
     method: "POST",
     session: true,
     body: { decision, comment },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+}
+
+/** The workflows of the record the viewer has open on a form page (E09-004). */
+export async function getPageWorkflows(
+  slug: string,
+  path: string,
+): Promise<{ key: string | null; workflows: PageWorkflow[] }> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/page/workflow?path=${enc(path)}`, { session: true });
+}
+
+/**
+ * Submits the open record for approval or cancels its request. The record is the one the
+ * server keeps in the page state; the browser never sends its key.
+ */
+export async function pageWorkflowAction(
+  slug: string,
+  csrfToken: string,
+  body: { path: string; workflow: string; action: WorkflowAction; comment: string | null },
+): Promise<WorkflowOutcome> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/page/workflow`, {
+    method: "POST",
+    session: true,
+    body,
     extraHeaders: { "x-csrf-token": csrfToken },
   });
 }

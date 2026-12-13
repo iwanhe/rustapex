@@ -659,7 +659,7 @@ impl<'a> Errors<'a> {
 // --- page structure -------------------------------------------------------------------
 
 /// The page's form region with a table source (publish allows at most one).
-fn form_region(page: &Page) -> Option<&Region> {
+pub(super) fn form_region(page: &Page) -> Option<&Region> {
     page.all_regions()
         .find(|r| r.kind == RegionType::Form && r.table_source().is_some())
 }
@@ -677,7 +677,7 @@ fn locale(def: &ApplicationDefinition) -> Option<&str> {
         .and_then(|s| s.locale.as_deref())
 }
 
-fn state_key<'a>(id: &super::runtime::Identity, page: &'a Page) -> StateKey<'a> {
+pub(super) fn state_key<'a>(id: &super::runtime::Identity, page: &'a Page) -> StateKey<'a> {
     StateKey {
         session_id: id.session_id,
         application_id: id.application_id,

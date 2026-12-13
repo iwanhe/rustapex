@@ -13,6 +13,11 @@
 //! - repeating the same action (a double click, a retried request) by the same user is
 //!   **idempotent**: it returns the current state marked `replayed` instead of failing.
 //!
+//! Every transition that changes state also writes an `audit_logs` entry (E09-004) in the same
+//! transaction — `workflow_submit`, `workflow_approve`, `workflow_reject`, `workflow_return`,
+//! `workflow_cancel` — with the actor, the comment, the steps, the client IP and the request
+//! id. A replayed action writes nothing.
+//!
 //! The subject row lives in an application datasource, usually another database. The engine
 //! reads it on submit (the instance keeps it as `payload`; conditions and column assignees read
 //! that snapshot) and writes the step's `status` to its `status_column` inside the platform
@@ -32,11 +37,16 @@ pub use subject::SubjectAccess;
 /// Longest comment accepted with an action.
 pub const MAX_COMMENT_CHARS: usize = 4000;
 
-/// Who acts: a signed-in user and their roles in the application.
+/// Who acts: a signed-in user, their roles in the application and, for the audit trail,
+/// where the request came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
     pub username: String,
     pub roles: Vec<String>,
+    /// Client IP address (audit).
+    pub ip: Option<String>,
+    /// Request / correlation id (audit).
+    pub request_id: Option<String>,
 }
 
 impl Actor {
@@ -45,7 +55,17 @@ impl Actor {
         Self {
             username: username.into(),
             roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+            ip: None,
+            request_id: None,
         }
+    }
+
+    /// Records where the request came from in the audit entries of this actor's actions.
+    #[must_use]
+    pub fn with_request(mut self, ip: Option<String>, request_id: Option<String>) -> Self {
+        self.ip = ip;
+        self.request_id = request_id;
+        self
     }
 
     #[must_use]

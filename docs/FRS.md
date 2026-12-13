@@ -153,8 +153,11 @@ submitted row; status column kept in step; definitions pinned per instance; subj
 against the catalogue on publish; [ADR-0024](adr/0024-workflow-engine.md)); task assignment and
 inbox ✅ (E09-003: tasks assigned by role, named users or a user-name column of the record; runtime
 `/apps/{slug}/inbox` lists only the viewer's open tasks with the record as submitted and approve,
-reject and return; deciding someone else's task is refused with 403; submit endpoint); cancel and
-per-action audit (E09-004), history view, delegation and SLA ☐.
+reject and return; deciding someone else's task is refused with 403; submit endpoint); actions and
+audit ✅ (E09-004: submit and cancel from the record's form page with a comment, approve, reject and
+return from the inbox; every transition writes an `audit_logs` entry `workflow_<action>` with the
+actor, comment, steps, new status, IP and request ID in the same transaction; replays and refused
+actions write none); history view, delegation and SLA ☐.
 
 ## 10. REST APIs (FR-API)
 
@@ -166,7 +169,9 @@ versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐
 Must record: login, logout, application access, create, update, delete, approval, security events,
 deployment, metadata modification. Data: user, timestamp, application, page, action, entity, record
 ID, old values, new values, IP address, correlation ID. **Status:** metadata modification,
-publish, rollback and archive audited with actor, IP and request ID in an append-only table ✅.
+publish, rollback and archive audited with actor, IP and request ID in an append-only table ✅;
+workflow submit, approve, reject, return and cancel audited with actor, comment and record key ✅
+(E09-004).
 
 ## Non-functional requirements
 

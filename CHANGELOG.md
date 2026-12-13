@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Approve, reject, return and cancel actions with audit (E09-004, #45): every workflow transition
+  writes an `audit_logs` entry `workflow_submit` / `workflow_approve` / `workflow_reject` /
+  `workflow_return` / `workflow_cancel` with the actor, comment, from and to step, new status, IP
+  address and request ID, in the transition's transaction; replays and refused actions write none.
+  Runtime `POST /api/v1/runtime/apps/{slug}/workflows/{workflow}/cancel` (`{key, comment?}`; only
+  the initiator, 409 when nothing is running), submit takes an optional `comment`, and
+  `GET`/`POST …/page/workflow` give the workflows of a form page and submit or cancel the record
+  the page opened (key from server-side page state). Web: an **Approval** panel under the form of
+  an open record shows the status and offers *Submit for approval* and *Cancel request* with a
+  comment. Browser test `11-approval`.
+
 - Task assignment and inbox (E09-003, #44): runtime `GET /api/v1/runtime/apps/{slug}/inbox` (open
   tasks assigned to the viewer by role, by name or by the record's assignee column, with the record
   as submitted), `POST …/tasks/{task}/decision` (`approve`, `reject`, `return`, optional comment;
