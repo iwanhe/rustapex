@@ -254,6 +254,9 @@ workflows:
     start:
       step: department_approval
       roles: [APP_USER]
+    # A returned or cancelled request is editable again.
+    return_status: DRAFT
+    cancel_status: DRAFT
     steps:
       - id: department_approval
         type: approval

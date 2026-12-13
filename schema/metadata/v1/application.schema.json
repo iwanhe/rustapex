@@ -488,6 +488,18 @@
           "type": "array",
           "minItems": 2,
           "items": { "$ref": "#/$defs/workflow_step" }
+        },
+        "return_status": {
+          "description": "Value written to the subject's status_column when an approver returns the request to its initiator.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "cancel_status": {
+          "description": "Value written to the subject's status_column when the initiator cancels a running request.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
         }
       }
     },

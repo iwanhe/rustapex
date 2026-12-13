@@ -271,6 +271,28 @@ fn step_kinds_have_their_own_fields() {
         "/workflows[approval]/steps[manager]/status",
         "needs `subject.status_column`",
     );
+    let d = with(|wf| {
+        wf["subject"]
+            .as_object_mut()
+            .unwrap()
+            .remove("status_column");
+        for step in wf["steps"].as_array_mut().unwrap() {
+            step.as_object_mut().unwrap().remove("status");
+        }
+        wf["return_status"] = json!("DRAFT");
+    });
+    assert_issue(
+        &d,
+        "/workflows[approval]/return_status",
+        "needs `subject.status_column`",
+    );
+    assert!(
+        validate(&with(|wf| {
+            wf["return_status"] = json!("DRAFT");
+            wf["cancel_status"] = json!("CANCELLED");
+        }))
+        .is_ok()
+    );
 }
 
 #[test]

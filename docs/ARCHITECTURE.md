@@ -50,6 +50,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
 | `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
+| `rustapex-workflow` | Workflow engine (E09-002): instances, tasks and the append-only event trail in the platform database; submit, approve, reject, return and cancel as locked, idempotent transactions; route conditions on the submitted row; status written to the subject row through a `SubjectResolver` | ✅ |
 | `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |

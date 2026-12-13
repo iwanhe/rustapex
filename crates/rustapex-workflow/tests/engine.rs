@@ -1,0 +1,637 @@
+//! Workflow engine against a real PostgreSQL (E09-002): the Purchase Request approval.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use rustapex_db::{DatabaseAdapter, Dialect, TableRef};
+use rustapex_db_postgres::PostgresAdapter;
+use rustapex_metadata::ApplicationDefinition;
+use rustapex_metadata::model::Workflow;
+use rustapex_workflow::{
+    Actor, InstanceStatus, Outcome, SubjectAccess, SubjectResolver, TaskDecision, TaskStatus,
+    WorkflowEngine, WorkflowError,
+};
+use serde_json::Value as Json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PURCHASE_REQUEST: &str = include_str!("../../../examples/purchase-request/app.yaml");
+const SCHEMA: &str = include_str!("../../../examples/purchase-request/schema.sql");
+const WF: &str = "purchase_approval";
+
+/// The subject lives in the same test database; the server resolves it through its registry.
+struct SameDatabase(Arc<PostgresAdapter>);
+
+#[async_trait]
+impl SubjectResolver for SameDatabase {
+    async fn subject(
+        &self,
+        _definition: &ApplicationDefinition,
+        workflow: &Workflow,
+    ) -> Result<(Arc<dyn DatabaseAdapter>, SubjectAccess), WorkflowError> {
+        let meta = self
+            .0
+            .describe_table(TableRef {
+                schema: workflow.subject.schema.as_deref(),
+                name: &workflow.subject.table,
+            })
+            .await?;
+        let access = SubjectAccess::new(Dialect::Postgres, &workflow.subject, &meta)?;
+        Ok((self.0.clone(), access))
+    }
+}
+
+fn agus() -> Actor {
+    Actor::new("agus", &["APP_USER"])
+}
+fn rina() -> Actor {
+    Actor::new("rina", &["APPROVER"])
+}
+fn budi() -> Actor {
+    Actor::new("budi", &["APPROVER"])
+}
+fn fina() -> Actor {
+    Actor::new("fina", &["FINANCE"])
+}
+
+struct Fixture {
+    pool: PgPool,
+    engine: WorkflowEngine,
+    app: Uuid,
+}
+
+/// The example definition as JSON, optionally edited.
+fn definition(edit: impl FnOnce(&mut Json)) -> Json {
+    let validated = rustapex_metadata::load(PURCHASE_REQUEST, rustapex_metadata::Format::Yaml)
+        .expect("example is valid");
+    let mut doc = validated.document;
+    edit(&mut doc);
+    rustapex_metadata::validate(&doc).expect("edited example is valid");
+    doc
+}
+
+async fn publish_version(pool: &PgPool, app: Uuid, revision: i32, doc: &Json) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("update application_versions set status = 'superseded' where application_id = $1 and status = 'published'")
+        .bind(app)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into application_versions
+            (id, application_id, revision, version, schema_version, status, definition, checksum,
+             created_by, published_at)
+         values ($1, $2, $3, '1.4.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
+    )
+    .bind(id)
+    .bind(app)
+    .bind(revision)
+    .bind(doc)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update applications set published_version_id = $2, status = 'published' where id = $1",
+    )
+    .bind(app)
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn setup(pool: PgPool, doc: Json) -> Fixture {
+    sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+    let app = Uuid::now_v7();
+    sqlx::query(
+        "insert into applications (id, workspace_id, app_key, name, slug)
+         values ($1, '0193a000-0000-7000-8000-000000000001', 'app_purchase_request',
+                 'Purchase Request', 'purchase-request')",
+    )
+    .bind(app)
+    .execute(&pool)
+    .await
+    .unwrap();
+    publish_version(&pool, app, 1, &doc).await;
+    let engine = WorkflowEngine::new(
+        pool.clone(),
+        Arc::new(SameDatabase(Arc::new(PostgresAdapter::new(pool.clone())))),
+    );
+    Fixture { pool, engine, app }
+}
+
+impl Fixture {
+    /// A new request of `amount`; returns its key.
+    async fn request(&self, amount: i64) -> String {
+        let id: i64 = sqlx::query_scalar(
+            "insert into purchase_requests (department, description, amount)
+             values ('IT', 'Laptops', $1) returning id",
+        )
+        .bind(amount)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        id.to_string()
+    }
+
+    async fn status(&self, key: &str) -> String {
+        sqlx::query_scalar("select status from purchase_requests where id = $1::bigint")
+            .bind(key)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn submit(&self, key: &str, actor: &Actor) -> Result<Outcome, WorkflowError> {
+        self.engine.submit(self.app, WF, key, actor).await
+    }
+
+    async fn event_count(&self) -> i64 {
+        sqlx::query_scalar("select count(*) from workflow_events")
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+fn task(o: &Outcome) -> Uuid {
+    o.open_task.as_ref().expect("an open task").id
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn small_request_needs_department_approval_only(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(1_000_000).await;
+
+    let started = f.submit(&key, &agus()).await.unwrap();
+    assert_eq!(started.instance.status, InstanceStatus::Running);
+    assert_eq!(started.instance.current_step, "department_approval");
+    assert!(!started.replayed);
+    let t = started.open_task.as_ref().unwrap();
+    assert_eq!(t.assignee_role.as_deref(), Some("APPROVER"));
+    assert_eq!(f.status(&key).await, "SUBMITTED");
+    // The payload is the row as submitted.
+    assert_eq!(started.instance.payload["amount"], "1000000");
+
+    let done = f
+        .engine
+        .decide(
+            t.id,
+            TaskDecision::Approve,
+            &rina(),
+            Some("  Budget available  "),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.instance.status, InstanceStatus::Approved);
+    assert_eq!(done.instance.current_step, "approved");
+    assert_eq!(done.instance.ended_by.as_deref(), Some("rina"));
+    assert!(done.open_task.is_none());
+    assert_eq!(f.status(&key).await, "APPROVED");
+
+    let events = f.engine.events(done.instance.id).await.unwrap();
+    let trail: Vec<_> = events
+        .iter()
+        .map(|e| (e.action.as_str(), e.actor.as_str(), e.to_step.as_deref()))
+        .collect();
+    assert_eq!(
+        trail,
+        [
+            ("submit", "agus", Some("department_approval")),
+            ("approve", "rina", Some("approved"))
+        ]
+    );
+    assert_eq!(events[1].comment.as_deref(), Some("Budget available"));
+    let tasks = f.engine.tasks(done.instance.id).await.unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].status, TaskStatus::Completed);
+    assert_eq!(tasks[0].decision, Some(TaskDecision::Approve));
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn large_request_also_needs_finance(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(75_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+
+    let at_finance = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert_eq!(at_finance.instance.status, InstanceStatus::Running);
+    assert_eq!(at_finance.instance.current_step, "finance_review");
+    assert_eq!(
+        at_finance
+            .open_task
+            .as_ref()
+            .unwrap()
+            .assignee_role
+            .as_deref(),
+        Some("FINANCE")
+    );
+    assert_eq!(f.status(&key).await, "SUBMITTED");
+
+    // The department approver cannot take the finance step.
+    let err = f
+        .engine
+        .decide(task(&at_finance), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+
+    let rejected = f
+        .engine
+        .decide(
+            task(&at_finance),
+            TaskDecision::Reject,
+            &fina(),
+            Some("Over budget"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rejected.instance.status, InstanceStatus::Rejected);
+    assert_eq!(f.status(&key).await, "REJECTED");
+    // Rejected is final.
+    let err = f.submit(&key, &agus()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn invalid_transitions_are_refused_and_change_nothing(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(1_000_000).await;
+
+    // Start roles, unknown workflow, unknown or malformed record.
+    let err = f.submit(&key, &rina()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    let err = f
+        .engine
+        .submit(f.app, "no_such_workflow", &key, &agus())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
+    let err = f.submit("999999", &agus()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
+    let err = f.submit("not-a-number", &agus()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::Invalid(_)), "{err}");
+    let err = f
+        .engine
+        .submit(Uuid::now_v7(), WF, &key, &agus())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
+    assert_eq!(f.event_count().await, 0);
+
+    let started = f.submit(&key, &agus()).await.unwrap();
+    let t = task(&started);
+    // Someone else cannot submit the same record again.
+    let err = f
+        .submit(&key, &Actor::new("dewi", &["APP_USER"]))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::AlreadyRunning), "{err}");
+    // The initiator cannot approve their own request; unknown tasks do not exist.
+    let err = f
+        .engine
+        .decide(t, TaskDecision::Approve, &agus(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    let err = f
+        .engine
+        .decide(Uuid::now_v7(), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
+    let long = "x".repeat(rustapex_workflow::MAX_COMMENT_CHARS + 1);
+    let err = f
+        .engine
+        .decide(t, TaskDecision::Approve, &rina(), Some(&long))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::Invalid(_)), "{err}");
+    // Only the initiator cancels.
+    let err = f
+        .engine
+        .cancel(started.instance.id, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    assert_eq!(f.event_count().await, 1, "only the submit");
+
+    let approved = f
+        .engine
+        .decide(t, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    // Decided by someone else, a different decision by the same user, a finished request.
+    let err = f
+        .engine
+        .decide(t, TaskDecision::Approve, &budi(), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkflowError::AlreadyDecided { ref by, .. } if by == "rina"),
+        "{err}"
+    );
+    let err = f
+        .engine
+        .decide(t, TaskDecision::Reject, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::AlreadyDecided { .. }), "{err}");
+    let err = f
+        .engine
+        .cancel(approved.instance.id, &agus(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+    let err = f.submit(&key, &agus()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+    assert_eq!(f.event_count().await, 2);
+    assert_eq!(f.status(&key).await, "APPROVED");
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn repeated_actions_are_idempotent(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(75_000_000).await;
+
+    let first = f.submit(&key, &agus()).await.unwrap();
+    let again = f.submit(&key, &agus()).await.unwrap();
+    assert!(again.replayed);
+    assert_eq!(again.instance.id, first.instance.id);
+    assert_eq!(again.open_task, first.open_task);
+
+    let t = task(&first);
+    let approved = f
+        .engine
+        .decide(t, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    let replay = f
+        .engine
+        .decide(t, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert!(replay.replayed && !approved.replayed);
+    assert_eq!(replay.instance, approved.instance);
+    assert_eq!(
+        replay.open_task, approved.open_task,
+        "no second finance task"
+    );
+
+    let cancelled = f
+        .engine
+        .cancel(first.instance.id, &agus(), Some("Not needed"))
+        .await
+        .unwrap();
+    assert_eq!(cancelled.instance.status, InstanceStatus::Cancelled);
+    let replay = f
+        .engine
+        .cancel(first.instance.id, &agus(), None)
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(
+        f.event_count().await,
+        3,
+        "submit, approve, cancel — once each"
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn concurrent_decisions_on_one_task_apply_once(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    for round in 0..5 {
+        let key = f.request(75_000_000).await;
+        let started = f.submit(&key, &agus()).await.unwrap();
+        let t = task(&started);
+        let (r, b2) = (rina(), budi());
+        let (a, b) = tokio::join!(
+            f.engine.decide(t, TaskDecision::Approve, &r, None),
+            f.engine.decide(t, TaskDecision::Reject, &b2, None),
+        );
+        let oks = [a.is_ok(), b.is_ok()].iter().filter(|x| **x).count();
+        assert_eq!(
+            oks, 1,
+            "round {round}: exactly one decision wins: {a:?} / {b:?}"
+        );
+        let loser = if a.is_ok() { b } else { a };
+        assert!(
+            matches!(loser, Err(WorkflowError::AlreadyDecided { .. })),
+            "round {round}: {loser:?}"
+        );
+        let decisions: i64 = sqlx::query_scalar(
+            "select count(*) from workflow_events where instance_id = $1 and action <> 'submit'",
+        )
+        .bind(started.instance.id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(decisions, 1, "round {round}");
+        let open: i64 = sqlx::query_scalar(
+            "select count(*) from workflow_tasks where instance_id = $1 and status = 'open'",
+        )
+        .bind(started.instance.id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert!(open <= 1, "round {round}");
+    }
+
+    // Two users submitting the same record at once: one instance.
+    let key = f.request(1_000_000).await;
+    let dewi = Actor::new("dewi", &["APP_USER"]);
+    let initiator = agus();
+    let (a, b) = tokio::join!(f.submit(&key, &initiator), f.submit(&key, &dewi));
+    assert_eq!([a.is_ok(), b.is_ok()].iter().filter(|x| **x).count(), 1);
+    let running: i64 = sqlx::query_scalar(
+        "select count(*) from workflow_instances where business_key = $1 and status = 'running'",
+    )
+    .bind(&key)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(running, 1);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn return_and_cancel_reopen_the_record(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(75_000_000).await;
+    let first = f.submit(&key, &agus()).await.unwrap();
+
+    let returned = f
+        .engine
+        .decide(
+            task(&first),
+            TaskDecision::Return,
+            &rina(),
+            Some("Attach the quote"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(returned.instance.status, InstanceStatus::Returned);
+    assert!(returned.open_task.is_none());
+    assert_eq!(f.status(&key).await, "DRAFT");
+
+    // The initiator fixes the amount and submits again: a new instance re-reads the row.
+    sqlx::query("update purchase_requests set amount = 2000000 where id = $1::bigint")
+        .bind(&key)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let second = f.submit(&key, &agus()).await.unwrap();
+    assert_ne!(second.instance.id, first.instance.id);
+    assert_eq!(second.instance.payload["amount"], "2000000");
+    // Now below the finance threshold: one approval ends it.
+    let done = f
+        .engine
+        .decide(task(&second), TaskDecision::Approve, &budi(), None)
+        .await
+        .unwrap();
+    assert_eq!(done.instance.status, InstanceStatus::Approved);
+
+    // Cancel closes the open task.
+    let other = f.request(5_000_000).await;
+    let started = f.submit(&other, &agus()).await.unwrap();
+    let cancelled = f
+        .engine
+        .cancel(started.instance.id, &agus(), None)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.instance.status, InstanceStatus::Cancelled);
+    assert_eq!(f.status(&other).await, "DRAFT");
+    let tasks = f.engine.tasks(started.instance.id).await.unwrap();
+    assert_eq!(tasks[0].status, TaskStatus::Cancelled);
+    let err = f
+        .engine
+        .decide(tasks[0].id, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+    let latest = f.engine.latest(f.app, WF, &other).await.unwrap().unwrap();
+    assert_eq!(latest.id, started.instance.id);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_failed_status_write_rolls_the_transition_back(pool: PgPool) {
+    // `RETURNED` violates the table's status check constraint.
+    let doc = definition(|d| d["workflows"][0]["return_status"] = "RETURNED".into());
+    let f = setup(pool, doc).await;
+    let key = f.request(1_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+    let t = task(&started);
+
+    let err = f
+        .engine
+        .decide(t, TaskDecision::Return, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::Datasource(_)), "{err}");
+    let instance = f.engine.instance(started.instance.id).await.unwrap();
+    assert_eq!(instance.status, InstanceStatus::Running);
+    let tasks = f.engine.tasks(instance.id).await.unwrap();
+    assert_eq!(tasks[0].status, TaskStatus::Open);
+    assert_eq!(f.event_count().await, 1);
+    assert_eq!(f.status(&key).await, "SUBMITTED");
+    // The task can still be decided.
+    f.engine
+        .decide(t, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn instances_keep_the_workflow_they_started_with(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(75_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+
+    // A newer version drops the finance review.
+    let v2 = definition(|d| {
+        let wf = &mut d["workflows"][0];
+        wf["steps"][0]["on_approve"] = "approved".into();
+        let steps = wf["steps"].as_array_mut().unwrap();
+        steps.retain(|s| s["id"] != "finance_review");
+    });
+    publish_version(&f.pool, f.app, 2, &v2).await;
+
+    let next = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        next.instance.current_step, "finance_review",
+        "routes of the original version"
+    );
+
+    let key2 = f.request(75_000_000).await;
+    let new = f.submit(&key2, &agus()).await.unwrap();
+    let done = f
+        .engine
+        .decide(task(&new), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        done.instance.status,
+        InstanceStatus::Approved,
+        "new instances use v2"
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn column_assignees_and_append_only_trail(pool: PgPool) {
+    let doc = definition(|d| {
+        d["workflows"][0]["steps"][0]["assignee"] = serde_json::json!({ "column": "approver" });
+    });
+    let f = setup(pool, doc).await;
+    sqlx::query("alter table purchase_requests add column approver varchar(200)")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    // No approver named on the record: the request cannot start.
+    let key = f.request(1_000_000).await;
+    let err = f.submit(&key, &agus()).await.unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+    assert_eq!(f.status(&key).await, "DRAFT");
+
+    sqlx::query("update purchase_requests set approver = 'Budi' where id = $1::bigint")
+        .bind(&key)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let started = f.submit(&key, &agus()).await.unwrap();
+    let t = started.open_task.as_ref().unwrap();
+    assert_eq!(t.assignee_role, None);
+    assert_eq!(t.assignee_users, ["budi"]);
+    // Holding the approver role is not enough: the task is budi's.
+    let err = f
+        .engine
+        .decide(t.id, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    let budi_without_role = Actor::new("budi", &[]);
+    f.engine
+        .decide(t.id, TaskDecision::Approve, &budi_without_role, None)
+        .await
+        .unwrap();
+
+    let err = sqlx::query("update workflow_events set actor = 'mallory'")
+        .execute(&f.pool)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("append-only"), "{err}");
+    let err = sqlx::query("delete from workflow_events")
+        .execute(&f.pool)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("append-only"), "{err}");
+}
