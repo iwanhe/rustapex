@@ -405,3 +405,13 @@ fn the_schema_refuses_malformed_workflows() {
         wf["steps"] = json!([{ "id": "only", "type": "terminal", "outcome": "approved" }])
     }));
 }
+
+#[test]
+fn the_inbox_path_is_reserved_when_there_are_workflows() {
+    let mut d = doc();
+    d["pages"][0]["path"] = json!("/inbox");
+    assert_issue(&d, "/pages/0/path", "workflow inbox");
+    // Without workflows the path is an ordinary page path.
+    d.as_object_mut().unwrap().remove("workflows");
+    assert!(validate(&d).is_ok());
+}

@@ -42,6 +42,10 @@ pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2"];
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
 pub const DATASOURCE_SECRET_PREFIX: &str = "RUSTAPEX_DB_";
 
+/// Runtime path of the workflow inbox (E09-003). Reserved in applications with workflows: no
+/// page may use it.
+pub const INBOX_PATH: &str = "/inbox";
+
 /// Application bind variable for the signed-in user's name (`null` for anonymous viewers),
 /// usable in query sources and query lists of values next to page item binds.
 pub const APP_USER_BIND: &str = "APP_USER";

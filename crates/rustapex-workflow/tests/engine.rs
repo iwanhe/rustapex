@@ -611,6 +611,20 @@ async fn column_assignees_and_append_only_trail(pool: PgPool) {
     let t = started.open_task.as_ref().unwrap();
     assert_eq!(t.assignee_role, None);
     assert_eq!(t.assignee_users, ["budi"]);
+    // The inbox follows the assignment: budi (by name, without any role) sees it, rina
+    // (approver role) does not.
+    let budi_without_role = Actor::new("budi", &[]);
+    let inbox = f.engine.inbox(f.app, &budi_without_role).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].task.id, t.id);
+    assert!(f.engine.inbox(f.app, &rina()).await.unwrap().is_empty());
+    assert!(
+        f.engine
+            .inbox(Uuid::now_v7(), &budi_without_role)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     // Holding the approver role is not enough: the task is budi's.
     let err = f
         .engine
@@ -618,11 +632,18 @@ async fn column_assignees_and_append_only_trail(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
-    let budi_without_role = Actor::new("budi", &[]);
     f.engine
         .decide(t.id, TaskDecision::Approve, &budi_without_role, None)
         .await
         .unwrap();
+    assert!(
+        f.engine
+            .inbox(f.app, &budi_without_role)
+            .await
+            .unwrap()
+            .is_empty(),
+        "decided tasks leave the inbox"
+    );
 
     let err = sqlx::query("update workflow_events set actor = 'mallory'")
         .execute(&f.pool)

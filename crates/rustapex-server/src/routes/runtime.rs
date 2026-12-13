@@ -9,6 +9,8 @@
 //! GET /api/v1/runtime/apps/{slug}/page/lov?path=/x&item=P1_DEPT[&search=..][&limit=50] (see `form`)
 //! GET  /api/v1/runtime/apps/{slug}/page/state?path=/x[&key=42]   (see `form`)
 //! POST /api/v1/runtime/apps/{slug}/page/submit                   (see `form`)
+//! GET  /api/v1/runtime/apps/{slug}/inbox, POST …/tasks/{task}/decision,
+//!      POST …/workflows/{workflow}/submit                         (see `workflow`)
 //! ```
 //!
 //! `access` is the cheap check the web app runs before it starts streaming a page, so unknown
@@ -58,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{slug}/regions/{region}/rows", get(region_rows))
         .merge(super::form::router())
         .merge(super::lov::router())
+        .merge(super::workflow::router())
 }
 
 async fn app_shell(
@@ -114,7 +117,15 @@ async fn access(
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
-    open_page(&record.definition, q.path.as_deref(), &viewer)?;
+    let def = &record.definition;
+    // The workflow inbox (E09-003) is a runtime screen, not a page: signed-in viewers only.
+    if q.path.as_deref() == Some(rustapex_metadata::INBOX_PATH) && !def.workflows.is_empty() {
+        if !viewer.signed_in {
+            return Err(viewer.denied("inbox"));
+        }
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    open_page(def, q.path.as_deref(), &viewer)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -393,6 +404,9 @@ fn shell(def: &ApplicationDefinition, viewer: &Viewer) -> Value {
         "settings": app.settings,
         "navigation": navigation,
         "home_path": def.home_page().map(|p| p.path.clone()),
+        // The workflow inbox (E09-003) for signed-in viewers of applications with workflows.
+        "inbox_path": (viewer.signed_in && !def.workflows.is_empty())
+            .then_some(rustapex_metadata::INBOX_PATH),
     })
 }
 

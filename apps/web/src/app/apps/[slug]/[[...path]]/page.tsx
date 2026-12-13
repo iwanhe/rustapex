@@ -1,13 +1,12 @@
-import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
-import { PageRenderer, runtimeHref, type ReportView } from "@/components/renderer/page-renderer";
+import { PageRenderer, type ReportView } from "@/components/renderer/page-renderer";
+import { RuntimeChrome } from "@/components/renderer/runtime-chrome";
 import type { FormBinding } from "@/components/renderer/form-region";
 import { ErrorPanel } from "@/components/ui/error-panel";
-import { signOut } from "@/app/login/actions";
 import { ApiError, getAppShell, getPageState, getRegionRows, getRuntimePage, getSession } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
 import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
@@ -155,64 +154,12 @@ async function Runtime({
     );
   }
 
-  const app = current.application;
+  const app = { ...current.application, inbox_path: shell.application.inbox_path ?? null };
   const pagePaths = Object.fromEntries(shell.pages.map((p) => [p.id, p.path]));
-  const navItems = app.navigation?.type === "none" ? [] : (app.navigation?.items ?? []);
-  const topMenu = app.navigation?.type === "top_menu";
-
-  const nav = (
-    <nav aria-label="Application" className={topMenu ? "flex gap-1" : "flex flex-col gap-1"}>
-      {navItems.map((item) => {
-        const active = item.page === current.page.id;
-        return (
-          <Link
-            key={item.page}
-            href={runtimeHref(app.slug, item.path)}
-            aria-current={active ? "page" : undefined}
-            className={`rounded-md px-3 py-2 text-sm ${active ? "bg-slate-900 font-medium text-white" : "text-slate-700 hover:bg-slate-100"}`}
-          >
-            {item.label}
-          </Link>
-        );
-      })}
-    </nav>
-  );
 
   return (
-    <div className="flex min-h-full flex-1 flex-col" data-app={app.slug} data-revision={current.revision}>
-      <header className="border-b border-slate-200 bg-white">
-        <div className="flex h-14 items-center justify-between gap-6 px-6">
-          <Link href={runtimeHref(app.slug, "/")} className="font-semibold">
-            {app.name}
-          </Link>
-          {topMenu && nav}
-          <div className="flex items-center gap-4">
-            <span className="text-xs text-slate-400">
-              v{app.version} · r{current.revision}
-            </span>
-            {session && (
-              <form action={signOut} className="flex items-center gap-2 text-sm">
-                <span className="text-slate-600" data-testid="signed-in-user">
-                  {session.user.display_name ?? session.user.username}
-                </span>
-                <button type="submit" className="rounded-md border border-slate-300 px-2 py-1 hover:bg-slate-100">
-                  Sign out
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      </header>
-      <div className="flex flex-1">
-        {!topMenu && navItems.length > 0 && (
-          <aside className="w-56 shrink-0 border-r border-slate-200 bg-white p-3">{nav}</aside>
-        )}
-        <main className="flex-1 p-6 lg:p-8">
-          <PageRenderer
-            ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports }}
-          />
-        </main>
-      </div>
-    </div>
+    <RuntimeChrome app={app} revision={current.revision} session={session} activePageId={current.page.id}>
+      <PageRenderer ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports }} />
+    </RuntimeChrome>
   );
 }

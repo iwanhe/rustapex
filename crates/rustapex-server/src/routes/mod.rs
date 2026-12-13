@@ -6,6 +6,7 @@ mod lov;
 pub mod roles;
 pub mod runtime;
 pub mod tokens;
+mod workflow;
 
 use crate::error::ApiError;
 
