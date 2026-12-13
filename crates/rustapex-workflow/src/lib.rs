@@ -28,10 +28,14 @@ pub mod engine;
 pub mod subject;
 
 use serde::Serialize;
+use serde_json::Value as Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub use engine::{HISTORY_LIMIT, INBOX_LIMIT, InboxItem, Outcome, SubjectResolver, WorkflowEngine};
+pub use engine::{
+    HISTORY_LIMIT, INBOX_LIMIT, InboxItem, MAX_DELEGATION_DAYS, Outcome, SYSTEM_ACTOR,
+    SubjectResolver, WorkflowEngine,
+};
 pub use subject::SubjectAccess;
 
 /// Longest comment accepted with an action.
@@ -47,6 +51,27 @@ pub struct Actor {
     pub ip: Option<String>,
     /// Request / correlation id (audit).
     pub request_id: Option<String>,
+    /// Users whose tasks this actor may also decide, through an active delegation (E09-009),
+    /// with their roles in the application. Never transitive: the server lists only direct
+    /// delegators.
+    pub on_behalf: Vec<Principal>,
+}
+
+/// A user and their roles in the application: the delegator an actor stands in for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Principal {
+    pub username: String,
+    pub roles: Vec<String>,
+}
+
+impl Principal {
+    #[must_use]
+    pub fn new(username: impl Into<String>, roles: &[&str]) -> Self {
+        Self {
+            username: username.into(),
+            roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+        }
+    }
 }
 
 impl Actor {
@@ -57,7 +82,15 @@ impl Actor {
             roles: roles.iter().map(|r| (*r).to_owned()).collect(),
             ip: None,
             request_id: None,
+            on_behalf: Vec::new(),
         }
+    }
+
+    /// The delegators this actor currently stands in for (E09-009).
+    #[must_use]
+    pub fn with_delegators(mut self, delegators: Vec<Principal>) -> Self {
+        self.on_behalf = delegators;
+        self
     }
 
     /// Records where the request came from in the audit entries of this actor's actions.
@@ -200,17 +233,84 @@ pub struct Task {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
     pub completed_at: Option<OffsetDateTime>,
+    /// When the step's `sla` makes the task due (E09-009).
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub due_at: Option<OffsetDateTime>,
+    /// When the escalation sweep found the task overdue (and reassigned it, with `escalate_to`).
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub escalated_at: Option<OffsetDateTime>,
 }
 
 impl Task {
-    /// Whether `actor` may decide this task: holds its role, or is one of its users.
-    #[must_use]
-    pub fn assigned_to(&self, actor: &Actor) -> bool {
+    fn assigned(&self, username: &str, roles: &[String]) -> bool {
         self.assignee_role
             .as_deref()
-            .is_some_and(|r| actor.has_role(r))
-            || self.assignee_users.contains(&actor.username)
+            .is_some_and(|r| roles.iter().any(|x| x == r))
+            || self.assignee_users.iter().any(|u| u == username)
     }
+
+    /// Whether `actor` may decide this task themselves: holds its role, or is one of its users.
+    #[must_use]
+    pub fn assigned_to(&self, actor: &Actor) -> bool {
+        self.assigned(&actor.username, &actor.roles)
+    }
+
+    /// Whom `actor` decides this task as: `Some(None)` for themselves, `Some(Some(delegator))`
+    /// on behalf of a delegator it is assigned to (E09-009), `None` when they may not.
+    #[must_use]
+    pub fn acting_for<'a>(&self, actor: &'a Actor) -> Option<Option<&'a str>> {
+        if self.assigned_to(actor) {
+            return Some(None);
+        }
+        actor
+            .on_behalf
+            .iter()
+            .find(|p| self.assigned(&p.username, &p.roles))
+            .map(|p| Some(p.username.as_str()))
+    }
+
+    /// Open and past its due time.
+    #[must_use]
+    pub fn overdue_at(&self, now: OffsetDateTime) -> bool {
+        self.status == TaskStatus::Open && self.due_at.is_some_and(|d| d <= now)
+    }
+}
+
+/// An approver's tasks of one application handed to another user for a time window (E09-009).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Delegation {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub delegator: String,
+    pub delegate: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub starts_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub ends_at: OffsetDateTime,
+    pub comment: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+impl Delegation {
+    /// In force at `now`: not revoked and inside its window.
+    #[must_use]
+    pub fn active_at(&self, now: OffsetDateTime) -> bool {
+        self.revoked_at.is_none() && self.starts_at <= now && now < self.ends_at
+    }
+}
+
+/// One task the escalation sweep handled.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Escalation {
+    pub task_id: Uuid,
+    pub instance_id: Uuid,
+    pub application_id: Uuid,
+    /// The new role or users, when the step has `escalate_to`; otherwise the task was only
+    /// marked overdue.
+    pub reassigned_to: Option<Json>,
 }
 
 /// One entry of the trail.
@@ -224,6 +324,8 @@ pub struct Event {
     pub comment: Option<String>,
     pub from_step: Option<String>,
     pub to_step: Option<String>,
+    /// The delegator a delegate decided for (E09-009).
+    pub on_behalf_of: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }

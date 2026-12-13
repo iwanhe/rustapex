@@ -817,8 +817,41 @@ pub struct WorkflowStep {
     pub on_approve: Option<WorkflowNext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_reject: Option<WorkflowNext>,
+    /// Approval steps: due date and escalation of the step's task (E09-009).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sla: Option<WorkflowSla>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<WorkflowOutcome>,
+}
+
+/// Service level of an approval step (E09-009): the task is due `due_in` after it is created;
+/// once overdue it is marked so and, with `escalate_to`, reassigned. The schema allows only a
+/// role or named users as `escalate_to` (not a column of the row).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSla {
+    /// `48h` or `2d`.
+    pub due_in: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalate_to: Option<WorkflowAssignee>,
+}
+
+impl WorkflowSla {
+    /// Longest `due_in` publish accepts.
+    pub const MAX_SECONDS: i64 = 365 * 86_400;
+
+    /// `due_in` in seconds, or `None` when it is not `<n>h` / `<n>d` with n ≥ 1.
+    #[must_use]
+    pub fn due_in_seconds(&self) -> Option<i64> {
+        let text = self.due_in.as_str();
+        let (number, unit) = text.split_at(text.len().checked_sub(1)?);
+        let n: i64 = number.parse().ok().filter(|n| *n > 0)?;
+        match unit {
+            "h" => n.checked_mul(3_600),
+            "d" => n.checked_mul(86_400),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

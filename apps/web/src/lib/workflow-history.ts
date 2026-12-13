@@ -11,6 +11,8 @@ export interface HistoryLine {
   /** `at` in the application's locale and time zone. */
   when: string;
   actor: string;
+  /** The delegator the actor decided for (E09-009). */
+  onBehalfOf: string | null;
   action: string;
   label: string;
   comment: string | null;
@@ -37,6 +39,7 @@ const LABELS: Record<string, string> = {
   reject: "Rejected",
   return: "Returned",
   cancel: "Cancelled",
+  escalate: "Overdue, escalated",
 };
 
 /** The past-tense label of an action; an unknown action is shown as it is. */
@@ -62,6 +65,7 @@ export function historyView(history: WorkflowHistory, locale?: string, timeZone?
     at: e.at,
     when: formatWhen(e.at, locale, timeZone),
     actor: e.actor,
+    onBehalfOf: e.on_behalf_of ?? null,
     action: e.action,
     label: actionLabel(e.action),
     comment: e.comment,

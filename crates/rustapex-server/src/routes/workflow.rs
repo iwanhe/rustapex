@@ -9,7 +9,17 @@
 //! GET  /api/v1/runtime/apps/{slug}/page/workflow?path=/x            workflows of the page's record
 //! POST /api/v1/runtime/apps/{slug}/page/workflow                    {path, workflow, action, comment?}
 //! GET  /api/v1/runtime/apps/{slug}/page/workflow/history?path=/x&region=r   approval trail
+//! GET  /api/v1/runtime/apps/{slug}/delegations                      given and received
+//! POST /api/v1/runtime/apps/{slug}/delegations                      {delegate, starts_at, ends_at, comment?}
+//! POST /api/v1/runtime/apps/{slug}/delegations/{id}/revoke
 //! ```
+//!
+//! Delegation (E09-009): an approver hands their tasks of the application to another user for
+//! a window. While it is active the delegate's inbox lists the delegator's tasks (marked
+//! `on_behalf_of`) and the delegate may decide them; the trail and the audit record both
+//! names. Delegations are never transitive, a delegate never decides their own request for
+//! someone else, and only the delegator may revoke one. Inbox entries carry `due_at`,
+//! `overdue` and `escalated` (step `sla`).
 //!
 //! `page/workflow/history` (E09-007) feeds a `workflow_history` region: the events of every
 //! round of the region's workflow for the page's record, oldest first. It needs what the panel
@@ -29,18 +39,22 @@
 //! state-changing request (ADR-0011).
 
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use rustapex_auth::UserStatus;
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{Page, RegionType, Workflow};
 use rustapex_workflow::{
-    Actor, InboxItem, Instance, InstanceStatus, Outcome, TaskDecision, WorkflowError,
+    Actor, Delegation, InboxItem, Instance, InstanceStatus, Outcome, Principal, TaskDecision,
+    WorkflowError,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::auth::auth_error;
 use super::form::{form_region, state_key};
 use super::runtime::{Viewer, load, open_page, region_visible};
 use crate::error::{ApiError, ApiResult};
@@ -59,22 +73,65 @@ pub(super) fn router() -> Router<AppState> {
             get(page_workflows).post(page_action),
         )
         .route("/apps/{slug}/page/workflow/history", get(page_history))
+        .route(
+            "/apps/{slug}/delegations",
+            get(list_delegations).post(create_delegation),
+        )
+        .route(
+            "/apps/{slug}/delegations/{id}/revoke",
+            post(revoke_delegation),
+        )
 }
 
 type Context = Option<Extension<RequestContext>>;
 
 /// The signed-in viewer as a workflow actor (with the request's IP and id for the audit);
-/// anonymous viewers are asked to sign in.
-fn actor(viewer: &Viewer, context: Context) -> ApiResult<Actor> {
+/// anonymous viewers are asked to sign in. The users who delegated their tasks to the viewer
+/// right now (E09-009) come with their current roles in the application, read fresh like the
+/// viewer's; a disabled or deleted delegator lends nothing.
+async fn actor(
+    state: &AppState,
+    application_id: Uuid,
+    viewer: &Viewer,
+    context: Context,
+) -> ApiResult<Actor> {
     let identity = viewer.identity.as_ref().ok_or_else(|| {
         ApiError::AuthenticationRequired("sign in to see and act on your tasks".to_owned())
     })?;
     let ctx = context.map(|Extension(c)| c).unwrap_or_default();
+    let mut delegators = Vec::new();
+    for name in state
+        .workflows()
+        .delegators_of(
+            application_id,
+            &identity.username,
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .map_err(workflow_error)?
+    {
+        let Some(user) = state.users().find(&name).await.map_err(auth_error)? else {
+            continue;
+        };
+        if user.status != UserStatus::Active {
+            continue;
+        }
+        let roles = state
+            .roles()
+            .application_roles(user.id, application_id)
+            .await
+            .map_err(auth_error)?;
+        delegators.push(Principal {
+            username: user.username,
+            roles: roles.into_iter().collect(),
+        });
+    }
     Ok(Actor {
         username: identity.username.clone(),
         roles: viewer.roles.iter().cloned().collect(),
         ip: ctx.ip.map(|ip| ip.to_string()),
         request_id: ctx.request_id,
+        on_behalf: delegators,
     })
 }
 
@@ -149,6 +206,10 @@ fn inbox_entry(def: &ApplicationDefinition, item: &InboxItem) -> Value {
         "submitted_by": instance.started_by,
         "submitted_at": rfc3339(instance.started_at),
         "assigned_at": rfc3339(task.created_at),
+        "due_at": task.due_at.map(rfc3339),
+        "overdue": task.overdue_at(OffsetDateTime::now_utc()),
+        "escalated": task.escalated_at.is_some(),
+        "on_behalf_of": item.on_behalf_of,
         "record": record,
     })
 }
@@ -183,7 +244,7 @@ async fn inbox(
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let items = state
         .workflows()
         .inbox(app.application_id, &actor)
@@ -210,7 +271,7 @@ async fn decide(
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let decision = match body.decision.as_str() {
         "approve" => TaskDecision::Approve,
         "reject" => TaskDecision::Reject,
@@ -257,7 +318,7 @@ async fn submit(
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let outcome = state
         .workflows()
         .submit(
@@ -282,7 +343,7 @@ async fn cancel(
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let outcome = cancel_record(
         &state,
         app.application_id,
@@ -419,7 +480,7 @@ async fn page_workflows(
 ) -> ApiResult<Json<Value>> {
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let record = page_record(&state, def, &viewer, &q.path).await?;
     let mut workflows = Vec::new();
     for wf in &record.workflows {
@@ -464,7 +525,7 @@ async fn page_action(
 ) -> ApiResult<Json<Value>> {
     let (app, viewer) = load(&state, &slug, &headers).await?;
     let def = &app.record.definition;
-    let actor = actor(&viewer, context)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
     let record = page_record(&state, def, &viewer, &body.path).await?;
     let wf = record
         .workflows
@@ -560,6 +621,7 @@ async fn page_history(
                 "actor": e.actor,
                 "action": e.action,
                 "comment": e.comment,
+                "on_behalf_of": e.on_behalf_of,
                 "from_step": e.from_step,
                 "from_step_name": e.from_step.as_deref().map(|s| step_name(def, &wf.id, s)),
                 "to_step": e.to_step,
@@ -576,4 +638,119 @@ async fn page_history(
         "key": record.key,
         "entries": entries,
     })))
+}
+
+// --- delegation (E09-009) ------------------------------------------------------------------
+
+fn delegation_entry(d: &Delegation, viewer: &str, now: OffsetDateTime) -> Value {
+    json!({
+        "id": d.id,
+        "delegator": d.delegator,
+        "delegate": d.delegate,
+        "starts_at": rfc3339(d.starts_at),
+        "ends_at": rfc3339(d.ends_at),
+        "comment": d.comment,
+        "direction": if d.delegator == viewer { "given" } else { "received" },
+        "active": d.active_at(now),
+        "revoked": d.revoked_at.is_some(),
+    })
+}
+
+async fn list_delegations(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    context: Context,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    require_workflows(&app.record.definition, &slug)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
+    let now = OffsetDateTime::now_utc();
+    let list = state
+        .workflows()
+        .delegations(app.application_id, &actor.username)
+        .await
+        .map_err(workflow_error)?;
+    Ok(Json(json!({
+        "delegations": list
+            .iter()
+            .map(|d| delegation_entry(d, &actor.username, now))
+            .collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelegationBody {
+    delegate: String,
+    #[serde(with = "time::serde::rfc3339")]
+    starts_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    ends_at: OffsetDateTime,
+    comment: Option<String>,
+}
+
+async fn create_delegation(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    context: Context,
+    headers: HeaderMap,
+    Json(body): Json<DelegationBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    require_workflows(&app.record.definition, &slug)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
+    // The delegate must be an active platform user.
+    let delegate = body.delegate.trim().to_lowercase();
+    match state.users().find(&delegate).await.map_err(auth_error)? {
+        Some(user) if user.status == UserStatus::Active => {}
+        _ => {
+            return Err(ApiError::BadRequest(format!(
+                "`{delegate}` is not an active user"
+            )));
+        }
+    }
+    let d = state
+        .workflows()
+        .delegate(
+            app.application_id,
+            &actor,
+            &delegate,
+            body.starts_at,
+            body.ends_at,
+            body.comment.as_deref(),
+        )
+        .await
+        .map_err(workflow_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(delegation_entry(
+            &d,
+            &actor.username,
+            OffsetDateTime::now_utc(),
+        )),
+    ))
+}
+
+async fn revoke_delegation(
+    State(state): State<AppState>,
+    Path((slug, id)): Path<(String, String)>,
+    context: Context,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    require_workflows(&app.record.definition, &slug)?;
+    let actor = actor(&state, app.application_id, &viewer, context).await?;
+    let id = Uuid::parse_str(&id)
+        .map_err(|_| ApiError::NotFound(format!("unknown delegation `{id}`")))?;
+    let d = state
+        .workflows()
+        .revoke_delegation(app.application_id, id, &actor)
+        .await
+        .map_err(workflow_error)?;
+    Ok(Json(delegation_entry(
+        &d,
+        &actor.username,
+        OffsetDateTime::now_utc(),
+    )))
 }

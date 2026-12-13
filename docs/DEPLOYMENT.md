@@ -36,6 +36,7 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_TRUSTED_PROXIES` | empty | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is believed (the web app, load balancers). Without it, every user behind a proxy shares one address for rate limits and audit. Compose sets the Docker network range. |
 | `RUSTAPEX_ALLOWED_ORIGINS` | empty | Extra browser origins allowed to send state-changing requests directly to the server (same-host is always allowed). |
 | `RUSTAPEX_RATE_LIMIT_PER_SECOND` / `RUSTAPEX_RATE_LIMIT_BURST` | `50` / `100` | Global per-client-IP request limit (`429` + `Retry-After`); `0` disables. Per instance. |
+| `RUSTAPEX_WORKFLOW_SWEEP_SECONDS` | `60` | How often a replica escalates overdue workflow tasks (step `sla`). Every replica may sweep; each task is escalated once. `0` disables the sweep on that replica ([ADR-0025](adr/0025-workflow-sla-delegation.md)). |
 | `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 

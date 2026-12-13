@@ -8,7 +8,7 @@ use crate::model::{
     ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ConditionOperator,
     DynamicAction, Item, ItemType, Lov, Page, Query, QuerySource, Region, RegionSource, RegionType,
     Validation, ValidationType, Workflow, WorkflowAssignee, WorkflowCondition, WorkflowNext,
-    WorkflowStepType,
+    WorkflowSla, WorkflowStep, WorkflowStepType,
 };
 use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
@@ -1039,6 +1039,41 @@ impl Checker<'_> {
         }
     }
 
+    /// Step service level (E09-009): a due time within a year, a declared escalation role, and
+    /// an escalation that hands the task to someone else than the step's own assignee.
+    fn workflow_sla(
+        &mut self,
+        step: &WorkflowStep,
+        sla: &WorkflowSla,
+        path: &str,
+        declared: &HashSet<&str>,
+    ) {
+        match sla.due_in_seconds() {
+            Some(s) if s <= WorkflowSla::MAX_SECONDS => {}
+            _ => self.push(
+                format!("{path}/due_in"),
+                "`due_in` is hours (`48h`) or days (`2d`), at most 365 days",
+            ),
+        }
+        match &sla.escalate_to {
+            Some(WorkflowAssignee::Role { role }) if !declared.contains(role.as_str()) => {
+                self.push(
+                    format!("{path}/escalate_to/role"),
+                    format!("role `{role}` is not declared in application.security.roles"),
+                );
+            }
+            Some(WorkflowAssignee::Column { .. }) => self.push(
+                format!("{path}/escalate_to"),
+                "a task escalates to a role or named users",
+            ),
+            Some(to) if step.assignee.as_ref() == Some(to) => self.push(
+                format!("{path}/escalate_to"),
+                "`escalate_to` is the step's own assignee; escalation would change nothing",
+            ),
+            _ => {}
+        }
+    }
+
     /// Workflows (schema 1.2, E09-001, ADR-0023): ids, subject, roles, step kinds and a step
     /// graph that always ends — every reference resolves, every step is reachable from the
     /// start, every decision has a default route, and there is no loop.
@@ -1162,6 +1197,9 @@ impl Checker<'_> {
                             "only terminal steps have an outcome",
                         );
                     }
+                    if let Some(sla) = &step.sla {
+                        self.workflow_sla(step, sla, &format!("{spath}/sla"), declared);
+                    }
                     for decision in Decision::ALL {
                         let dpath = format!("{spath}/{}", decision.key());
                         match step.next(decision) {
@@ -1178,6 +1216,7 @@ impl Checker<'_> {
                         (step.assignee.is_some(), "assignee"),
                         (step.on_approve.is_some(), "on_approve"),
                         (step.on_reject.is_some(), "on_reject"),
+                        (step.sla.is_some(), "sla"),
                     ] {
                         if present {
                             self.push(

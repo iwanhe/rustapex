@@ -398,6 +398,7 @@ workflows:
 | `on_approve` / `on_reject` | A step id, or a list of routes `{when?, next}`. Every route but the last needs `when`; the last has none and is the default, so a decision always leads somewhere |
 | `when` | `{column, operator, value?}` on the subject row; operators as for dynamic actions (`equals`, `not_equals`, `greater_than`, `less_than`, `is_null`, `is_not_null`) |
 | `status` | Value written to `status_column` when the instance enters the step |
+| `sla` | Approval steps only (E09-009): `due_in` (`48h`, `2d`; at most 365 days) sets the task's due date; `escalate_to` (`role` or `users`, not a column) takes the task over once it is overdue. Without `escalate_to` an overdue task is only marked ([ADR-0025](adr/0025-workflow-sla-delegation.md)) |
 | `return_status` / `cancel_status` | Values written to `status_column` when an approver returns the request or its initiator cancels it (E09-002) |
 
 Publish checks that the graph can run: unknown or duplicate workflow and step ids, unknown

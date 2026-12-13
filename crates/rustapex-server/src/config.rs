@@ -24,6 +24,9 @@ pub struct ServerConfig {
     /// the bound on serving a superseded revision when a change notification is lost.
     /// Zero disables the cache.
     pub metadata_cache_ttl: std::time::Duration,
+    /// How often this replica looks for overdue workflow tasks to escalate (E09-009). Zero
+    /// disables the sweep on this replica; replicas can all sweep, each task is handled once.
+    pub workflow_sweep_interval: std::time::Duration,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

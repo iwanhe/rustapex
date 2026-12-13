@@ -471,6 +471,7 @@ export interface WorkflowStep {
   assignee?: WorkflowAssignee;
   on_approve?: WorkflowNext;
   on_reject?: WorkflowNext;
+  sla?: WorkflowSla;
   /**
    * Result of a terminal step.
    */
@@ -508,6 +509,28 @@ export interface WorkflowCondition {
   column: ColumnName;
   operator: "equals" | "not_equals" | "greater_than" | "less_than" | "is_null" | "is_not_null";
   value?: string | number | boolean;
+}
+/**
+ * Approval steps only (E09-009): the task is due `due_in` after it is created. An overdue task is marked overdue once and, with `escalate_to`, reassigned to that role or those users.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_sla".
+ */
+export interface WorkflowSla {
+  /**
+   * Hours (`48h`) or days (`2d`), at most 365 days.
+   */
+  due_in: string;
+  /**
+   * Who takes the task over when it is overdue: holders of an application role or named users.
+   */
+  escalate_to?: {
+    role?: RoleName;
+    /**
+     * @minItems 1
+     */
+    users?: [Username, ...Username[]];
+  };
 }
 /**
  * Declarative table source.

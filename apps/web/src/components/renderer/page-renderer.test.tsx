@@ -293,6 +293,7 @@ describe("workflow history region (E09-007)", () => {
         at: "2026-12-13T03:00:00Z",
         when: "13 Dec 2026, 10:00",
         actor: "andi",
+        onBehalfOf: null,
         action: "submit",
         label: "Submitted",
         comment: "<b>Please</b> approve",
@@ -302,7 +303,8 @@ describe("workflow history region (E09-007)", () => {
       {
         at: "2026-12-13T04:00:00Z",
         when: "13 Dec 2026, 11:00",
-        actor: "rina",
+        actor: "dewi",
+        onBehalfOf: "rina",
         action: "approve",
         label: "Approved",
         comment: null,
@@ -319,6 +321,7 @@ describe("workflow history region (E09-007)", () => {
     expect(entries[0].textContent).toContain("Submitted by andi · 13 Dec 2026, 10:00");
     expect(entries[0].textContent).toContain("Round 1");
     expect(entries[1].textContent).toContain("Department approval → Finance review");
+    expect(entries[1].textContent).toContain("Approved by dewi on behalf of rina");
     // A comment is text: its markup is shown, never rendered.
     expect(screen.getByTestId("history-comment").textContent).toBe("<b>Please</b> approve");
     expect(entries[0].querySelector("b")).toBeNull();

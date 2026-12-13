@@ -29,5 +29,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0022](0022-runtime-query-sources-and-cascading-lists.md) | Runtime query sources, query lists of values and cascading lists | Accepted |
 | [0023](0023-workflow-metadata.md) | Workflow metadata: a loop-free step graph over one table row | Accepted |
 | [0024](0024-workflow-engine.md) | Workflow engine: locked, idempotent transitions over a pinned definition | Accepted |
+| [0025](0025-workflow-sla-delegation.md) | Workflow due dates, escalation sweep and delegation windows | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

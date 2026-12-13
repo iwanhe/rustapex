@@ -163,7 +163,11 @@ department approval and, above Rp 50,000,000, finance review after it — exactl
 department approval only; a later step's approver cannot act before the earlier step is decided;
 browser test `12-conditional-routing`); approval history ✅ (E09-007: `workflow_history` region
 shows actor, action, time, steps and comment of every round of the open record, oldest first;
-same access as the record's form plus the region's own authorization); delegation and SLA ☐.
+same access as the record's form plus the region's own authorization); delegation and SLA ✅
+(E09-009: step `sla` due dates, overdue marking and escalation to a role or users by a sweep that
+handles each task once across replicas; self-service delegation windows in the inbox — the
+delegate sees and decides the delegator's tasks on their behalf, recorded in trail and audit; not
+transitive, no overlap, never for one's own request; [ADR-0025](adr/0025-workflow-sla-delegation.md)).
 
 ## 10. REST APIs (FR-API)
 
