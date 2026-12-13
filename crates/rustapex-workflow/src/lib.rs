@@ -26,7 +26,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub use engine::{Outcome, SubjectResolver, WorkflowEngine};
+pub use engine::{INBOX_LIMIT, InboxItem, Outcome, SubjectResolver, WorkflowEngine};
 pub use subject::SubjectAccess;
 
 /// Longest comment accepted with an action.

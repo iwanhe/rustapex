@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Task assignment and inbox (E09-003, #44): runtime `GET /api/v1/runtime/apps/{slug}/inbox` (open
+  tasks assigned to the viewer by role, by name or by the record's assignee column, with the record
+  as submitted), `POST …/tasks/{task}/decision` (`approve`, `reject`, `return`, optional comment;
+  only the assignee, otherwise 403; tasks of other applications are 404) and
+  `POST …/workflows/{workflow}/submit` (`{key}`). Web: **Inbox** page at `/apps/{slug}/inbox` with
+  approve, reject and return, linked from the runtime navigation of applications with workflows;
+  the runtime header and navigation moved into a shared `RuntimeChrome` component. The path
+  `/inbox` is reserved in applications with workflows.
+
 - Workflow engine (E09-002, #43, ADR-0024): new crate `rustapex-workflow` and migration
   `20261213000001_workflow_engine` (`workflow_instances`, `workflow_tasks`, append-only
   `workflow_events`). Submit, approve, reject, return and cancel run as one locked platform

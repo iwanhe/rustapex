@@ -409,6 +409,12 @@ signed-in users (not `authentication: false`). Returning a request to its initia
 it are engine actions (E09-004), not steps. Workflows are never sent to the browser by the runtime
 API.
 
+In an application with workflows the runtime path **`/inbox` is reserved** for the approver's inbox
+(E09-003): a page may not use it, and the navigation gets an *Inbox* entry for signed-in users.
+The inbox lists the open tasks assigned to the viewer — by one of their application roles, by
+name, or through the record's assignee column — with the record as submitted (without its status
+column).
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).

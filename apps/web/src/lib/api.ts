@@ -8,13 +8,16 @@ import type { Page } from "./metadata.generated";
 import type {
   AppShell,
   ApplicationSummary,
+  InboxTask,
   ItemError,
   LovPage,
   PageState,
   ReportRows,
   RuntimePageEntry,
   SubmitOutcome,
+  TaskDecision,
   VersionInfo,
+  WorkflowOutcome,
 } from "./types";
 
 /**
@@ -386,6 +389,32 @@ export async function submitPage(
     items: (json.items as Extract<SubmitOutcome, { ok: true }>["items"]) ?? null,
     redirect: (json.redirect as string | null) ?? null,
   };
+}
+
+// --- workflow (E09-003) ------------------------------------------------------------------
+
+/** Open tasks the signed-in viewer may decide. */
+export async function getInbox(slug: string): Promise<InboxTask[]> {
+  const body = await request<{ tasks: InboxTask[] }>(`/api/v1/runtime/apps/${enc(slug)}/inbox`, {
+    session: true,
+  });
+  return body.tasks;
+}
+
+/** Approves, rejects or returns a task. The server checks that the viewer is its assignee. */
+export async function decideTask(
+  slug: string,
+  csrfToken: string,
+  taskId: string,
+  decision: TaskDecision,
+  comment: string | null,
+): Promise<WorkflowOutcome> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/tasks/${enc(taskId)}/decision`, {
+    method: "POST",
+    session: true,
+    body: { decision, comment },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
 }
 
 // --- sign-in (E07-003) -----------------------------------------------------------------

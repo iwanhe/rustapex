@@ -998,6 +998,17 @@ impl Checker<'_> {
         let declared: HashSet<&str> = security
             .map(|s| s.roles.iter().map(String::as_str).collect())
             .unwrap_or_default();
+        for (i, page) in self.def.pages.iter().enumerate() {
+            if page.path == crate::INBOX_PATH {
+                self.push(
+                    format!("/pages/{i}/path"),
+                    format!(
+                        "path `{}` is the workflow inbox in applications with workflows; choose another path",
+                        crate::INBOX_PATH
+                    ),
+                );
+            }
+        }
         let mut ids = HashSet::new();
         for wf in &self.def.workflows {
             let base = format!("/workflows[{}]", wf.id);

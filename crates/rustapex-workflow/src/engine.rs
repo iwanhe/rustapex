@@ -56,6 +56,16 @@ pub trait SubjectResolver: Send + Sync {
     ) -> Result<(Arc<dyn DatabaseAdapter>, SubjectAccess), WorkflowError>;
 }
 
+/// Most tasks one inbox lists.
+pub const INBOX_LIMIT: i64 = 500;
+
+/// An open task with the instance it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InboxItem {
+    pub task: Task,
+    pub instance: Instance,
+}
+
 /// The state after a transition.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Outcome {
@@ -477,6 +487,54 @@ impl WorkflowEngine {
             .into_iter()
             .next()
             .ok_or_else(|| WorkflowError::NotFound(format!("unknown request `{id}`")))
+    }
+
+    /// The open tasks of `application_id` that `actor` may decide (E09-003): tasks of one of
+    /// their roles or naming them, oldest first.
+    pub async fn inbox(
+        &self,
+        application_id: Uuid,
+        actor: &Actor,
+    ) -> Result<Vec<InboxItem>, WorkflowError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "select {TASK_COLUMNS}, {INSTANCE_COLUMNS}
+               from workflow_tasks t join workflow_instances i on i.id = t.instance_id
+              where i.application_id = $1 and i.status = 'running' and t.status = 'open'
+                and (t.assignee_role = any($2) or $3 = any(t.assignee_users))
+              order by t.created_at, t.id
+              limit $4"
+        )))
+        .bind(application_id)
+        .bind(&actor.roles)
+        .bind(&actor.username)
+        .bind(INBOX_LIMIT)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|r| {
+                Ok(InboxItem {
+                    task: task_from_row(r)?,
+                    instance: instance_from_row(r, 11)?,
+                })
+            })
+            .collect()
+    }
+
+    /// A task and its instance.
+    pub async fn task(&self, task_id: Uuid) -> Result<InboxItem, WorkflowError> {
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "select {TASK_COLUMNS}, {INSTANCE_COLUMNS}
+               from workflow_tasks t join workflow_instances i on i.id = t.instance_id
+              where t.id = $1"
+        )))
+        .bind(task_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| WorkflowError::NotFound(format!("unknown task `{task_id}`")))?;
+        Ok(InboxItem {
+            task: task_from_row(&row)?,
+            instance: instance_from_row(&row, 11)?,
+        })
     }
 
     /// The newest instance of a workflow for one record.

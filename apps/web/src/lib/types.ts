@@ -49,6 +49,40 @@ export interface AppShell {
   home_path: string | null;
   settings?: { theme?: string; timezone?: string; locale?: string } | null;
   navigation: { type: "side_menu" | "top_menu" | "none" | null; items: NavigationEntry[] } | null;
+  /** Path of the workflow inbox (E09-003); set for signed-in viewers of apps with workflows. */
+  inbox_path?: string | null;
+}
+
+/** An open workflow task the viewer may decide (E09-003). */
+export interface InboxTask {
+  task_id: string;
+  instance_id: string;
+  workflow_id: string;
+  workflow_name: string;
+  step_id: string;
+  step_name: string;
+  /** Primary key of the record being approved. */
+  key: string;
+  submitted_by: string;
+  submitted_at: string;
+  assigned_at: string;
+  /** The record as submitted. */
+  record: Record<string, unknown>;
+}
+
+export type TaskDecision = "approve" | "reject" | "return";
+
+export interface WorkflowOutcome {
+  instance: {
+    id: string;
+    workflow_id: string;
+    key: string;
+    status: "running" | "approved" | "rejected" | "returned" | "cancelled";
+    current_step: string;
+    current_step_name: string;
+  };
+  open_task: { id: string; step_id: string } | null;
+  replayed: boolean;
 }
 
 export interface RuntimePageEntry {
