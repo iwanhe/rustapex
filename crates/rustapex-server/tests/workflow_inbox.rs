@@ -398,3 +398,170 @@ async fn applications_without_workflows_have_no_inbox(pool: PgPool) {
     );
     assert!(demo.get(API, Some(&rina)).await.json["application"]["inbox_path"].is_null());
 }
+
+const FORM: &str = "/requests/edit";
+
+impl Demo {
+    async fn panel(&self, s: &Session) -> Reply {
+        self.get(&format!("{API}/page/workflow?path={FORM}"), Some(s))
+            .await
+    }
+
+    async fn act(&self, s: &Session, action: &str, comment: Option<&str>) -> Reply {
+        self.post(
+            &format!("{API}/page/workflow"),
+            s,
+            json!({ "path": FORM, "workflow": "purchase_approval", "action": action, "comment": comment }),
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn requesters_submit_and_cancel_from_the_form_page_and_every_action_is_audited(pool: PgPool) {
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let dewi = demo.user("dewi", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let key = demo.request(1_000_000).await;
+    // No record open yet: the workflow is listed but cannot be submitted.
+    let r = demo.panel(&dewi).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert!(r.json["key"].is_null());
+    assert_eq!(r.json["workflows"][0]["id"], "purchase_approval");
+    assert_eq!(r.json["workflows"][0]["can_submit"], false);
+    assert_eq!(
+        demo.act(&dewi, "submit", None).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // agus opens the record: the key lives in his page state, not in the request.
+    let opened = demo
+        .get(
+            &format!("{API}/page/state?path={FORM}&key={key}"),
+            Some(&agus),
+        )
+        .await;
+    assert_eq!(opened.status, StatusCode::OK, "{}", opened.json);
+    let r = demo.panel(&agus).await;
+    assert_eq!(r.json["key"], key.as_str());
+    assert!(r.json["workflows"][0]["status"].is_null());
+    assert_eq!(r.json["workflows"][0]["can_submit"], true);
+    assert_eq!(r.json["workflows"][0]["can_cancel"], false);
+
+    let r = demo.act(&agus, "submit", Some("Please approve")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["instance"]["status"], "running");
+    let r = demo.panel(&agus).await;
+    let wf = &r.json["workflows"][0];
+    assert_eq!(wf["status"], "running");
+    assert_eq!(wf["current_step_name"], "Department approval");
+    assert_eq!(wf["submitted_by"], "agus");
+    assert_eq!(
+        (wf["can_submit"].clone(), wf["can_cancel"].clone()),
+        (json!(false), json!(true))
+    );
+
+    // dewi opens the same record: she sees the state but may not cancel agus's request.
+    demo.get(
+        &format!("{API}/page/state?path={FORM}&key={key}"),
+        Some(&dewi),
+    )
+    .await;
+    assert_eq!(
+        demo.panel(&dewi).await.json["workflows"][0]["can_cancel"],
+        false
+    );
+    assert_eq!(
+        demo.act(&dewi, "cancel", None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Bad input; the approver cannot open the form page at all.
+    assert_eq!(
+        demo.act(&agus, "explode", None).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let r = demo
+        .post(
+            &format!("{API}/page/workflow"),
+            &agus,
+            json!({ "path": FORM, "workflow": "nope", "action": "submit" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+    assert_eq!(demo.panel(&rina).await.status, StatusCode::FORBIDDEN);
+
+    let r = demo.act(&agus, "cancel", Some("Changed my mind")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["instance"]["status"], "cancelled");
+    assert_eq!(
+        demo.panel(&agus).await.json["workflows"][0]["can_submit"],
+        true,
+        "a cancelled request can be submitted again"
+    );
+    // Cancelling again through the record API is a replay.
+    let r = demo
+        .post(
+            &format!("{API}/workflows/purchase_approval/cancel"),
+            &agus,
+            json!({ "key": key }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["replayed"], true);
+
+    // Submit again and let rina approve it from her inbox, with a comment.
+    demo.act(&agus, "submit", None).await;
+    let task = demo.inbox(&rina).await[0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    demo.decide(&rina, &task, "approve", Some("Within budget"))
+        .await;
+    let r = demo
+        .post(
+            &format!("{API}/workflows/purchase_approval/cancel"),
+            &agus,
+            json!({ "key": key }),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::CONFLICT,
+        "an approved request cannot be cancelled: {}",
+        r.json
+    );
+
+    // Each action audited with actor and comment (AC E09-004), with IP and request id fields.
+    let rows: Vec<(String, String, Value, Option<String>)> = sqlx::query_as(
+        "select action, actor, new_data, correlation_id from audit_logs
+          where object_type = 'workflow_instance' order by created_at, id",
+    )
+    .fetch_all(&demo.pool)
+    .await
+    .unwrap();
+    let summary: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.0.as_str(),
+                r.1.as_str(),
+                r.2["comment"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("workflow_submit", "agus", "Please approve"),
+            ("workflow_cancel", "agus", "Changed my mind"),
+            ("workflow_submit", "agus", ""),
+            ("workflow_approve", "rina", "Within budget"),
+        ]
+    );
+    assert!(
+        rows.iter().all(|r| r.3.is_some()),
+        "every entry carries the request id"
+    );
+    assert!(rows.iter().all(|r| r.2["key"] == key.as_str()));
+}

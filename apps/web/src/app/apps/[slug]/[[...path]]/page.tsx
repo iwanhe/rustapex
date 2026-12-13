@@ -5,14 +5,24 @@ import { Suspense } from "react";
 
 import { PageRenderer, type ReportView } from "@/components/renderer/page-renderer";
 import { RuntimeChrome } from "@/components/renderer/runtime-chrome";
+import { WorkflowPanel } from "@/components/renderer/workflow-panel";
 import type { FormBinding } from "@/components/renderer/form-region";
 import { ErrorPanel } from "@/components/ui/error-panel";
-import { ApiError, getAppShell, getPageState, getRegionRows, getRuntimePage, getSession } from "@/lib/api";
+import {
+  ApiError,
+  getAppShell,
+  getPageState,
+  getPageWorkflows,
+  getRegionRows,
+  getRuntimePage,
+  getSession,
+} from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
+import type { PageWorkflow } from "@/lib/types";
 import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
 import { querySource, tableSource } from "@/lib/sources";
 
-import { searchLovAction, submitPageAction } from "./actions";
+import { searchLovAction, submitPageAction, workflowAction } from "./actions";
 
 /**
  * Runtime UI: renders any published application page from its metadata.
@@ -156,10 +166,39 @@ async function Runtime({
 
   const app = { ...current.application, inbox_path: shell.application.inbox_path ?? null };
   const pagePaths = Object.fromEntries(shell.pages.map((p) => [p.id, p.path]));
+  // Approval of the open record (E09-004): only in applications with workflows, on a form page
+  // bound to a saved record.
+  const workflows =
+    app.inbox_path && form && !form.filter && form.key
+      ? await loadPageWorkflows(slug, current.page.path)
+      : [];
+  const result = typeof search.workflow === "string" ? search.workflow : undefined;
 
   return (
     <RuntimeChrome app={app} revision={current.revision} session={session} activePageId={current.page.id}>
       <PageRenderer ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports }} />
+      {form?.key && workflows.length > 0 && (
+        <WorkflowPanel
+          slug={app.slug}
+          path={current.page.path}
+          recordKey={form.key}
+          workflows={workflows}
+          result={result}
+          action={workflowAction}
+        />
+      )}
     </RuntimeChrome>
   );
+}
+
+/** The workflows of the page's open record; a failure hides the panel instead of the page. */
+async function loadPageWorkflows(slug: string, path: string): Promise<PageWorkflow[]> {
+  try {
+    return (await getPageWorkflows(slug, path)).workflows;
+  } catch (error) {
+    if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
+      console.error("workflow panel failed", error);
+    }
+    return [];
+  }
 }

@@ -145,7 +145,7 @@ impl Fixture {
     }
 
     async fn submit(&self, key: &str, actor: &Actor) -> Result<Outcome, WorkflowError> {
-        self.engine.submit(self.app, WF, key, actor).await
+        self.engine.submit(self.app, WF, key, actor, None).await
     }
 
     async fn event_count(&self) -> i64 {
@@ -269,7 +269,7 @@ async fn invalid_transitions_are_refused_and_change_nothing(pool: PgPool) {
     assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
     let err = f
         .engine
-        .submit(f.app, "no_such_workflow", &key, &agus())
+        .submit(f.app, "no_such_workflow", &key, &agus(), None)
         .await
         .unwrap_err();
     assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
@@ -279,7 +279,7 @@ async fn invalid_transitions_are_refused_and_change_nothing(pool: PgPool) {
     assert!(matches!(err, WorkflowError::Invalid(_)), "{err}");
     let err = f
         .engine
-        .submit(Uuid::now_v7(), WF, &key, &agus())
+        .submit(Uuid::now_v7(), WF, &key, &agus(), None)
         .await
         .unwrap_err();
     assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
@@ -655,4 +655,119 @@ async fn column_assignees_and_append_only_trail(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("append-only"), "{err}");
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn every_transition_is_audited_with_actor_and_comment(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let with_request = |a: Actor| a.with_request(Some("203.0.113.9".into()), Some("req-42".into()));
+    let key = f.request(75_000_000).await;
+
+    let started = f
+        .engine
+        .submit(
+            f.app,
+            WF,
+            &key,
+            &with_request(agus()),
+            Some("Urgent: server room"),
+        )
+        .await
+        .unwrap();
+    let approved = f
+        .engine
+        .decide(
+            task(&started),
+            TaskDecision::Approve,
+            &with_request(rina()),
+            Some("Fine by me"),
+        )
+        .await
+        .unwrap();
+    // A replay writes no second audit entry.
+    f.engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    f.engine
+        .decide(
+            task(&approved),
+            TaskDecision::Return,
+            &fina(),
+            Some("Attach the quote"),
+        )
+        .await
+        .unwrap();
+    let again = f.submit(&key, &agus()).await.unwrap();
+    f.engine
+        .cancel(again.instance.id, &agus(), Some("Bought elsewhere"))
+        .await
+        .unwrap();
+    // A refused action writes nothing.
+    let other = f.request(1_000).await;
+    let run = f.submit(&other, &agus()).await.unwrap();
+    f.engine
+        .decide(
+            task(&run),
+            TaskDecision::Reject,
+            &agus(),
+            Some("self-reject"),
+        )
+        .await
+        .unwrap_err();
+    f.engine
+        .decide(task(&run), TaskDecision::Reject, &budi(), Some("No budget"))
+        .await
+        .unwrap();
+
+    type AuditRow = (
+        String,
+        String,
+        String,
+        Json,
+        Option<String>,
+        Option<String>,
+        Option<Uuid>,
+    );
+    let rows: Vec<AuditRow> = sqlx::query_as(
+        "select action, actor, object_type, new_data, host(ip_address), correlation_id,
+                    application_id
+               from audit_logs where action like 'workflow_%' order by created_at, id",
+    )
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    let summary: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.0.as_str(),
+                r.1.as_str(),
+                r.3["comment"].as_str().unwrap_or(""),
+                r.3["status"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("workflow_submit", "agus", "Urgent: server room", "running"),
+            ("workflow_approve", "rina", "Fine by me", "running"),
+            ("workflow_return", "fina", "Attach the quote", "returned"),
+            ("workflow_submit", "agus", "", "running"),
+            ("workflow_cancel", "agus", "Bought elsewhere", "cancelled"),
+            ("workflow_submit", "agus", "", "running"),
+            ("workflow_reject", "budi", "No budget", "rejected"),
+        ]
+    );
+    let first = &rows[0];
+    assert_eq!(first.2, "workflow_instance");
+    assert_eq!(first.3["key"], key.as_str());
+    assert_eq!(first.3["workflow"], WF);
+    assert_eq!(first.3["to_step"], "department_approval");
+    assert_eq!(first.4.as_deref(), Some("203.0.113.9"));
+    assert_eq!(first.5.as_deref(), Some("req-42"));
+    assert_eq!(first.6, Some(f.app));
+    assert_eq!(rows[1].3["from_step"], "department_approval");
+    assert_eq!(rows[1].3["to_step"], "finance_review");
 }

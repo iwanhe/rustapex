@@ -157,7 +157,9 @@ impl WorkflowEngine {
         workflow_id: &str,
         business_key: &str,
         actor: &Actor,
+        comment: Option<&str>,
     ) -> Result<Outcome, WorkflowError> {
+        let comment = comment_text(comment)?;
         let key = business_key.trim();
         if key.is_empty() || key.chars().count() > MAX_KEY_CHARS {
             return Err(WorkflowError::Invalid(format!(
@@ -246,9 +248,26 @@ impl WorkflowEngine {
             Some(task_id),
             "submit",
             &actor.username,
-            None,
+            comment.as_deref(),
             None,
             Some(&first.id),
+        )
+        .await?;
+        audit(
+            &mut tx,
+            application_id,
+            "submit",
+            actor,
+            &Audited {
+                instance_id,
+                workflow_id,
+                key,
+                task_id: Some(task_id),
+                from_step: None,
+                to_step: Some(&first.id),
+                status: InstanceStatus::Running,
+                comment: comment.as_deref(),
+            },
         )
         .await?;
         access
@@ -397,6 +416,28 @@ impl WorkflowEngine {
             to_step,
         )
         .await?;
+        let new_status: Option<String> =
+            sqlx::query_scalar("select status from workflow_instances where id = $1")
+                .bind(instance.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        audit(
+            &mut tx,
+            instance.application_id,
+            decision.as_str(),
+            actor,
+            &Audited {
+                instance_id: instance.id,
+                workflow_id: &instance.workflow_id,
+                key: &instance.business_key,
+                task_id: Some(task.id),
+                from_step: Some(&current.id),
+                to_step,
+                status: InstanceStatus::parse(new_status.as_deref().unwrap_or("running"))?,
+                comment: comment.as_deref(),
+            },
+        )
+        .await?;
         if status.is_some() {
             let (db, access) = self.subjects.subject(&def, wf).await?;
             access
@@ -461,6 +502,23 @@ impl WorkflowEngine {
             comment.as_deref(),
             Some(&instance.current_step),
             None,
+        )
+        .await?;
+        audit(
+            &mut tx,
+            instance.application_id,
+            "cancel",
+            actor,
+            &Audited {
+                instance_id: instance.id,
+                workflow_id: &instance.workflow_id,
+                key: &instance.business_key,
+                task_id,
+                from_step: Some(&instance.current_step),
+                to_step: None,
+                status: InstanceStatus::Cancelled,
+                comment: comment.as_deref(),
+            },
         )
         .await?;
         let def = self.version(instance.version_id).await?;
@@ -748,6 +806,55 @@ async fn insert_event(
     .bind(comment)
     .bind(from_step)
     .bind(to_step)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// What an audit entry says about a transition.
+struct Audited<'a> {
+    instance_id: Uuid,
+    workflow_id: &'a str,
+    key: &'a str,
+    task_id: Option<Uuid>,
+    from_step: Option<&'a str>,
+    to_step: Option<&'a str>,
+    status: InstanceStatus,
+    comment: Option<&'a str>,
+}
+
+/// One `audit_logs` entry per transition (E09-004), written in the transition's transaction so
+/// a transition is never committed without its audit (ADR-0010).
+async fn audit(
+    tx: &mut Transaction<'_, Postgres>,
+    application_id: Uuid,
+    action: &str,
+    actor: &Actor,
+    what: &Audited<'_>,
+) -> Result<(), WorkflowError> {
+    sqlx::query(
+        "insert into audit_logs
+            (id, workspace_id, application_id, actor, action, object_type, object_id, new_data,
+             ip_address, correlation_id)
+         select $1, a.workspace_id, a.id, $3, $4, 'workflow_instance', $5, $6, $7::inet, $8
+           from applications a where a.id = $2",
+    )
+    .bind(rustapex_core::new_id())
+    .bind(application_id)
+    .bind(&actor.username)
+    .bind(format!("workflow_{action}"))
+    .bind(what.instance_id.to_string())
+    .bind(serde_json::json!({
+        "workflow": what.workflow_id,
+        "key": what.key,
+        "task_id": what.task_id,
+        "from_step": what.from_step,
+        "to_step": what.to_step,
+        "status": what.status.as_str(),
+        "comment": what.comment,
+    }))
+    .bind(actor.ip.as_deref())
+    .bind(actor.request_id.as_deref())
     .execute(&mut **tx)
     .await?;
     Ok(())
