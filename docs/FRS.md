@@ -144,7 +144,10 @@ changing an item the user may not change is refused and audited; row-level polic
 ## 9. Workflow (FR-WF)
 
 Submit, approve, reject, return, cancel; sequential and conditional approval; assignment;
-delegation and SLA (P1). **Status:** ☐ (Phase 3).
+delegation and SLA (P1). **Status:** workflow metadata ✅ (E09-001: schema 1.2 `workflows`, approval
+and terminal steps, role/user/column assignees, conditional routes with a default, publish refuses
+unknown, unreachable and looping steps; [ADR-0023](adr/0023-workflow-metadata.md)); state engine,
+inbox, actions, history, delegation and SLA ☐.
 
 ## 10. REST APIs (FR-API)
 
@@ -192,7 +195,7 @@ Performance targets must be measured with benchmarks, not claimed.
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
 | E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ✅ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); Page Designer palette from the schema enums (E08-004), canvas on the runtime renderer with selection (E08-005) and component tree with move/remove (E08-006) ✅ (ADR-0018); schema-driven property inspector with discovery pickers (E08-007), drag/drop with drop constraints and keyboard alternative (E08-008), draft preview at desktop/tablet/mobile width for `apps:read` roles only (E08-009) ✅ (ADR-0019); undo/redo with keyboard shortcuts (E08-011), CRUD pages generated from a table in the Builder and `rustapex app generate` (E08-012), structural and YAML diff of two revisions (E08-013) ✅ (ADR-0020) |
-| E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ☐ |
+| E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ◐ metadata ✅ |
 | E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅, `init` E10-001); package, promotion, rollback (P1, rollback ✅) | ◐ P0 done |
 
 ## MVP acceptance criteria (Definition of Done for 0.5)

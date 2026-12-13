@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Workflow metadata (E09-001, #42, ADR-0023): schema **1.2** adds `workflows` — a subject table
+  row, a start step and its roles, `approval` steps (assignee by role, named users or a column of
+  the row; `on_approve` / `on_reject` as a step id or conditional routes with a default) and
+  `terminal` steps with an outcome, plus an optional status column. Publish refuses unknown and
+  duplicate ids, undeclared roles, wrong fields for a step type, routes without a default, a step
+  leading to itself, unreachable steps and loops. `rustapex_metadata::workflow` exposes the step
+  graph. The Purchase Request example declares department approval with finance review above
+  Rp 50,000,000 (app version 1.4.0).
+
 - Dynamic actions run (E04-013, #49, ADR-0021): `change` and `load` actions show, hide, enable,
   disable and set items and show or hide regions in the browser on open and on every change;
   `click` actions run `alert`, `navigate`, `submit` and `refresh`. On submit the server evaluates
@@ -38,6 +47,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Metadata schema 1.2 is the latest version: `upgrade` produces 1.2 (only `schema_version`
+  changes) and new applications from the Builder start at 1.2. 1.0 and 1.1 documents stay valid.
 - **Breaking (publish):** dynamic actions the runtime cannot run are refused: steps not allowed for
   their event, wrong targets, missing `alert` messages or `submit` buttons, `refresh` on
   `change`/`load`, and `execute_query` (#49; it stays refused, ADR-0022).

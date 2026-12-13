@@ -27,5 +27,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0020](0020-undo-diff-crud-generator.md) | Undo and redo from draft snapshots, structural diff, server-side CRUD generator | Accepted |
 | [0021](0021-dynamic-actions-and-optimistic-locking.md) | Dynamic actions as shared state rules, re-checked on submit; optimistic locking | Accepted |
 | [0022](0022-runtime-query-sources-and-cascading-lists.md) | Runtime query sources, query lists of values and cascading lists | Accepted |
+| [0023](0023-workflow-metadata.md) | Workflow metadata: a loop-free step graph over one table row | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

@@ -1,0 +1,385 @@
+//! Workflow metadata (schema 1.2, E09-001): positive and negative cases.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::model::{WorkflowAssignee, WorkflowNext, WorkflowOutcome};
+use crate::workflow::Decision;
+
+/// An application with one sequential approval: manager, then finance above 1000.
+fn doc() -> Value {
+    json!({
+        "schema_version": "1.2",
+        "application": {
+            "id": "app_wf", "name": "Wf", "slug": "wf", "version": "0.1.0",
+            "security": { "roles": ["REQUESTER", "MANAGER", "FINANCE"] }
+        },
+        "datasources": { "primary": { "type": "postgres", "connection_secret": "RUSTAPEX_DB_PRIMARY" } },
+        "pages": [ { "id": "home", "page_number": 1, "name": "Home", "path": "/" } ],
+        "workflows": [ {
+            "id": "approval",
+            "name": "Approval",
+            "subject": { "datasource": "primary", "table": "requests", "primary_key": "id", "status_column": "status" },
+            "start": { "step": "manager", "roles": ["REQUESTER"] },
+            "steps": [
+                {
+                    "id": "manager", "type": "approval", "status": "PENDING",
+                    "assignee": { "column": "manager_username" },
+                    "on_approve": [
+                        { "when": { "column": "amount", "operator": "greater_than", "value": 1000 }, "next": "finance" },
+                        { "next": "approved" }
+                    ],
+                    "on_reject": "rejected"
+                },
+                {
+                    "id": "finance", "type": "approval",
+                    "assignee": { "role": "FINANCE" },
+                    "on_approve": "approved",
+                    "on_reject": "rejected"
+                },
+                { "id": "approved", "type": "terminal", "status": "APPROVED", "outcome": "approved" },
+                { "id": "rejected", "type": "terminal", "status": "REJECTED", "outcome": "rejected" }
+            ]
+        } ]
+    })
+}
+
+/// `doc()` with `edit` applied to its workflow.
+fn with(edit: impl FnOnce(&mut Value)) -> Value {
+    let mut d = doc();
+    edit(&mut d["workflows"][0]);
+    d
+}
+
+fn step<'a>(wf: &'a mut Value, id: &str) -> &'a mut Value {
+    wf["steps"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["id"] == id)
+        .unwrap()
+}
+
+fn semantic(doc: &Value) -> Vec<Issue> {
+    let issues = validate(doc)
+        .expect_err("expected validation to fail")
+        .issues;
+    assert!(
+        issues.iter().all(|i| i.kind == IssueKind::Semantic),
+        "expected only semantic issues: {issues:?}"
+    );
+    issues
+}
+
+fn assert_issue(doc: &Value, path: &str, needle: &str) {
+    let issues = semantic(doc);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.path == path && i.message.contains(needle)),
+        "no issue at `{path}` containing `{needle}`; got {issues:#?}"
+    );
+}
+
+#[test]
+fn a_valid_workflow_round_trips() {
+    let v = validate(&doc()).unwrap();
+    let wf = v.definition.workflow("approval").unwrap();
+    assert_eq!(wf.steps.len(), 4);
+    assert_eq!(
+        wf.step("manager").unwrap().assignee,
+        Some(WorkflowAssignee::Column {
+            column: "manager_username".into()
+        })
+    );
+    assert_eq!(
+        wf.step("finance").unwrap().assignee,
+        Some(WorkflowAssignee::Role {
+            role: "FINANCE".into()
+        })
+    );
+    assert_eq!(
+        wf.step("approved").unwrap().outcome,
+        Some(WorkflowOutcome::Approved)
+    );
+    // Serialising gives back the same document (and so the same checksum).
+    let again = validate(&v.document).unwrap();
+    assert_eq!(again.checksum, v.checksum);
+    let yaml = to_string(&v.definition, Format::Yaml).unwrap();
+    assert_eq!(load(&yaml, Format::Yaml).unwrap().checksum, v.checksum);
+}
+
+#[test]
+fn named_users_are_an_assignee() {
+    let d =
+        with(|wf| step(wf, "finance")["assignee"] = json!({ "users": ["budi", "rina.s@corp"] }));
+    let v = validate(&d).unwrap();
+    assert!(matches!(
+        v.definition.workflows[0].step("finance").unwrap().assignee,
+        Some(WorkflowAssignee::Users { ref users }) if users.len() == 2
+    ));
+}
+
+#[test]
+fn step_graph_helpers() {
+    let v = validate(&doc()).unwrap();
+    let wf = &v.definition.workflows[0];
+    let manager = wf.step("manager").unwrap();
+    let routes = manager.next(Decision::Approve).unwrap().routes();
+    assert_eq!(routes.len(), 2);
+    assert_eq!(routes[0].1, "finance");
+    assert!(routes[0].0.is_some() && routes[1].0.is_none());
+    assert_eq!(manager.successors(), ["finance", "approved", "rejected"]);
+    assert_eq!(wf.reachable().len(), 4);
+    assert!(wf.find_cycle().is_none());
+    assert!(matches!(
+        wf.step("finance").unwrap().on_reject,
+        Some(WorkflowNext::Step(ref s)) if s == "rejected"
+    ));
+}
+
+#[test]
+fn workflows_need_schema_1_2_and_signed_in_users() {
+    let mut d = doc();
+    d["schema_version"] = json!("1.1");
+    assert_issue(&d, "/workflows", "schema_version: \"1.2\"");
+
+    let mut d = doc();
+    d["application"]["security"]["authentication"] = json!(false);
+    assert_issue(&d, "/workflows", "signed-in users");
+}
+
+#[test]
+fn older_documents_upgrade_to_1_2_unchanged() {
+    let mut d = doc();
+    d.as_object_mut().unwrap().remove("workflows");
+    d["schema_version"] = json!("1.1");
+    let up = upgrade(&d).unwrap();
+    assert_eq!(up.definition.schema_version, "1.2");
+    assert!(up.definition.workflows.is_empty());
+    assert!(
+        up.document.get("workflows").is_none(),
+        "no empty list added"
+    );
+}
+
+#[test]
+fn references_to_datasources_roles_and_steps_must_resolve() {
+    assert_issue(
+        &with(|wf| wf["subject"]["datasource"] = json!("other")),
+        "/workflows[approval]/subject/datasource",
+        "unknown datasource `other`",
+    );
+    assert_issue(
+        &with(|wf| wf["start"]["roles"] = json!(["CLERK"])),
+        "/workflows[approval]/start/roles",
+        "role `CLERK` is not declared",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "finance")["assignee"] = json!({ "role": "AUDITOR" })),
+        "/workflows[approval]/steps[finance]/assignee/role",
+        "role `AUDITOR` is not declared",
+    );
+    assert_issue(
+        &with(|wf| wf["start"]["step"] = json!("nowhere")),
+        "/workflows[approval]/start/step",
+        "unknown step `nowhere`",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "finance")["on_approve"] = json!("done")),
+        "/workflows[approval]/steps[finance]/on_approve",
+        "unknown step `done`",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "manager")["on_approve"][0]["next"] = json!("hr")),
+        "/workflows[approval]/steps[manager]/on_approve/0/next",
+        "unknown step `hr`",
+    );
+}
+
+#[test]
+fn ids_are_unique() {
+    let mut d = doc();
+    let copy = d["workflows"][0].clone();
+    d["workflows"].as_array_mut().unwrap().push(copy);
+    assert_issue(&d, "/workflows[approval]", "duplicate workflow id");
+
+    let d = with(|wf| step(wf, "rejected")["id"] = json!("approved"));
+    let issues = semantic(&d);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.message.contains("duplicate step id `approved`"))
+    );
+}
+
+#[test]
+fn step_kinds_have_their_own_fields() {
+    assert_issue(
+        &with(|wf| wf["start"]["step"] = json!("approved")),
+        "/workflows[approval]/start/step",
+        "must be an approval step",
+    );
+    assert_issue(
+        &with(|wf| {
+            step(wf, "finance")
+                .as_object_mut()
+                .unwrap()
+                .remove("assignee");
+        }),
+        "/workflows[approval]/steps[finance]/assignee",
+        "needs an `assignee`",
+    );
+    assert_issue(
+        &with(|wf| {
+            step(wf, "finance")
+                .as_object_mut()
+                .unwrap()
+                .remove("on_reject");
+        }),
+        "/workflows[approval]/steps[finance]/on_reject",
+        "needs `on_reject`",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "finance")["outcome"] = json!("approved")),
+        "/workflows[approval]/steps[finance]/outcome",
+        "only terminal steps",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "approved")["on_approve"] = json!("rejected")),
+        "/workflows[approval]/steps[approved]/on_approve",
+        "a terminal step has no `on_approve`",
+    );
+    assert_issue(
+        &with(|wf| {
+            step(wf, "rejected")
+                .as_object_mut()
+                .unwrap()
+                .remove("outcome");
+        }),
+        "/workflows[approval]/steps[rejected]/outcome",
+        "needs an `outcome`",
+    );
+    assert_issue(
+        &with(|wf| {
+            wf["subject"]
+                .as_object_mut()
+                .unwrap()
+                .remove("status_column");
+        }),
+        "/workflows[approval]/steps[manager]/status",
+        "needs `subject.status_column`",
+    );
+}
+
+#[test]
+fn routes_need_exactly_one_default_at_the_end() {
+    // Last route has a condition: a decision could lead nowhere.
+    assert_issue(
+        &with(|wf| {
+            step(wf, "manager")["on_approve"][1]["when"] =
+                json!({ "column": "amount", "operator": "less_than", "value": 1000 });
+        }),
+        "/workflows[approval]/steps[manager]/on_approve/1/when",
+        "the last route is the default",
+    );
+    // A default before the end hides the routes after it.
+    assert_issue(
+        &with(|wf| {
+            step(wf, "manager")["on_approve"] = json!([
+                { "next": "approved" },
+                { "when": { "column": "amount", "operator": "greater_than", "value": 1000 }, "next": "finance" }
+            ]);
+        }),
+        "/workflows[approval]/steps[manager]/on_approve/0/when",
+        "only the last route may omit `when`",
+    );
+}
+
+#[test]
+fn conditions_take_values_that_fit_their_operator() {
+    let cond = |c: Value| with(move |wf| step(wf, "manager")["on_approve"][0]["when"] = c);
+    let path = "/workflows[approval]/steps[manager]/on_approve/0/when/value";
+    assert_issue(
+        &cond(json!({ "column": "amount", "operator": "equals" })),
+        path,
+        "compares with a `value`",
+    );
+    assert_issue(
+        &cond(json!({ "column": "amount", "operator": "is_null", "value": 1 })),
+        path,
+        "takes no `value`",
+    );
+    assert_issue(
+        &cond(json!({ "column": "amount", "operator": "greater_than", "value": "lots" })),
+        path,
+        "a number or a date",
+    );
+    assert!(
+        validate(&cond(
+            json!({ "column": "urgent", "operator": "equals", "value": true })
+        ))
+        .is_ok()
+    );
+    assert!(
+        validate(&cond(
+            json!({ "column": "approver", "operator": "is_not_null" })
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_graph_always_ends() {
+    // Unreachable step.
+    let d = with(|wf| step(wf, "manager")["on_approve"] = json!("approved"));
+    assert_issue(
+        &d,
+        "/workflows[approval]/steps[finance]",
+        "can never be reached",
+    );
+    // A step leading to itself.
+    assert_issue(
+        &with(|wf| step(wf, "finance")["on_reject"] = json!("finance")),
+        "/workflows[approval]/steps[finance]/on_reject",
+        "cannot lead to itself",
+    );
+    // A loop over two steps: finance sends rejections back to the manager.
+    let d = with(|wf| step(wf, "finance")["on_reject"] = json!("manager"));
+    let issues = semantic(&d);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.path == "/workflows[approval]/steps" && i.message.contains("form a loop")),
+        "{issues:#?}"
+    );
+}
+
+#[test]
+fn the_schema_refuses_malformed_workflows() {
+    let schema_error = |d: &Value| {
+        let issues = validate(d).expect_err("expected a schema error").issues;
+        assert!(
+            issues.iter().any(|i| i.kind == IssueKind::Schema),
+            "{issues:?}"
+        );
+    };
+    // Two ways to resolve the approver at once.
+    schema_error(&with(|wf| {
+        step(wf, "finance")["assignee"] = json!({ "role": "FINANCE", "users": ["budi"] });
+    }));
+    schema_error(&with(|wf| step(wf, "finance")["assignee"] = json!({})));
+    schema_error(&with(|wf| step(wf, "finance")["type"] = json!("notify")));
+    schema_error(&with(|wf| step(wf, "finance")["on_approve"] = json!([])));
+    schema_error(&with(|wf| step(wf, "finance")["on_approve"] = json!(7)));
+    schema_error(&with(|wf| {
+        step(wf, "finance")["assignee"] = json!({ "users": ["Budi Santoso"] });
+    }));
+    schema_error(&with(|wf| {
+        step(wf, "finance")["script"] = json!("approve_all()");
+    }));
+    schema_error(&with(|wf| {
+        wf["steps"] = json!([{ "id": "only", "type": "terminal", "outcome": "approved" }])
+    }));
+}

@@ -154,6 +154,20 @@ export type Validation = {
   message?: PlainText;
 };
 /**
+ * Platform user name (lower case).
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "username".
+ */
+export type Username = string;
+/**
+ * The next step: a step id, or routes tried in order. Every route but the last has a `when` condition; the last has none and is the default.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_next".
+ */
+export type WorkflowNext = Identifier | [WorkflowRoute, ...WorkflowRoute[]];
+/**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "order_by".
  */
@@ -170,13 +184,13 @@ export type OrderBy = {
 export type BindName = string;
 
 /**
- * Metadata schema v1.1 (1.0 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.2 (1.0 and 1.1 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources; every 1.0 document is also a valid 1.1 document.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1";
+  schema_version: "1.0" | "1.1" | "1.2";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -188,6 +202,10 @@ export interface RustAPEXApplicationDefinition {
    * @minItems 1
    */
   pages: [Page, ...Page[]];
+  /**
+   * Declarative approval workflows (schema 1.2). A workflow moves one row of a table (its subject) through approval steps to a terminal step. No code: approvers, routes and conditions are data.
+   */
+  workflows?: Workflow[];
 }
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -376,6 +394,108 @@ export interface DynamicAction {
       value?: string | number | boolean | null;
     }[]
   ];
+}
+/**
+ * An approval workflow (E09-001).
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow".
+ */
+export interface Workflow {
+  id: Identifier;
+  name: Label;
+  description?: PlainText;
+  subject: WorkflowSubject;
+  /**
+   * Where an instance begins and who may start (submit) one.
+   */
+  start: {
+    /**
+     * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+     */
+    step: string;
+    /**
+     * Application roles allowed to start the workflow. Omit to allow any signed-in user of the application.
+     *
+     * @minItems 1
+     */
+    roles?: [RoleName, ...RoleName[]];
+  };
+  /**
+   * @minItems 2
+   */
+  steps: [WorkflowStep, WorkflowStep, ...WorkflowStep[]];
+}
+/**
+ * The table row a workflow instance approves, identified by its primary key.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_subject".
+ */
+export interface WorkflowSubject {
+  datasource: Identifier;
+  schema?: ColumnName;
+  table: ColumnName;
+  primary_key: ColumnName;
+  /**
+   * Database column or table name (unquoted identifier).
+   */
+  status_column?: string;
+}
+/**
+ * An approval step (assignee, on_approve, on_reject) or a terminal step (outcome).
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_step".
+ */
+export interface WorkflowStep {
+  id: Identifier;
+  type: "approval" | "terminal";
+  name?: Label;
+  /**
+   * Value written to the subject's status_column when the instance enters this step.
+   */
+  status?: string;
+  assignee?: WorkflowAssignee;
+  on_approve?: WorkflowNext;
+  on_reject?: WorkflowNext;
+  /**
+   * Result of a terminal step.
+   */
+  outcome?: "approved" | "rejected";
+}
+/**
+ * Who may act on an approval step: holders of an application role, named users, or the user named in a column of the subject row.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_assignee".
+ */
+export interface WorkflowAssignee {
+  role?: RoleName;
+  /**
+   * @minItems 1
+   */
+  users?: [Username, ...Username[]];
+  column?: ColumnName;
+}
+/**
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_route".
+ */
+export interface WorkflowRoute {
+  when?: WorkflowCondition;
+  next: Identifier;
+}
+/**
+ * Compares a column of the subject row with a constant, read when the route is taken.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "workflow_condition".
+ */
+export interface WorkflowCondition {
+  column: ColumnName;
+  operator: "equals" | "not_equals" | "greater_than" | "less_than" | "is_null" | "is_not_null";
+  value?: string | number | boolean;
 }
 /**
  * Declarative table source.

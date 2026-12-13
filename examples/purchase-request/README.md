@@ -63,8 +63,10 @@ and in the browser (`tests/e2e`).
 
 These are known limits, not configuration you can switch on:
 
-- **Approval workflow and row ownership.** `status` is display-only and stays `DRAFT`; any
-  `APP_USER` may edit any request.
+- **Approval workflow and row ownership.** `app.yaml` already declares the approval workflow
+  (department approval, then finance review above Rp 50,000,000; schema 1.2, ADR-0023), but the
+  engine that runs it arrives with E09-002…E09-004. Until then `status` is display-only and stays
+  `DRAFT`, and any `APP_USER` may edit any request.
 - **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
 - **Cascading lists of values.** The demo has no list that depends on another item; the
   runtime supports them (`lov.parents`, see `docs/METADATA-SCHEMA.md`).

@@ -183,7 +183,11 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.3.0", "version: 1.3.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.4.0", "version: 1.4.1");
+    assert_ne!(
+        v2, PURCHASE_REQUEST,
+        "the example version changed; update this test"
+    );
     call(
         &app,
         Method::PUT,
