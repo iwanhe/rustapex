@@ -663,7 +663,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "report",
           "interactive_report",
           "breadcrumb",
-          "alert"
+          "alert",
+          "workflow_history"
         ]
       },
       "title": {
@@ -710,6 +711,14 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
         "type": "object",
         "shape": "authorization"
+      },
+      "workflow": {
+        "required": false,
+        "description": "Workflow history regions only (schema 1.2): the workflow whose approval trail the region shows for the record the page's form region opened.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
       },
       "row_link": {
         "required": false,

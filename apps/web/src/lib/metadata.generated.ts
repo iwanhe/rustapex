@@ -287,7 +287,7 @@ export interface Region {
   /**
    * Allowlisted component type. Unknown types are rejected.
    */
-  type: "container" | "region" | "form" | "report" | "interactive_report" | "breadcrumb" | "alert";
+  type: "container" | "region" | "form" | "report" | "interactive_report" | "breadcrumb" | "alert" | "workflow_history";
   title?: Label;
   text?: PlainText;
   variant?: "info" | "success" | "warning" | "danger";
@@ -297,6 +297,10 @@ export interface Region {
    */
   source?: TableSource | QuerySource;
   authorization?: Authorization;
+  /**
+   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   */
+  workflow?: string;
   /**
    * Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).
    */

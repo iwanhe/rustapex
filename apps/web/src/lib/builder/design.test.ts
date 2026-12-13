@@ -14,6 +14,7 @@ import {
   formatRef,
   moveComponent,
   moveComponentTo,
+  pageWorkflow,
   paletteEntries,
   parseRef,
   placement,
@@ -96,7 +97,7 @@ describe("palette (E08-004)", () => {
   it("offers every type of the active schema under its category", () => {
     const entries = paletteEntries();
     const of = (category: string) => entries.filter((e) => e.category === category).map((e) => e.type);
-    expect(of("Layout")).toEqual(["container", "region", "breadcrumb", "alert"]);
+    expect(of("Layout")).toEqual(["container", "region", "breadcrumb", "alert", "workflow_history"]);
     expect(of("Data")).toEqual(["form", "report", "interactive_report"]);
     expect(of("Items")).toEqual([...SCHEMA_ENUMS.item]);
     expect(entries.filter((e) => e.category === "Actions")).toHaveLength(
@@ -405,5 +406,59 @@ describe("dropZones (E08-008)", () => {
     const zones = dropZones(app(), page());
     const all = [...zones.root, ...Object.values(zones.frames).flatMap((f) => f.accepts)];
     expect(all.some((e) => ["region:form", "region:report", "region:interactive_report"].includes(e))).toBe(false);
+  });
+});
+
+describe("workflow history regions (E09-007)", () => {
+  const withWorkflow = (table = "purchase_request"): Definition => ({
+    ...app(),
+    schema_version: "1.2",
+    workflows: [
+      {
+        id: "purchase_approval",
+        name: "Purchase approval",
+        subject: { datasource: "primary", table, primary_key: "id" },
+        start: { step: "manager" },
+        steps: [
+          { id: "manager", type: "approval", assignee: { role: "APPROVER" }, on_approve: "done", on_reject: "done" },
+          { id: "done", type: "terminal", outcome: "approved" },
+        ],
+      },
+    ],
+  });
+
+  it("go on a page whose form is the subject of a workflow, naming that workflow", () => {
+    const d = withWorkflow();
+    expect(pageWorkflow(d, d.pages[0])?.id).toBe("purchase_approval");
+    expect(placement(d, d.pages[0], { kind: "region", type: "workflow_history" }, undefined)).toEqual({
+      ok: true,
+      into: "at the end of the page",
+    });
+    const edit = ok(addComponent(d, "request_form", { kind: "region", type: "workflow_history" }));
+    const added = edit.definition.pages[0].regions!.find((r) => r.type === "workflow_history");
+    expect(added).toEqual({
+      id: "workflow_history",
+      type: "workflow_history",
+      title: "Approval history",
+      workflow: "purchase_approval",
+    });
+    // It takes no buttons.
+    expect(placement(edit.definition, edit.definition.pages[0], { kind: "button", type: "save" }, ref("region", "workflow_history"))).toEqual({
+      ok: false,
+      reason: "Workflow history regions have no buttons.",
+    });
+  });
+
+  it("are refused without a workflow on the page's table", () => {
+    const reason = "Needs a form region on the table of one of the application's workflows.";
+    const none = app();
+    expect(placement(none, none.pages[0], { kind: "region", type: "workflow_history" }, undefined)).toEqual({ ok: false, reason });
+    expect(addComponent(none, "request_form", { kind: "region", type: "workflow_history" })).toMatchObject({ ok: false });
+    const elsewhere = withWorkflow("orders");
+    expect(pageWorkflow(elsewhere, elsewhere.pages[0])).toBeUndefined();
+    expect(placement(elsewhere, elsewhere.pages[0], { kind: "region", type: "workflow_history" }, undefined)).toEqual({
+      ok: false,
+      reason,
+    });
   });
 });

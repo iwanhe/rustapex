@@ -415,3 +415,89 @@ fn the_inbox_path_is_reserved_when_there_are_workflows() {
     d.as_object_mut().unwrap().remove("workflows");
     assert!(validate(&d).is_ok());
 }
+
+/// `doc()` with a form page on the workflow's subject and a history region next to it.
+fn with_history(edit: impl FnOnce(&mut Value)) -> Value {
+    let mut d = doc();
+    d["pages"].as_array_mut().unwrap().push(json!({
+        "id": "request", "page_number": 2, "name": "Request", "path": "/request",
+        "regions": [
+            {
+                "id": "header", "type": "form",
+                "source": { "datasource": "primary", "table": "requests", "primary_key": "id" },
+                "items": [ { "name": "amount", "type": "number", "source": "amount" } ]
+            },
+            { "id": "history", "type": "workflow_history", "title": "Approval history", "workflow": "approval" }
+        ]
+    }));
+    edit(&mut d["pages"][1]["regions"][1]);
+    d
+}
+
+#[test]
+fn a_history_region_shows_a_workflow_of_the_pages_record() {
+    let v = validate(&with_history(|_| {})).unwrap();
+    let page = v.definition.page("request").unwrap();
+    let region = page.all_regions().find(|r| r.id == "history").unwrap();
+    assert_eq!(region.kind, crate::model::RegionType::WorkflowHistory);
+    assert_eq!(region.workflow.as_deref(), Some("approval"));
+    let again = validate(&v.document).unwrap();
+    assert_eq!(again.checksum, v.checksum);
+}
+
+#[test]
+fn history_regions_are_checked() {
+    let path = "/pages/1/regions[history]";
+    let wf = format!("{path}/workflow");
+    assert_issue(
+        &with_history(|r| r["workflow"] = json!("payment")),
+        &wf,
+        "unknown workflow `payment`",
+    );
+    assert_issue(
+        &with_history(|r| {
+            r.as_object_mut().unwrap().remove("workflow");
+        }),
+        &wf,
+        "needs `workflow`",
+    );
+    assert_issue(
+        &with_history(|r| {
+            r["source"] = json!({ "datasource": "primary", "table": "requests" });
+        }),
+        &format!("{path}/source"),
+        "takes no source",
+    );
+    assert_issue(
+        &with_history(|r| r["buttons"] = json!([{ "name": "SAVE", "action": "save" }])),
+        path,
+        "no items or buttons",
+    );
+    // The page's form must be on the workflow's subject: that is where the record comes from.
+    let mut d = with_history(|_| {});
+    d["pages"][1]["regions"][0]["source"]["table"] = json!("orders");
+    assert_issue(&d, &wf, "no form region on `requests`");
+    let mut d = with_history(|_| {});
+    d["pages"][1]["regions"].as_array_mut().unwrap().remove(0);
+    assert_issue(&d, "/pages/1/regions[history]/workflow", "no form region");
+    // Only history regions name a workflow.
+    let mut d = with_history(|_| {});
+    d["pages"][1]["regions"][0]["workflow"] = json!("approval");
+    assert_issue(
+        &d,
+        "/pages/1/regions[header]/workflow",
+        "only workflow history regions",
+    );
+    // Schema 1.1 has no history regions (nor workflows).
+    let mut d = with_history(|_| {});
+    d["schema_version"] = json!("1.1");
+    assert_issue(&d, &format!("{path}/type"), "schema_version: \"1.2\"");
+    // The type is allowlisted by the schema, and `workflow` must be an identifier.
+    let issues = validate(&with_history(|r| r["workflow"] = json!("Not An Id")))
+        .expect_err("expected a schema error")
+        .issues;
+    assert!(
+        issues.iter().any(|i| i.kind == IssueKind::Schema),
+        "{issues:?}"
+    );
+}

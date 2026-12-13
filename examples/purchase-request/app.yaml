@@ -14,7 +14,7 @@ application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.4.0
+  version: 1.5.0
   home_page: request_list
   settings:
     theme: default
@@ -154,6 +154,11 @@ pages:
         type: alert
         variant: warning
         text: Requests over IDR 50.000.000 are reviewed by Finance before approval.
+      # The approval trail of the open request: every submit, decision and cancel (E09-007).
+      - id: approval_history
+        type: workflow_history
+        title: Approval History
+        workflow: purchase_approval
     actions:
       # Runs on load and on every change of the amount, in the browser and again on the server.
       - id: finance_threshold

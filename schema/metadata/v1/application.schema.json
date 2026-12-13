@@ -201,7 +201,7 @@
         "id": { "$ref": "#/$defs/identifier" },
         "type": {
           "description": "Allowlisted component type. Unknown types are rejected.",
-          "enum": ["container", "region", "form", "report", "interactive_report", "breadcrumb", "alert"]
+          "enum": ["container", "region", "form", "report", "interactive_report", "breadcrumb", "alert", "workflow_history"]
         },
         "title": { "$ref": "#/$defs/label" },
         "text": { "$ref": "#/$defs/plain_text" },
@@ -215,6 +215,10 @@
           "else": { "$ref": "#/$defs/table_source" }
         },
         "authorization": { "$ref": "#/$defs/authorization" },
+        "workflow": {
+          "description": "Workflow history regions only (schema 1.2): the workflow whose approval trail the region shows for the record the page's form region opened.",
+          "$ref": "#/$defs/identifier"
+        },
         "row_link": {
           "description": "Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).",
           "type": "object",

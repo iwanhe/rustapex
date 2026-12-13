@@ -16,11 +16,13 @@ import {
   getRegionRows,
   getRuntimePage,
   getSession,
+  getWorkflowHistory,
 } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
 import type { PageWorkflow } from "@/lib/types";
 import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
 import { querySource, tableSource } from "@/lib/sources";
+import { historyView, type HistoryView } from "@/lib/workflow-history";
 
 import { searchLovAction, submitPageAction, workflowAction } from "./actions";
 
@@ -165,6 +167,13 @@ async function Runtime({
   }
 
   const app = { ...current.application, inbox_path: shell.application.inbox_path ?? null };
+  // The open record's approval trail (E09-007): after the form binding, which opened the record.
+  const histories = await loadHistories(
+    slug,
+    current.page,
+    app.settings?.locale ?? undefined,
+    app.settings?.timezone ?? undefined,
+  );
   const pagePaths = Object.fromEntries(shell.pages.map((p) => [p.id, p.path]));
   // Approval of the open record (E09-004): only in applications with workflows, on a form page
   // bound to a saved record.
@@ -176,7 +185,7 @@ async function Runtime({
 
   return (
     <RuntimeChrome app={app} revision={current.revision} session={session} activePageId={current.page.id}>
-      <PageRenderer ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports }} />
+      <PageRenderer ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports, histories }} />
       {form?.key && workflows.length > 0 && (
         <WorkflowPanel
           slug={app.slug}
@@ -201,4 +210,31 @@ async function loadPageWorkflows(slug: string, path: string): Promise<PageWorkfl
     }
     return [];
   }
+}
+
+/** Each workflow history region's trail; one that fails shows its own message, not the whole page. */
+async function loadHistories(
+  slug: string,
+  page: Page,
+  locale: string | undefined,
+  timeZone: string | undefined,
+): Promise<Record<string, HistoryView>> {
+  const regions = historyRegions(page.regions);
+  const views = await Promise.all(
+    regions.map(async (region): Promise<[string, HistoryView]> => {
+      try {
+        return [region.id, historyView(await getWorkflowHistory(slug, page.path, region.id), locale, timeZone)];
+      } catch (error) {
+        if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
+          console.error("workflow history failed", region.id, error);
+        }
+        return [region.id, { error: "The approval history could not be loaded." }];
+      }
+    }),
+  );
+  return Object.fromEntries(views);
+}
+
+function historyRegions(regions: Region[] | undefined): Region[] {
+  return (regions ?? []).flatMap((r) => [...(r.type === "workflow_history" ? [r] : []), ...historyRegions(r.regions)]);
 }

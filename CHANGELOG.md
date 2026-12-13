@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Approval history (E09-007, #47): region type **`workflow_history`** (schema 1.2, `workflow:
+  <id>`) shows the trail of the record the page's form opened — every round (submit, cancel,
+  resubmit, decisions) oldest first, with actor, action, time in the application's locale and time
+  zone, from → to step and comment, all as text. Publish refuses an unknown or missing workflow, a
+  source, items or buttons, and a page without a form on the workflow's subject. Engine
+  `WorkflowEngine::history` (newest 1,000 events); runtime
+  `GET /api/v1/runtime/apps/{slug}/page/workflow/history?path=&region=` (key from page state; the
+  page, its form region and the history region's authorization are checked). Builder: the
+  palette offers the region only on a page whose form is a workflow's subject and fills in the
+  workflow; the Inspector picks it from the application's workflows. The Purchase Request demo
+  shows *Approval History* on its form (app version 1.5.0). Browser test `13-approval-history`.
+
 - Conditional routing and sequential approval verified end to end (E09-006, #46): browser test
   `12-conditional-routing` — a Purchase Request above Rp 50,000,000 goes from the department
   approver to finance review and only then is approved; exactly Rp 50,000,000 needs department

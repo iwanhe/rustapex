@@ -12,6 +12,7 @@ import type {
   ItemError,
   LovPage,
   PageWorkflow,
+  WorkflowHistory,
   PageState,
   ReportRows,
   RuntimePageEntry,
@@ -425,6 +426,14 @@ export async function getPageWorkflows(
   path: string,
 ): Promise<{ key: string | null; workflows: PageWorkflow[] }> {
   return request(`/api/v1/runtime/apps/${enc(slug)}/page/workflow?path=${enc(path)}`, { session: true });
+}
+
+/** The approval trail of the page's open record for one `workflow_history` region (E09-007). */
+export async function getWorkflowHistory(slug: string, path: string, region: string): Promise<WorkflowHistory> {
+  return request(
+    `/api/v1/runtime/apps/${enc(slug)}/page/workflow/history?path=${enc(path)}&region=${enc(region)}`,
+    { session: true },
+  );
 }
 
 /**

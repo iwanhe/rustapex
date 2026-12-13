@@ -92,6 +92,7 @@ export const LAYOUT: Record<ComponentKind, [string, InspectorTab][]> = {
     ["variant", "appearance"],
     ["column", "appearance"],
     ["source", "source"],
+    ["workflow", "source"],
     ["row_link", "behavior"],
     ["authorization", "security"],
   ],
@@ -254,6 +255,10 @@ function expand(ctx: Context, name: string, tab: InspectorTab, spec: PropertySpe
   // References to other components and pages: choose from what exists.
   if (ref.kind === "button" && name === "target_page") {
     return [field(name, spec, { kind: "select", options: pageOptions(definition), allowEmpty: true }, textOf(stored))];
+  }
+  if (ref.kind === "region" && name === "workflow") {
+    const options = (definition.workflows ?? []).map((w) => ({ value: w.id, label: `${w.name} (${w.id})` }));
+    return [field(name, spec, { kind: "select", options, allowEmpty: true }, textOf(stored))];
   }
   if (ref.kind === "validation" && name === "item") {
     return [field(name, spec, { kind: "select", options: itemOptions(page), allowEmpty: false }, textOf(stored))];

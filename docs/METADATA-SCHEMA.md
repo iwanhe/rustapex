@@ -95,6 +95,7 @@ share one connection pool.
 | `form` | Data entry over a table | **yes** |
 | `report` | Tabular data | **yes** |
 | `interactive_report` | Report with search/filter/sort | **yes** |
+| `workflow_history` | Approval trail of the page's record for one `workflow` (schema 1.2) | no |
 
 Common fields: `id`, `title`, `text`, `column` (1–3 for multi-column layouts), `authorization`,
 `items`, `buttons`, `regions` (containers only).
@@ -415,6 +416,22 @@ The inbox lists the open tasks assigned to the viewer — by one of their applic
 name, or through the record's assignee column — with the record as submitted (without its status
 column).
 
+A **`workflow_history`** region (E09-007) shows the approval trail of the record the page's form
+region opened: every submit, approve, reject, return and cancel of every round, oldest first, with
+actor, time, steps and comment. It names its workflow and nothing else:
+
+```yaml
+- id: approval_history
+  type: workflow_history
+  title: Approval History
+  workflow: purchase_approval
+```
+
+Publish refuses an unknown workflow, a missing `workflow`, a `source`, items or buttons, a page
+without a form region on the workflow's subject table, `workflow` on any other region type, and
+documents older than 1.2. The record key comes from the server-side page state, as for the form;
+the viewer needs the page, its form region and the history region's own `authorization`.
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
@@ -473,6 +490,6 @@ Additive, optional fields can ship in a minor version. Schema **1.1** is such a 
 query sources and query lists of values, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1
 migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources and query lists require
 `schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
-valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows require
-`schema_version: "1.2"`. New applications from the Builder start at 1.2. TypeScript types for the web app are
+valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
+regions require `schema_version: "1.2"`. New applications from the Builder start at 1.2. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

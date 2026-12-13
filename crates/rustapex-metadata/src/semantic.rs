@@ -426,6 +426,7 @@ impl Checker<'_> {
 
     fn region(&mut self, page: &Page, region: &Region, base: &str) {
         let rbase = format!("{base}/regions[{}]", region.id);
+        self.workflow_history(page, region, &rbase);
         match &region.source {
             None if region.kind.requires_source() => {
                 self.push(
@@ -978,6 +979,66 @@ fn collect_unknown(
 }
 
 impl Checker<'_> {
+    /// Workflow history regions (schema 1.2, E09-007): they name a declared workflow whose
+    /// subject is the table of a form region on the same page (the record the page opened),
+    /// and read nothing themselves. `workflow` belongs to these regions only.
+    fn workflow_history(&mut self, page: &Page, region: &Region, rbase: &str) {
+        if region.kind != RegionType::WorkflowHistory {
+            if region.workflow.is_some() {
+                self.push(
+                    format!("{rbase}/workflow"),
+                    "only workflow history regions may name a workflow",
+                );
+            }
+            return;
+        }
+        if matches!(self.def.schema_version.as_str(), "1.0" | "1.1") {
+            self.push(
+                format!("{rbase}/type"),
+                "workflow history regions need `schema_version: \"1.2\"`",
+            );
+        }
+        if region.source.is_some() {
+            self.push(
+                format!("{rbase}/source"),
+                "a workflow history region reads the workflow trail and takes no source",
+            );
+        }
+        if !region.items.is_empty() || !region.buttons.is_empty() {
+            self.push(
+                rbase.to_owned(),
+                "a workflow history region has no items or buttons",
+            );
+        }
+        let wpath = format!("{rbase}/workflow");
+        let Some(id) = &region.workflow else {
+            self.push(wpath, "a workflow history region needs `workflow`");
+            return;
+        };
+        let Some(wf) = self.def.workflows.iter().find(|w| &w.id == id) else {
+            self.push(wpath, format!("unknown workflow `{id}`"));
+            return;
+        };
+        let subject = &wf.subject;
+        let on_page = page.all_regions().any(|r| {
+            r.kind == RegionType::Form
+                && r.table_source().is_some_and(|t| {
+                    t.datasource == subject.datasource
+                        && t.table == subject.table
+                        && t.schema == subject.schema
+                })
+        });
+        if !on_page {
+            self.push(
+                wpath,
+                format!(
+                    "page `{}` has no form region on `{}`, the subject of workflow `{id}`",
+                    page.id, subject.table
+                ),
+            );
+        }
+    }
+
     /// Workflows (schema 1.2, E09-001, ADR-0023): ids, subject, roles, step kinds and a step
     /// graph that always ends — every reference resolves, every step is reachable from the
     /// start, every decision has a default route, and there is no loop.

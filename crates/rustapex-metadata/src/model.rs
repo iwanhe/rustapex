@@ -234,6 +234,9 @@ pub struct Region {
     pub source: Option<RegionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization: Option<Authorization>,
+    /// Workflow history regions (schema 1.2, E09-007): the workflow whose trail is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
     /// Report regions: links each row to a form page that opens the row's record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_link: Option<RowLink>,
@@ -276,6 +279,8 @@ pub enum RegionType {
     InteractiveReport,
     Breadcrumb,
     Alert,
+    /// The approval trail of the page's record for one workflow (schema 1.2, E09-007).
+    WorkflowHistory,
 }
 
 impl RegionType {

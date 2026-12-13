@@ -161,7 +161,9 @@ actions write none); conditional routing and sequential approval ✅ (E09-006: r
 the row as submitted, so later edits do not change the route; the Purchase Request demo needs
 department approval and, above Rp 50,000,000, finance review after it — exactly 50,000,000 needs
 department approval only; a later step's approver cannot act before the earlier step is decided;
-browser test `12-conditional-routing`); history view, delegation and SLA ☐.
+browser test `12-conditional-routing`); approval history ✅ (E09-007: `workflow_history` region
+shows actor, action, time, steps and comment of every round of the open record, oldest first;
+same access as the record's form plus the region's own authorization); delegation and SLA ☐.
 
 ## 10. REST APIs (FR-API)
 

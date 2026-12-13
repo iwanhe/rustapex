@@ -8,7 +8,12 @@
 //! POST /api/v1/runtime/apps/{slug}/workflows/{workflow}/cancel      {key, comment?}
 //! GET  /api/v1/runtime/apps/{slug}/page/workflow?path=/x            workflows of the page's record
 //! POST /api/v1/runtime/apps/{slug}/page/workflow                    {path, workflow, action, comment?}
+//! GET  /api/v1/runtime/apps/{slug}/page/workflow/history?path=/x&region=r   approval trail
 //! ```
+//!
+//! `page/workflow/history` (E09-007) feeds a `workflow_history` region: the events of every
+//! round of the region's workflow for the page's record, oldest first. It needs what the panel
+//! needs plus the history region's own authorization; with no record open the trail is empty.
 //!
 //! The `page/workflow` pair (E09-004) acts on the record the viewer opened on a form page: the
 //! key comes from the server-side page state (ADR-0013), never from the request, and the
@@ -28,7 +33,7 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use rustapex_metadata::ApplicationDefinition;
-use rustapex_metadata::model::{Page, Workflow};
+use rustapex_metadata::model::{Page, RegionType, Workflow};
 use rustapex_workflow::{
     Actor, InboxItem, Instance, InstanceStatus, Outcome, TaskDecision, WorkflowError,
 };
@@ -53,6 +58,7 @@ pub(super) fn router() -> Router<AppState> {
             "/apps/{slug}/page/workflow",
             get(page_workflows).post(page_action),
         )
+        .route("/apps/{slug}/page/workflow/history", get(page_history))
 }
 
 type Context = Option<Extension<RequestContext>>;
@@ -488,4 +494,86 @@ async fn page_action(
         }
     };
     Ok(Json(outcome_body(def, &outcome)))
+}
+
+// --- the approval history of a form page's record (E09-007) -----------------------------
+
+#[derive(Debug, Deserialize)]
+struct HistoryQuery {
+    path: String,
+    region: String,
+}
+
+async fn page_history(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<HistoryQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let (app, viewer) = load(&state, &slug, &headers).await?;
+    let def = &app.record.definition;
+    let record = page_record(&state, def, &viewer, &q.path).await?;
+    let region = record
+        .page
+        .all_regions()
+        .find(|r| r.id == q.region && r.kind == RegionType::WorkflowHistory)
+        .ok_or_else(|| {
+            ApiError::NotFound(format!(
+                "page `{}` has no workflow history region `{}`",
+                record.page.id, q.region
+            ))
+        })?;
+    if !region_visible(record.page, &region.id, &viewer) {
+        return Err(viewer.denied("region"));
+    }
+    let wf = region
+        .workflow
+        .as_deref()
+        .and_then(|id| record.workflows.iter().find(|w| w.id == id))
+        .ok_or_else(|| {
+            ApiError::NotFound(format!(
+                "region `{}` names no workflow of this page",
+                region.id
+            ))
+        })?;
+    let events = match &record.key {
+        Some(key) => state
+            .workflows()
+            .history(app.application_id, &wf.id, key)
+            .await
+            .map_err(workflow_error)?,
+        None => Vec::new(),
+    };
+    let mut rounds: Vec<Uuid> = Vec::new();
+    let entries: Vec<Value> = events
+        .iter()
+        .map(|e| {
+            let round = match rounds.iter().position(|i| *i == e.instance_id) {
+                Some(n) => n + 1,
+                None => {
+                    rounds.push(e.instance_id);
+                    rounds.len()
+                }
+            };
+            json!({
+                "at": rfc3339(e.created_at),
+                "actor": e.actor,
+                "action": e.action,
+                "comment": e.comment,
+                "from_step": e.from_step,
+                "from_step_name": e.from_step.as_deref().map(|s| step_name(def, &wf.id, s)),
+                "to_step": e.to_step,
+                "to_step_name": e.to_step.as_deref().map(|s| step_name(def, &wf.id, s)),
+                "round": round,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "page": record.page.id,
+        "region": region.id,
+        "workflow": wf.id,
+        "workflow_name": wf.name,
+        "key": record.key,
+        "entries": entries,
+    })))
 }
