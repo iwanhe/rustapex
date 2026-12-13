@@ -82,7 +82,7 @@ async fn publish_version(pool: &PgPool, app: Uuid, revision: i32, doc: &Json) ->
         "insert into application_versions
             (id, application_id, revision, version, schema_version, status, definition, checksum,
              created_by, published_at)
-         values ($1, $2, $3, '1.4.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
+         values ($1, $2, $3, '1.5.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
     )
     .bind(id)
     .bind(app)
@@ -836,4 +836,83 @@ async fn every_transition_is_audited_with_actor_and_comment(pool: PgPool) {
     assert_eq!(first.6, Some(f.app));
     assert_eq!(rows[1].3["from_step"], "department_approval");
     assert_eq!(rows[1].3["to_step"], "finance_review");
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn history_lists_every_round_of_one_record(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(1_000_000).await;
+    let other = f.request(2_000_000).await;
+
+    let first = f.submit(&key, &agus()).await.unwrap();
+    f.engine
+        .cancel(first.instance.id, &agus(), Some("Wrong department"))
+        .await
+        .unwrap();
+    // Another record's trail stays out of this one's history.
+    f.submit(&other, &agus()).await.unwrap();
+    let second = f
+        .engine
+        .submit(f.app, WF, &key, &agus(), Some("Fixed"))
+        .await
+        .unwrap();
+    f.engine
+        .decide(task(&second), TaskDecision::Approve, &rina(), Some("OK"))
+        .await
+        .unwrap();
+
+    let history = f.engine.history(f.app, WF, &key).await.unwrap();
+    let trail: Vec<_> = history
+        .iter()
+        .map(|e| {
+            (
+                e.action.as_str(),
+                e.actor.as_str(),
+                e.comment.as_deref(),
+                e.to_step.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        trail,
+        [
+            ("submit", "agus", None, Some("department_approval")),
+            ("cancel", "agus", Some("Wrong department"), None),
+            ("submit", "agus", Some("Fixed"), Some("department_approval")),
+            ("approve", "rina", Some("OK"), Some("approved")),
+        ]
+    );
+    // Two rounds, two instances, in time order.
+    assert_eq!(history[0].instance_id, first.instance.id);
+    assert_eq!(history[2].instance_id, second.instance.id);
+    assert!(
+        history
+            .windows(2)
+            .all(|w| w[0].created_at <= w[1].created_at)
+    );
+
+    // Nothing for a record that never went through the workflow, another workflow id or
+    // another application.
+    let fresh = f.request(3_000_000).await;
+    assert!(
+        f.engine
+            .history(f.app, WF, &fresh)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        f.engine
+            .history(f.app, "other", &key)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        f.engine
+            .history(Uuid::now_v7(), WF, &key)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

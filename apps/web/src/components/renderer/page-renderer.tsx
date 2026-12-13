@@ -6,11 +6,13 @@ import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
 import { ariaSort, cellText, nextSort, reportHref, type ReportQuery } from "@/lib/report-view";
 import { declaredColumns } from "@/lib/sources";
 import type { ReportRows } from "@/lib/types";
+import type { HistoryView } from "@/lib/workflow-history";
 
 import { namedValues } from "@/lib/dynamic-actions";
 
 import { EditableForm, type FormBinding } from "./form-region";
 import { ActionRegion, PageActions } from "./page-actions";
+import { WorkflowHistoryRegion } from "./workflow-history-region";
 
 export { runtimeHref };
 
@@ -33,6 +35,8 @@ export interface RenderContext {
   form?: FormBinding;
   /** Rows of the page's report regions, by region id (E06-009). */
   reports?: Record<string, ReportView>;
+  /** The open record's approval trail, by workflow history region id (E09-007). */
+  histories?: Record<string, HistoryView>;
   /** Page Designer only (E08-005); the runtime never sets it. */
   designer?: DesignerHooks;
   /**
@@ -76,6 +80,7 @@ export const componentRegistry: Record<Region["type"], RegionComponent> = {
   form: FormRegion,
   report: ReportRegion,
   interactive_report: ReportRegion,
+  workflow_history: HistoryRegion,
 };
 
 /** Whether the page's dynamic actions run (E04-006): the runtime only, not the designer or preview. */
@@ -450,6 +455,10 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
       <Buttons region={region} ctx={ctx} />
     </Panel>
   );
+}
+
+function HistoryRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  return <WorkflowHistoryRegion region={region} view={ctx.histories?.[region.id]} />;
 }
 
 function UnsupportedRegion({ region }: { region: Region; ctx: RenderContext }) {

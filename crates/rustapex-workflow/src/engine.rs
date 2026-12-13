@@ -59,6 +59,9 @@ pub trait SubjectResolver: Send + Sync {
 /// Most tasks one inbox lists.
 pub const INBOX_LIMIT: i64 = 500;
 
+/// Most events one record's approval history returns (the newest ones).
+pub const HISTORY_LIMIT: i64 = 1000;
+
 /// An open task with the instance it belongs to.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InboxItem {
@@ -635,22 +638,36 @@ impl WorkflowEngine {
         .bind(instance_id)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter()
-            .map(|r| {
-                Ok(Event {
-                    id: r.try_get("id")?,
-                    instance_id: r.try_get("instance_id")?,
-                    task_id: r.try_get("task_id")?,
-                    action: r.try_get("action")?,
-                    actor: r.try_get("actor")?,
-                    comment: r.try_get("comment")?,
-                    from_step: r.try_get("from_step")?,
-                    to_step: r.try_get("to_step")?,
-                    created_at: r.try_get("created_at")?,
-                })
-            })
-            .collect::<Result<_, sqlx::Error>>()
-            .map_err(WorkflowError::from)
+        rows.iter().map(event).collect()
+    }
+
+    /// The approval trail of one record (E09-007): the events of every instance of the
+    /// workflow for `business_key` (each submit starts a new one), oldest first. At most the
+    /// newest [`HISTORY_LIMIT`] events.
+    pub async fn history(
+        &self,
+        application_id: Uuid,
+        workflow_id: &str,
+        business_key: &str,
+    ) -> Result<Vec<Event>, WorkflowError> {
+        let rows = sqlx::query(
+            "select * from (
+                select e.id, e.instance_id, e.task_id, e.action, e.actor, e.comment, e.from_step,
+                       e.to_step, e.created_at
+                  from workflow_events e
+                  join workflow_instances i on i.id = e.instance_id
+                 where i.application_id = $1 and i.workflow_id = $2 and i.business_key = $3
+                 order by e.id desc
+                 limit $4
+             ) h order by id",
+        )
+        .bind(application_id)
+        .bind(workflow_id)
+        .bind(business_key)
+        .bind(HISTORY_LIMIT)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(event).collect()
     }
 
     /// The published version of an application.
@@ -893,5 +910,20 @@ fn task_from_row(r: &PgRow) -> Result<Task, WorkflowError> {
         comment: r.try_get(8)?,
         created_at: r.try_get(9)?,
         completed_at: r.try_get(10)?,
+    })
+}
+
+/// One `workflow_events` row.
+fn event(r: &sqlx::postgres::PgRow) -> Result<Event, WorkflowError> {
+    Ok(Event {
+        id: r.try_get("id")?,
+        instance_id: r.try_get("instance_id")?,
+        task_id: r.try_get("task_id")?,
+        action: r.try_get("action")?,
+        actor: r.try_get("actor")?,
+        comment: r.try_get("comment")?,
+        from_step: r.try_get("from_step")?,
+        to_step: r.try_get("to_step")?,
+        created_at: r.try_get("created_at")?,
     })
 }

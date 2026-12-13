@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Page, Region } from "@/lib/metadata.generated";
+import type { HistoryView } from "@/lib/workflow-history";
 
 import { componentRegistry, PageRenderer, RegionRenderer, runtimeHref, type RenderContext } from "./page-renderer";
 
@@ -23,7 +24,7 @@ const page = (regions: Region[], extra: Partial<Page> = {}): Page => ({
 describe("component registry", () => {
   it("covers every allowlisted region type of schema v1", () => {
     expect(Object.keys(componentRegistry).sort()).toEqual(
-      ["alert", "breadcrumb", "container", "form", "interactive_report", "region", "report"].sort(),
+      ["alert", "breadcrumb", "container", "form", "interactive_report", "region", "report", "workflow_history"].sort(),
     );
   });
 
@@ -278,5 +279,64 @@ describe("runtimeHref", () => {
   it("maps page paths under the application slug", () => {
     expect(runtimeHref("hello", "/")).toBe("/apps/hello");
     expect(runtimeHref("hello", "/about")).toBe("/apps/hello/about");
+  });
+});
+
+describe("workflow history region (E09-007)", () => {
+  const region = { id: "approval_history", type: "workflow_history", title: "Approval History", workflow: "purchase_approval" } as Region;
+  const view: HistoryView = {
+    workflowName: "Purchase Request Approval",
+    key: "42",
+    rounds: 2,
+    lines: [
+      {
+        at: "2026-12-13T03:00:00Z",
+        when: "13 Dec 2026, 10:00",
+        actor: "andi",
+        action: "submit",
+        label: "Submitted",
+        comment: "<b>Please</b> approve",
+        steps: "Department approval",
+        round: 1,
+      },
+      {
+        at: "2026-12-13T04:00:00Z",
+        when: "13 Dec 2026, 11:00",
+        actor: "rina",
+        action: "approve",
+        label: "Approved",
+        comment: null,
+        steps: "Department approval → Finance review",
+        round: 2,
+      },
+    ],
+  };
+
+  it("lists actor, action, time and comment, as text", () => {
+    render(<RegionRenderer region={region} ctx={{ ...ctxFor(page([region])), histories: { approval_history: view } }} />);
+    const entries = screen.getAllByTestId("history-entry");
+    expect(entries).toHaveLength(2);
+    expect(entries[0].textContent).toContain("Submitted by andi · 13 Dec 2026, 10:00");
+    expect(entries[0].textContent).toContain("Round 1");
+    expect(entries[1].textContent).toContain("Department approval → Finance review");
+    // A comment is text: its markup is shown, never rendered.
+    expect(screen.getByTestId("history-comment").textContent).toBe("<b>Please</b> approve");
+    expect(entries[0].querySelector("b")).toBeNull();
+    expect(entries[0].querySelector("time")?.getAttribute("datetime")).toBe("2026-12-13T03:00:00Z");
+  });
+
+  it("says why there is no trail", () => {
+    const shown = (v: HistoryView | undefined) => {
+      const { container, unmount } = render(
+        <RegionRenderer region={region} ctx={{ ...ctxFor(page([region])), histories: v ? { approval_history: v } : undefined }} />,
+      );
+      const text = container.textContent;
+      unmount();
+      return text;
+    };
+    expect(shown(undefined)).toContain("appears here");
+    expect(shown({ key: null, lines: [] })).toContain("Save the record");
+    expect(shown({ key: "42", lines: [] })).toContain("Not submitted for approval yet.");
+    expect(shown({ error: "The approval history could not be loaded." })).toContain("could not be loaded");
   });
 });

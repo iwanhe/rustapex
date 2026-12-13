@@ -164,3 +164,29 @@ export interface PageWorkflow {
 }
 
 export type WorkflowAction = "submit" | "cancel";
+
+/** One event of a record's approval trail (E09-007), oldest first. */
+export interface WorkflowHistoryEntry {
+  /** RFC 3339 timestamp. */
+  at: string;
+  actor: string;
+  /** `submit`, `approve`, `reject`, `return` or `cancel`. */
+  action: string;
+  comment: string | null;
+  from_step: string | null;
+  from_step_name: string | null;
+  to_step: string | null;
+  to_step_name: string | null;
+  /** Each submit starts a new round, counted from 1. */
+  round: number;
+}
+
+/** The approval trail of the record a page opened, for one `workflow_history` region. */
+export interface WorkflowHistory {
+  page: string;
+  region: string;
+  workflow: string;
+  workflow_name: string;
+  key: string | null;
+  entries: WorkflowHistoryEntry[];
+}

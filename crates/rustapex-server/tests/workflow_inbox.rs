@@ -383,7 +383,9 @@ async fn applications_without_workflows_have_no_inbox(pool: PgPool) {
         .split("\n# Approval workflow")
         .next()
         .unwrap()
-        .replace("schema_version: \"1.2\"", "schema_version: \"1.1\"");
+        .replace("schema_version: \"1.2\"", "schema_version: \"1.1\"")
+        .replace(HISTORY_REGION, "");
+    assert!(!app.contains("workflow_history"));
     let demo = Demo::new(pool, &app).await;
     let rina = demo.user("rina", &["APPROVER"]).await;
     assert_eq!(
@@ -400,6 +402,13 @@ async fn applications_without_workflows_have_no_inbox(pool: PgPool) {
 }
 
 const FORM: &str = "/requests/edit";
+
+/// The example's history region (E09-007), as written in `app.yaml`.
+const HISTORY_REGION: &str = "      - id: approval_history
+        type: workflow_history
+        title: Approval History
+        workflow: purchase_approval
+";
 
 impl Demo {
     async fn panel(&self, s: &Session) -> Reply {
@@ -564,4 +573,138 @@ async fn requesters_submit_and_cancel_from_the_form_page_and_every_action_is_aud
         "every entry carries the request id"
     );
     assert!(rows.iter().all(|r| r.2["key"] == key.as_str()));
+}
+
+impl Demo {
+    async fn history(&self, s: Option<&Session>, region: &str) -> Reply {
+        self.get(
+            &format!("{API}/page/workflow/history?path={FORM}&region={region}"),
+            s,
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn the_history_region_shows_every_round_of_the_open_record(pool: PgPool) {
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let fina = demo.user("fina", &["FINANCE"]).await;
+    let key = demo.request(75_000_000).await;
+    let other = demo.request(1_000_000).await;
+
+    // No record open: an empty trail, not an error.
+    let r = demo.history(Some(&agus), "approval_history").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert!(r.json["key"].is_null());
+    assert_eq!(r.json["entries"], json!([]));
+    assert_eq!(r.json["workflow_name"], "Purchase Request Approval");
+
+    demo.get(
+        &format!("{API}/page/state?path={FORM}&key={key}"),
+        Some(&agus),
+    )
+    .await;
+    assert_eq!(
+        demo.history(Some(&agus), "approval_history").await.json["entries"],
+        json!([])
+    );
+    // Round 1: submitted and cancelled. Round 2: department, then finance approves.
+    demo.act(&agus, "submit", Some("Please approve")).await;
+    demo.act(&agus, "cancel", Some("Wrong amount")).await;
+    demo.act(&agus, "submit", None).await;
+    let task = demo.inbox(&rina).await[0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    demo.decide(&rina, &task, "approve", Some("OK for IT"))
+        .await;
+    let task = demo.inbox(&fina).await[0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    demo.decide(&fina, &task, "approve", None).await;
+    // Another record's trail is not this one's.
+    demo.submit(&agus, &other).await;
+
+    let r = demo.history(Some(&agus), "approval_history").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["key"], key.as_str());
+    let entries = r.json["entries"].as_array().unwrap();
+    let summary: Vec<_> = entries
+        .iter()
+        .map(|e| {
+            (
+                e["round"].as_u64().unwrap(),
+                e["action"].as_str().unwrap().to_owned(),
+                e["actor"].as_str().unwrap().to_owned(),
+                e["comment"].as_str().unwrap_or("").to_owned(),
+                e["to_step_name"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    let row = |round, action: &str, actor: &str, comment: &str, to: &str| {
+        (
+            round,
+            action.to_owned(),
+            actor.to_owned(),
+            comment.to_owned(),
+            to.to_owned(),
+        )
+    };
+    assert_eq!(
+        summary,
+        [
+            row(1, "submit", "agus", "Please approve", "Department approval"),
+            row(1, "cancel", "agus", "Wrong amount", ""),
+            row(2, "submit", "agus", "", "Department approval"),
+            row(2, "approve", "rina", "OK for IT", "Finance review"),
+            row(2, "approve", "fina", "", "Approved"),
+        ]
+    );
+    assert_eq!(entries[3]["from_step_name"], "Department approval");
+    // Timestamps are RFC 3339 text, in order.
+    let at: Vec<&str> = entries.iter().map(|e| e["at"].as_str().unwrap()).collect();
+    assert!(at.iter().all(|t| t.contains('T')), "{at:?}");
+    assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
+
+    // Negative: anonymous, the approver (no access to the form page), a region that is not a
+    // history region, an unknown region.
+    assert_eq!(
+        demo.history(None, "approval_history").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        demo.history(Some(&rina), "approval_history").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        demo.history(Some(&agus), "request_header").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        demo.history(Some(&agus), "nope").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn the_history_region_keeps_its_own_authorization(pool: PgPool) {
+    let restricted = APP.replace(
+        "        title: Approval History\n",
+        "        title: Approval History\n        authorization:\n          roles: [APPROVER]\n",
+    );
+    assert_ne!(restricted, APP, "the example's history region moved");
+    let demo = Demo::new(pool, &restricted).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let both = demo.user("lead", &["APP_USER", "APPROVER"]).await;
+    // agus may use the form, but not see the history region.
+    assert_eq!(demo.panel(&agus).await.status, StatusCode::OK);
+    assert_eq!(
+        demo.history(Some(&agus), "approval_history").await.status,
+        StatusCode::FORBIDDEN
+    );
+    let r = demo.history(Some(&both), "approval_history").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
 }

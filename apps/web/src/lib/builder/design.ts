@@ -7,7 +7,7 @@
  * server validates every saved draft again.
  */
 
-import type { Button, DynamicAction, Item, Page, Region, Validation } from "../metadata.generated";
+import type { Button, DynamicAction, Item, Page, Region, Validation, Workflow } from "../metadata.generated";
 import { humanize, qualifiedName } from "../naming";
 import { SCHEMA_ENUMS } from "../schema-enums.generated";
 import { regionIds, uniqueIdentifier, type Definition, type MetadataIssue } from "./definition";
@@ -363,6 +363,21 @@ function sourcedForm(page: Page): Region | undefined {
   return allRegions(page.regions).find((r) => r.type === "form" && r.source !== undefined);
 }
 
+/**
+ * The workflow whose subject is the table of the page's form region (E09-007): the one a
+ * workflow history region on the page can show. The server checks the same on publish.
+ */
+export function pageWorkflow(definition: Definition, page: Page): Workflow | undefined {
+  const source = sourcedForm(page)?.source;
+  if (!source || !("table" in source)) return undefined;
+  return (definition.workflows ?? []).find(
+    (w) =>
+      w.subject.datasource === source.datasource &&
+      w.subject.table === source.table &&
+      (w.subject.schema ?? null) === (source.schema ?? null),
+  );
+}
+
 export function placement(
   definition: Definition,
   page: Page,
@@ -378,6 +393,9 @@ export function placement(
       if (entry.type === "form" && sourcedForm(page)) {
         return { ok: false, reason: "The page already has a form region with a source." };
       }
+      if (entry.type === "workflow_history" && !pageWorkflow(definition, page)) {
+        return { ok: false, reason: "Needs a form region on the table of one of the application's workflows." };
+      }
       const parent = region?.type === "container" && selection?.kind === "region" ? region : undefined;
       return { ok: true, into: parent ? `into “${regionLabel(parent)}”` : "at the end of the page" };
     }
@@ -388,6 +406,7 @@ export function placement(
     case "button":
       if (!region) return { ok: false, reason: "Select a region first." };
       if (region.type === "breadcrumb") return { ok: false, reason: "Breadcrumbs have no buttons." };
+      if (region.type === "workflow_history") return { ok: false, reason: "Workflow history regions have no buttons." };
       return { ok: true, into: `into “${regionLabel(region)}”` };
     case "validation":
       if (selection?.kind !== "item" || !exists(page, selection)) return { ok: false, reason: "Select an item first." };
@@ -474,6 +493,12 @@ export function addComponent(definition: Definition, pageId: string, input: AddI
       const added: Region = { id, type };
       if (type !== "breadcrumb") added.title = type === "region" ? "New region" : humanize(type);
       if (type === "alert") added.text = "Alert text.";
+      if (type === "workflow_history") {
+        const workflow = pageWorkflow(next, page);
+        if (!workflow) return { ok: false, message: "Needs a form region on the table of one of the application's workflows." };
+        added.workflow = workflow.id;
+        added.title = "Approval history";
+      }
       if (SOURCED_REGION_TYPES.has(type)) {
         const datasource = input.datasource ?? "";
         const table = input.table ?? "";
