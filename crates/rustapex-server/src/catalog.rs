@@ -9,12 +9,18 @@
 //! by their datasource (prepared, never run): a statement the database refuses, output columns
 //! the report or list cannot use, or parameters of a type the runtime cannot bind are issues.
 //! A datasource that is down fails the publish (it is neither proven valid nor invalid).
+//!
+//! Workflow subjects (schema 1.2, ADR-0024) are checked the same way: table, primary key,
+//! status column, column assignees and route condition columns.
 
 use std::collections::BTreeMap;
 
 use rustapex_data::{LovAccess, ReportAccess};
 use rustapex_db::DatabaseError;
-use rustapex_metadata::model::{ApplicationDefinition, Lov, Page, Query};
+use rustapex_metadata::model::{
+    ApplicationDefinition, Lov, Page, Query, WorkflowAssignee, WorkflowNext,
+};
+use rustapex_metadata::workflow::Decision;
 use rustapex_metadata::{Issue, IssueKind};
 
 use crate::datasources::{CatalogError, DEFAULT_SCHEMA, DatasourceRegistry};
@@ -103,6 +109,45 @@ pub async fn verify(
                 }
             }
         }
+    }
+
+    // Workflow subjects (E09-002): the table, its key and status columns, column assignees
+    // and every column a route condition reads.
+    for wf in &def.workflows {
+        let base = format!("/workflows[{}]", wf.id);
+        let subject = &wf.subject;
+        let mut cols = vec![(
+            format!("{base}/subject/primary_key"),
+            subject.primary_key.clone(),
+        )];
+        if let Some(c) = &subject.status_column {
+            cols.push((format!("{base}/subject/status_column"), c.clone()));
+        }
+        for step in &wf.steps {
+            let spath = format!("{base}/steps[{}]", step.id);
+            if let Some(WorkflowAssignee::Column { column }) = &step.assignee {
+                cols.push((format!("{spath}/assignee/column"), column.clone()));
+            }
+            for decision in Decision::ALL {
+                if let Some(WorkflowNext::Routes(routes)) = step.next(decision) {
+                    for (i, route) in routes.iter().enumerate() {
+                        if let Some(when) = &route.when {
+                            cols.push((
+                                format!("{spath}/{}/{i}/when/column", decision.key()),
+                                when.column.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        add(
+            &subject.datasource,
+            subject.schema.as_deref(),
+            &subject.table,
+            format!("{base}/subject/table"),
+            cols,
+        );
     }
 
     let mut issues = Vec::new();

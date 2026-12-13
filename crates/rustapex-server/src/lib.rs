@@ -22,6 +22,7 @@ mod routes;
 pub mod security;
 mod state;
 mod store;
+mod workflows;
 
 use std::net::SocketAddr;
 

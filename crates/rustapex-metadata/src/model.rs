@@ -766,6 +766,12 @@ pub struct Workflow {
     pub subject: WorkflowSubject,
     pub start: WorkflowStart,
     pub steps: Vec<WorkflowStep>,
+    /// Status written when an approver returns the request to its initiator (E09-002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_status: Option<String>,
+    /// Status written when the initiator cancels a running request (E09-002).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_status: Option<String>,
 }
 
 /// The table row a workflow instance approves.

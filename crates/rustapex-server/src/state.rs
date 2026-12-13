@@ -2,11 +2,13 @@ use std::sync::Arc;
 
 use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
 use rustapex_db_postgres::PostgresAdapter;
+use rustapex_workflow::WorkflowEngine;
 use sqlx::PgPool;
 
 use crate::datasources::{DatasourceRegistry, EnvSecrets, SecretResolver};
 use crate::metadata_cache::{self, MetadataCache};
 use crate::security::{LoginThrottle, RateLimiter, SecurityConfig};
+use crate::workflows::RegistrySubjects;
 
 /// Shared, cheaply clonable application state.
 #[derive(Debug, Clone)]
@@ -17,7 +19,7 @@ pub struct AppState {
 #[derive(Debug)]
 struct Inner {
     db: PostgresAdapter,
-    datasources: DatasourceRegistry,
+    datasources: Arc<DatasourceRegistry>,
     metadata: Arc<MetadataCache>,
     users: UserStore,
     roles: RoleStore,
@@ -26,6 +28,7 @@ struct Inner {
     security: SecurityConfig,
     login_throttle: LoginThrottle,
     rate_limiter: RateLimiter,
+    workflows: WorkflowEngine,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -69,10 +72,15 @@ impl AppStateBuilder {
 
     #[must_use]
     pub fn build(self) -> AppState {
+        let datasources = Arc::new(DatasourceRegistry::new(self.secrets));
         AppState {
             inner: Arc::new(Inner {
                 db: PostgresAdapter::new(self.pool.clone()),
-                datasources: DatasourceRegistry::new(self.secrets),
+                workflows: WorkflowEngine::new(
+                    self.pool.clone(),
+                    Arc::new(RegistrySubjects(Arc::clone(&datasources))),
+                ),
+                datasources,
                 metadata: Arc::new(MetadataCache::new(self.metadata_cache_ttl)),
                 users: UserStore::new(self.pool.clone()),
                 roles: RoleStore::new(self.pool.clone()),
@@ -125,6 +133,12 @@ impl AppState {
     /// that run several replicas should too. The task ends when the pool closes.
     pub fn spawn_metadata_listener(&self) -> tokio::task::JoinHandle<()> {
         metadata_cache::spawn_listener(self.pool().clone(), self.inner.metadata.clone())
+    }
+
+    /// The workflow engine (E09-002); the inbox and actions (E09-003, E09-004) call it.
+    #[must_use]
+    pub fn workflows(&self) -> &WorkflowEngine {
+        &self.inner.workflows
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

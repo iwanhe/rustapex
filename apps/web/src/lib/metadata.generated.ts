@@ -425,6 +425,14 @@ export interface Workflow {
    * @minItems 2
    */
   steps: [WorkflowStep, WorkflowStep, ...WorkflowStep[]];
+  /**
+   * Value written to the subject's status_column when an approver returns the request to its initiator.
+   */
+  return_status?: string;
+  /**
+   * Value written to the subject's status_column when the initiator cancels a running request.
+   */
+  cancel_status?: string;
 }
 /**
  * The table row a workflow instance approves, identified by its primary key.

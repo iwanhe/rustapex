@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Workflow engine (E09-002, #43, ADR-0024): new crate `rustapex-workflow` and migration
+  `20261213000001_workflow_engine` (`workflow_instances`, `workflow_tasks`, append-only
+  `workflow_events`). Submit, approve, reject, return and cancel run as one locked platform
+  transaction each: invalid transitions are refused, a concurrent second decision on a task gets
+  "already decided", and repeating the same action is idempotent (`replayed`). Instances keep the
+  application version they started with and a snapshot of the submitted row, which route
+  conditions and column assignees read; the step status is written to the record's status column
+  before commit. Workflow `return_status` / `cancel_status` (schema 1.2). Publish checks workflow
+  subjects (table, key, status column, assignee and condition columns) against the catalogue.
+
 - Workflow metadata (E09-001, #42, ADR-0023): schema **1.2** adds `workflows` — a subject table
   row, a start step and its roles, `approval` steps (assignee by role, named users or a column of
   the row; `on_approve` / `on_reject` as a step id or conditional routes with a default) and

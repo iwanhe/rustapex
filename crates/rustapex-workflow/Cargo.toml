@@ -1,0 +1,30 @@
+[package]
+name = "rustapex-workflow"
+description = "RustAPEX workflow engine: persisted approval instances, tasks and transitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rustapex-core.workspace = true
+rustapex-data.workspace = true
+rustapex-db.workspace = true
+rustapex-metadata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rustapex-db-postgres.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

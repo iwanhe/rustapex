@@ -129,6 +129,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_header]/source/table",
             "/pages/2/regions[department_requests]/source/query",
             "/pages/2/regions[filters]/items[department]/lov/query",
+            "/workflows[purchase_approval]/subject/table",
         ]
     );
     assert!(b.to_string().contains("public.purchase_requests"));
@@ -155,6 +156,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_header]/items[description]/source",
             "/pages/1/regions[request_header]/items[status]/source",
             "/pages/2/regions[department_requests]/source/query",
+            "/workflows[purchase_approval]/subject/status_column",
         ]
     );
 
@@ -484,4 +486,72 @@ async fn query_sources_are_described_on_publish(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(n, 0);
+}
+
+/// Workflow subjects are checked like regions (E09-002): table, key, status column, column
+/// assignees and the columns route conditions read.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn workflow_subjects_are_verified(pool: PgPool) {
+    sqlx::raw_sql(PURCHASE_TABLE).execute(&pool).await.unwrap();
+    let app = app_for(pool.clone()).await;
+    let bad = PURCHASE_REQUEST
+        .replace(
+            "      primary_key: id
+      status_column: status",
+            "      primary_key: request_id
+      status_column: state",
+        )
+        .replace(
+            "              column: amount
+",
+            "              column: total
+",
+        )
+        .replace(
+            "          role: FINANCE
+",
+            "          column: finance_approver
+",
+        );
+    assert_ne!(bad, PURCHASE_REQUEST);
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/v1/applications",
+        "application/yaml",
+        &bad,
+        true,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let (s, b) = publish(&app, "purchase-request").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    let wf = "/workflows[purchase_approval]";
+    assert_eq!(
+        issue_paths(&b),
+        [
+            format!("{wf}/steps[department_approval]/on_approve/0/when/column"),
+            format!("{wf}/steps[finance_review]/assignee/column"),
+            format!("{wf}/subject/primary_key"),
+            format!("{wf}/subject/status_column"),
+        ]
+    );
+    assert!(
+        b.to_string().contains("column `total` does not exist"),
+        "{b}"
+    );
+
+    // The example itself publishes.
+    let (s, b) = call(
+        &app,
+        Method::PUT,
+        "/api/v1/applications/purchase-request/draft",
+        "application/yaml",
+        PURCHASE_REQUEST,
+        true,
+    )
+    .await;
+    assert!(s.is_success(), "{b}");
+    let (s, b) = publish(&app, "purchase-request").await;
+    assert_eq!(s, StatusCode::OK, "{b}");
 }

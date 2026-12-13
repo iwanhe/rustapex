@@ -1024,6 +1024,18 @@ impl Checker<'_> {
             }
         }
 
+        for (value, key) in [
+            (&wf.return_status, "return_status"),
+            (&wf.cancel_status, "cancel_status"),
+        ] {
+            if value.is_some() && wf.subject.status_column.is_none() {
+                self.push(
+                    format!("{base}/{key}"),
+                    format!("`{key}` needs `subject.status_column` to write it to"),
+                );
+            }
+        }
+
         let mut step_ids = HashSet::new();
         for step in &wf.steps {
             if !step_ids.insert(step.id.as_str()) {
