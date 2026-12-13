@@ -157,7 +157,11 @@ reject and return; deciding someone else's task is refused with 403; submit endp
 audit ✅ (E09-004: submit and cancel from the record's form page with a comment, approve, reject and
 return from the inbox; every transition writes an `audit_logs` entry `workflow_<action>` with the
 actor, comment, steps, new status, IP and request ID in the same transaction; replays and refused
-actions write none); history view, delegation and SLA ☐.
+actions write none); conditional routing and sequential approval ✅ (E09-006: route conditions read
+the row as submitted, so later edits do not change the route; the Purchase Request demo needs
+department approval and, above Rp 50,000,000, finance review after it — exactly 50,000,000 needs
+department approval only; a later step's approver cannot act before the earlier step is decided;
+browser test `12-conditional-routing`); history view, delegation and SLA ☐.
 
 ## 10. REST APIs (FR-API)
 
