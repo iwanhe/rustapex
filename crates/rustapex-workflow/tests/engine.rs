@@ -260,6 +260,72 @@ async fn large_request_also_needs_finance(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn routing_uses_the_threshold_and_the_row_as_submitted(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+
+    // Exactly the threshold is not "greater than": department approval only.
+    let at_limit = f.request(50_000_000).await;
+    let started = f.submit(&at_limit, &agus()).await.unwrap();
+    let done = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert_eq!(done.instance.status, InstanceStatus::Approved);
+    assert_eq!(f.status(&at_limit).await, "APPROVED");
+
+    // One rupiah more needs finance, in sequence: department first, then finance.
+    let above = f.request(50_000_001).await;
+    let started = f.submit(&above, &agus()).await.unwrap();
+    assert_eq!(started.instance.current_step, "department_approval");
+    // Finance cannot skip ahead and take the department step.
+    let err = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &fina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+
+    // Lowering the amount after submit does not change the route: conditions read the
+    // payload snapshot, not the live row.
+    sqlx::query("update purchase_requests set amount = 1000 where id = $1::bigint")
+        .bind(&above)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let at_finance = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert_eq!(at_finance.instance.current_step, "finance_review");
+    assert_eq!(at_finance.instance.payload["amount"], "50000001");
+    let done = f
+        .engine
+        .decide(task(&at_finance), TaskDecision::Approve, &fina(), None)
+        .await
+        .unwrap();
+    assert_eq!(done.instance.status, InstanceStatus::Approved);
+    assert_eq!(done.instance.ended_by.as_deref(), Some("fina"));
+    let steps: Vec<_> = f
+        .engine
+        .events(done.instance.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.actor, e.to_step))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("agus".to_owned(), Some("department_approval".to_owned())),
+            ("rina".to_owned(), Some("finance_review".to_owned())),
+            ("fina".to_owned(), Some("approved".to_owned())),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn invalid_transitions_are_refused_and_change_nothing(pool: PgPool) {
     let f = setup(pool, definition(|_| {})).await;
     let key = f.request(1_000_000).await;

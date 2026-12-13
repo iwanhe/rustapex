@@ -66,3 +66,21 @@ export async function search(page: Page, text: string): Promise<void> {
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`request_report_q=`));
 }
+
+/** Creates a request of `amount` (as typed, e.g. "1.500.000") as the signed-in requester and opens it in the form. */
+export async function createAndOpen(page: Page, description: string, amount: string): Promise<void> {
+  await page.goto(REPORT);
+  await page.getByRole("region", { name: "Purchase Requests" }).getByRole("link", { name: "New Request" }).click();
+  await expect(page).toHaveURL(FORM);
+  const form = page.getByRole("form", { name: "Request Header" });
+  await form.getByLabel("Request Date").fill("2026-12-01");
+  await form.getByLabel("Department").selectOption({ label: "Information Technology" });
+  await form.getByLabel("Description").fill(description);
+  await form.getByLabel("Amount (IDR)").fill(amount);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(REPORT);
+  await search(page, description);
+  await expect(rowCounter(page)).toHaveText("Rows 1–1 of 1");
+  await page.getByRole("link", { name: /^Open / }).click();
+  await expect(page).toHaveURL(/key=/);
+}

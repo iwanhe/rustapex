@@ -1,24 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { APP, FORM, REPORT, rowCounter, search, signIn } from "./support";
-
-/** Creates a request as the signed-in requester and opens it in the form. */
-async function createAndOpen(page: Page, description: string, amount: string): Promise<void> {
-  await page.goto(REPORT);
-  await page.getByRole("region", { name: "Purchase Requests" }).getByRole("link", { name: "New Request" }).click();
-  await expect(page).toHaveURL(FORM);
-  const form = page.getByRole("form", { name: "Request Header" });
-  await form.getByLabel("Request Date").fill("2026-12-01");
-  await form.getByLabel("Department").selectOption({ label: "Information Technology" });
-  await form.getByLabel("Description").fill(description);
-  await form.getByLabel("Amount (IDR)").fill(amount);
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(REPORT);
-  await search(page, description);
-  await expect(rowCounter(page)).toHaveText("Rows 1–1 of 1");
-  await page.getByRole("link", { name: /^Open / }).click();
-  await expect(page).toHaveURL(/key=/);
-}
+import { APP, createAndOpen, signIn } from "./support";
 
 test("a requester submits from the form and the approver approves in the inbox (E09-003/004)", async ({ browser }) => {
   const description = `E2E approval ${Date.now()}`;

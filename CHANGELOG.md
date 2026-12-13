@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Conditional routing and sequential approval verified end to end (E09-006, #46): browser test
+  `12-conditional-routing` — a Purchase Request above Rp 50,000,000 goes from the department
+  approver to finance review and only then is approved; exactly Rp 50,000,000 needs department
+  approval only and never reaches finance. Engine test for the threshold boundary, for finance not
+  taking the department step, and for routing on the row as submitted (lowering the amount after
+  submit does not skip finance). The E2E helper `createAndOpen` moved to `specs/support.ts`.
+
 - Approve, reject, return and cancel actions with audit (E09-004, #45): every workflow transition
   writes an `audit_logs` entry `workflow_submit` / `workflow_approve` / `workflow_reject` /
   `workflow_return` / `workflow_cancel` with the actor, comment, from and to step, new status, IP
