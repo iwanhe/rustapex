@@ -5,6 +5,7 @@ import {
   useActionState,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -253,8 +254,14 @@ function useShortcuts(
   selected: string | undefined,
   say: (note: string) => void,
 ) {
+  // The listener is attached once and reads the latest state from a ref that is updated during
+  // the commit (layout effect). Re-attaching it in a passive effect after every save left a
+  // short gap after the page looked ready again in which a shortcut was lost.
+  const latest = useRef({ enabled, history, selected, say });
+  useLayoutEffect(() => {
+    latest.current = { enabled, history, selected, say };
+  });
   useEffect(() => {
-    if (!enabled) return;
     const submit = (fields: Record<string, string>, kind: MarkKind = "edit") => {
       const f = form.current;
       if (!f) return;
@@ -266,12 +273,15 @@ function useShortcuts(
       f.requestSubmit();
     };
     const restore = (kind: "undo" | "redo") => {
+      const { history, say } = latest.current;
       const definition = target(history, kind);
       if (!definition) return say(kind === "undo" ? "Nothing to undo." : "Nothing to redo.");
       submit({ op: "restore_definition", history: kind, definition: JSON.stringify(definition) }, kind);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey) return;
+      const { enabled, selected, say } = latest.current;
+      // Shortcuts wait while an edit is being saved.
+      if (!enabled || e.defaultPrevented || e.altKey) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === "s") {
@@ -299,7 +309,7 @@ function useShortcuts(
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [enabled, root, form, history, selected, say]);
+  }, [root, form]);
 }
 
 function UndoBar({
