@@ -36,6 +36,7 @@ export function WorkflowHistoryRegion({ region, view }: { region: Region; view: 
               <strong className="font-medium text-slate-900">{line.label}</strong>
               {" by "}
               <span data-testid="history-actor">{line.actor}</span>
+              {line.onBehalfOf && ` on behalf of ${line.onBehalfOf}`}
               {" · "}
               <time dateTime={line.at} className="text-slate-500">
                 {line.when}

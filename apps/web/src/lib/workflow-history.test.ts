@@ -34,9 +34,10 @@ const history: WorkflowHistory = {
     },
     {
       at: "2026-12-13T04:00:00Z",
-      actor: "rina",
+      actor: "dewi",
       action: "approve",
       comment: null,
+      on_behalf_of: "rina",
       from_step: "department_approval",
       from_step_name: "Department approval",
       to_step: "finance_review",
@@ -48,14 +49,15 @@ const history: WorkflowHistory = {
 
 describe("workflow history", () => {
   it("labels every action, and shows an unknown one as it is", () => {
-    expect(["submit", "approve", "reject", "return", "cancel"].map(actionLabel)).toEqual([
+    expect(["submit", "approve", "reject", "return", "cancel", "escalate"].map(actionLabel)).toEqual([
       "Submitted",
       "Approved",
       "Rejected",
       "Returned",
       "Cancelled",
+      "Overdue, escalated",
     ]);
-    expect(actionLabel("escalate")).toBe("escalate");
+    expect(actionLabel("archive")).toBe("archive");
   });
 
   it("formats times in the application's time zone, and keeps bad input readable", () => {
@@ -68,10 +70,11 @@ describe("workflow history", () => {
     expect(view.workflowName).toBe("Purchase Request Approval");
     expect(view.key).toBe("42");
     expect(view.rounds).toBe(2);
+    expect(view.lines?.map((l) => l.onBehalfOf)).toEqual([null, null, "rina"]);
     expect(view.lines?.map((l) => [l.label, l.actor, l.steps, l.comment, l.when])).toEqual([
       ["Submitted", "andi", "Department approval", "Please approve", "13 Dec 2026, 03:00"],
       ["Cancelled", "andi", "Department approval", null, "13 Dec 2026, 03:05"],
-      ["Approved", "rina", "Department approval → Finance review", null, "13 Dec 2026, 04:00"],
+      ["Approved", "dewi", "Department approval → Finance review", null, "13 Dec 2026, 04:00"],
     ]);
   });
 

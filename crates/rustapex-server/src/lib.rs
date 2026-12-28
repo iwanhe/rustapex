@@ -147,6 +147,11 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     if !config.metadata_cache_ttl.is_zero() {
         state.spawn_metadata_listener();
     }
+    if config.workflow_sweep_interval.is_zero() {
+        tracing::info!("workflow escalation sweep disabled on this replica");
+    } else {
+        state.spawn_workflow_sweep(config.workflow_sweep_interval);
+    }
     tracing::info!(
         ttl_ms = config.metadata_cache_ttl.as_millis() as u64,
         "runtime metadata cache configured"

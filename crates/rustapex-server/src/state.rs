@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+/// Most overdue tasks one sweep handles; the next sweep continues.
+const SWEEP_BATCH: usize = 500;
+
 use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
 use rustapex_db_postgres::PostgresAdapter;
 use rustapex_workflow::WorkflowEngine;
@@ -133,6 +136,33 @@ impl AppState {
     /// that run several replicas should too. The task ends when the pool closes.
     pub fn spawn_metadata_listener(&self) -> tokio::task::JoinHandle<()> {
         metadata_cache::spawn_listener(self.pool().clone(), self.inner.metadata.clone())
+    }
+
+    /// Escalates overdue workflow tasks every `interval` (E09-009): marks them and, where the
+    /// step says so, reassigns them. Safe on every replica at once (`skip locked`). [`crate::serve`]
+    /// starts it unless the interval is zero.
+    pub fn spawn_workflow_sweep(
+        &self,
+        interval: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        let engine = self.inner.workflows.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                match engine
+                    .escalate_overdue(time::OffsetDateTime::now_utc(), SWEEP_BATCH)
+                    .await
+                {
+                    Ok(done) if !done.is_empty() => {
+                        tracing::info!(escalated = done.len(), "escalated overdue workflow tasks");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "workflow escalation sweep failed"),
+                }
+            }
+        })
     }
 
     /// The workflow engine (E09-002); the inbox and actions (E09-003, E09-004) call it.

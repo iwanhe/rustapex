@@ -11,6 +11,7 @@ import type {
   InboxTask,
   ItemError,
   LovPage,
+  Delegation,
   PageWorkflow,
   WorkflowHistory,
   PageState,
@@ -416,6 +417,38 @@ export async function decideTask(
     method: "POST",
     session: true,
     body: { decision, comment },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+}
+
+/** The viewer's delegations in an application, given and received (E09-009). */
+export async function getDelegations(slug: string): Promise<Delegation[]> {
+  const body = await request<{ delegations: Delegation[] }>(`/api/v1/runtime/apps/${enc(slug)}/delegations`, {
+    session: true,
+  });
+  return body.delegations;
+}
+
+/** Hands the viewer's tasks to `delegate` from `starts_at` until `ends_at` (RFC 3339). */
+export async function createDelegation(
+  slug: string,
+  csrfToken: string,
+  body: { delegate: string; starts_at: string; ends_at: string; comment: string | null },
+): Promise<Delegation> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/delegations`, {
+    method: "POST",
+    session: true,
+    body,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+}
+
+/** Ends one of the viewer's delegations now. */
+export async function revokeDelegation(slug: string, csrfToken: string, id: string): Promise<Delegation> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/delegations/${enc(id)}/revoke`, {
+    method: "POST",
+    session: true,
+    body: {},
     extraHeaders: { "x-csrf-token": csrfToken },
   });
 }

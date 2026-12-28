@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Delegation and SLA (E09-009, #48, ADR-0025):
+  - **Step service level.** An approval step's `sla: { due_in: 2d | 48h, escalate_to?: { role } |
+    { users } }` (schema 1.2) gives each task a due date.
+  - **Escalation sweep.** `WorkflowEngine::escalate_overdue` marks each overdue task once and,
+    with `escalate_to`, reassigns it, with an `escalate` event and a `workflow_escalate` audit
+    entry. It uses `for update skip locked`, so several replicas can sweep together. Each replica
+    sweeps every `RUSTAPEX_WORKFLOW_SWEEP_SECONDS` (default 60, `0` disables); this moves to the
+    job queue with #60.
+  - **Delegation.** Approvers delegate their tasks of an application to another active user for
+    whole days, from the Inbox. While a delegation is active, the delegate's inbox lists the
+    delegator's tasks (*On behalf of …*) and the delegate decides them. The trail, the history
+    region and the audit record both names.
+  - **Delegation rules.** A delegation is never transitive, never to oneself, at most 366 days,
+    with no overlapping windows, and never for one's own request. Only the delegator revokes it.
+    Delegations are audited (`workflow_delegate`, `workflow_delegation_revoke`).
+  - **API.** `GET`/`POST /api/v1/runtime/apps/{slug}/delegations` and `POST …/delegations/{id}/revoke`.
+    Inbox entries carry `due_at`, `overdue`, `escalated` and `on_behalf_of`.
+  - **Migration.** `20261213000002_workflow_sla_delegation`.
+  - **Demo.** The Purchase Request demo's department approval is due in 3 days (app version
+    1.6.0).
+  - **Browser test.** `14-delegation`.
+
 - Approval history (E09-007, #47): region type **`workflow_history`** (schema 1.2, `workflow:
   <id>`) shows the trail of the record the page's form opened — every round (submit, cancel,
   resubmit, decisions) oldest first, with actor, action, time in the application's locale and time

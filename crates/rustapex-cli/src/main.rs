@@ -122,6 +122,10 @@ struct ServerArgs {
     /// PostgreSQL notifications; this is the bound when a notification is lost.
     #[arg(long, env = "RUSTAPEX_METADATA_CACHE_TTL_MS", default_value_t = 5000)]
     metadata_cache_ttl_ms: u64,
+    /// Seconds between sweeps for overdue workflow tasks to escalate (0 disables the sweep on
+    /// this replica). Several replicas may sweep; each task is escalated once.
+    #[arg(long, env = "RUSTAPEX_WORKFLOW_SWEEP_SECONDS", default_value_t = 60)]
+    workflow_sweep_seconds: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -417,6 +421,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     ..Default::default()
                 },
                 metadata_cache_ttl: std::time::Duration::from_millis(args.metadata_cache_ttl_ms),
+                workflow_sweep_interval: std::time::Duration::from_secs(
+                    args.workflow_sweep_seconds,
+                ),
             })
             .await?;
             Ok(ExitCode::SUCCESS)

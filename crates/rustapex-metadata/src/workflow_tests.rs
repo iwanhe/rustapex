@@ -501,3 +501,89 @@ fn history_regions_are_checked() {
         "{issues:?}"
     );
 }
+
+#[test]
+fn approval_steps_take_a_service_level() {
+    let d = with(|wf| {
+        step(wf, "manager")["sla"] =
+            json!({ "due_in": "2d", "escalate_to": { "role": "FINANCE" } });
+        step(wf, "finance")["sla"] = json!({ "due_in": "36h" });
+    });
+    let v = validate(&d).unwrap();
+    let wf = &v.definition.workflows[0];
+    let manager = wf.step("manager").unwrap().sla.as_ref().unwrap();
+    assert_eq!(manager.due_in_seconds(), Some(2 * 86_400));
+    assert_eq!(
+        manager.escalate_to,
+        Some(WorkflowAssignee::Role {
+            role: "FINANCE".into()
+        })
+    );
+    let finance = wf.step("finance").unwrap().sla.as_ref().unwrap();
+    assert_eq!(finance.due_in_seconds(), Some(36 * 3_600));
+    assert!(finance.escalate_to.is_none());
+    assert_eq!(validate(&v.document).unwrap().checksum, v.checksum);
+}
+
+#[test]
+fn service_levels_are_checked() {
+    let path = "/workflows[approval]/steps[manager]/sla";
+    assert_issue(
+        &with(|wf| step(wf, "manager")["sla"] = json!({ "due_in": "366d" })),
+        &format!("{path}/due_in"),
+        "at most 365 days",
+    );
+    assert_issue(
+        &with(|wf| {
+            step(wf, "manager")["sla"] =
+                json!({ "due_in": "1d", "escalate_to": { "role": "BOSS" } });
+        }),
+        &format!("{path}/escalate_to/role"),
+        "role `BOSS` is not declared",
+    );
+    assert_issue(
+        &with(|wf| {
+            step(wf, "finance")["sla"] =
+                json!({ "due_in": "1d", "escalate_to": { "role": "FINANCE" } });
+        }),
+        "/workflows[approval]/steps[finance]/sla/escalate_to",
+        "own assignee",
+    );
+    assert_issue(
+        &with(|wf| step(wf, "approved")["sla"] = json!({ "due_in": "1d" })),
+        "/workflows[approval]/steps[approved]/sla",
+        "a terminal step has no `sla`",
+    );
+    // The schema refuses other units, zero, a column and two escalation targets.
+    let schema_error = |d: &Value| {
+        let issues = validate(d).expect_err("expected a schema error").issues;
+        assert!(
+            issues.iter().any(|i| i.kind == IssueKind::Schema),
+            "{issues:?}"
+        );
+    };
+    for bad in [
+        json!({ "due_in": "2w" }),
+        json!({ "due_in": "0d" }),
+        json!({ "due_in": "P2D" }),
+        json!({}),
+        json!({ "due_in": "1d", "escalate_to": { "column": "boss" } }),
+        json!({ "due_in": "1d", "escalate_to": { "role": "FINANCE", "users": ["budi"] } }),
+        json!({ "due_in": "1d", "remind": true }),
+    ] {
+        schema_error(&with(|wf| step(wf, "manager")["sla"] = bad));
+    }
+}
+
+#[test]
+fn due_in_parses_hours_and_days_only() {
+    let sla = |d: &str| crate::model::WorkflowSla {
+        due_in: d.into(),
+        escalate_to: None,
+    };
+    assert_eq!(sla("1h").due_in_seconds(), Some(3_600));
+    assert_eq!(sla("365d").due_in_seconds(), Some(31_536_000));
+    for bad in ["", "h", "0h", "-1d", "1w", "1.5d", "d1"] {
+        assert_eq!(sla(bad).due_in_seconds(), None, "{bad}");
+    }
+}

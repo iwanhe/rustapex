@@ -21,20 +21,21 @@ use async_trait::async_trait;
 use rustapex_db::DatabaseAdapter;
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{
-    Workflow, WorkflowAssignee, WorkflowOutcome, WorkflowStep, WorkflowStepType,
+    Workflow, WorkflowAssignee, WorkflowOutcome, WorkflowSla, WorkflowStep, WorkflowStepType,
 };
 use rustapex_metadata::workflow::Decision;
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgPool, Postgres, Row, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::condition::next_step;
 use crate::subject::SubjectAccess;
 use crate::{
-    Actor, Event, Instance, InstanceStatus, MAX_COMMENT_CHARS, Task, TaskDecision, TaskStatus,
-    WorkflowError,
+    Actor, Delegation, Escalation, Event, Instance, InstanceStatus, MAX_COMMENT_CHARS, Task,
+    TaskDecision, TaskStatus, WorkflowError,
 };
 
 /// Longest business key (the subject's primary key as text).
@@ -43,7 +44,10 @@ const MAX_KEY_CHARS: usize = 200;
 const INSTANCE_COLUMNS: &str = "i.id, i.application_id, i.version_id, i.workflow_id, i.business_key, \
      i.status, i.current_step, i.payload, i.started_by, i.started_at, i.ended_by, i.ended_at";
 const TASK_COLUMNS: &str = "t.id, t.instance_id, t.step_id, t.assignee_role, t.assignee_users, \
-     t.status, t.decision, t.decided_by, t.comment, t.created_at, t.completed_at";
+     t.status, t.decision, t.decided_by, t.comment, t.created_at, t.completed_at, t.due_at, \
+     t.escalated_at";
+/// Columns in `TASK_COLUMNS`: the instance columns follow them in joined rows.
+const TASK_COLUMN_COUNT: usize = 13;
 
 /// Finds a workflow's subject: the application datasource and the access plan for its table.
 /// The server resolves it through its datasource registry and catalogue.
@@ -67,6 +71,8 @@ pub const HISTORY_LIMIT: i64 = 1000;
 pub struct InboxItem {
     pub task: Task,
     pub instance: Instance,
+    /// The delegator whose task this is, when the viewer sees it as their delegate (E09-009).
+    pub on_behalf_of: Option<String>,
 }
 
 /// The state after a transition.
@@ -137,6 +143,11 @@ fn resolve_assignee(
             step.id
         ))),
     }
+}
+
+/// Seconds until a new task of `step` is due, from its `sla` (E09-009).
+fn due_in(step: &WorkflowStep) -> Option<i64> {
+    step.sla.as_ref().and_then(WorkflowSla::due_in_seconds)
 }
 
 fn payload_map(instance: &Instance) -> Map<String, Json> {
@@ -244,7 +255,8 @@ impl WorkflowEngine {
             sqlx::Error::Database(d) if d.is_unique_violation() => WorkflowError::AlreadyRunning,
             _ => WorkflowError::Database(e),
         })?;
-        let task_id = insert_task(&mut tx, instance_id, &first.id, role, users).await?;
+        let task_id =
+            insert_task(&mut tx, instance_id, &first.id, role, users, due_in(first)).await?;
         insert_event(
             &mut tx,
             instance_id,
@@ -254,6 +266,7 @@ impl WorkflowEngine {
             comment.as_deref(),
             None,
             Some(&first.id),
+            None,
         )
         .await?;
         audit(
@@ -270,6 +283,8 @@ impl WorkflowEngine {
                 to_step: Some(&first.id),
                 status: InstanceStatus::Running,
                 comment: comment.as_deref(),
+                on_behalf_of: None,
+                reassigned_to: None,
             },
         )
         .await?;
@@ -305,7 +320,7 @@ impl WorkflowEngine {
         .await?
         .ok_or_else(|| WorkflowError::NotFound(format!("unknown task `{task_id}`")))?;
         let task = task_from_row(&row)?;
-        let instance = instance_from_row(&row, 11)?;
+        let instance = instance_from_row(&row, TASK_COLUMN_COUNT)?;
 
         match task.status {
             TaskStatus::Open => {}
@@ -333,9 +348,18 @@ impl WorkflowEngine {
                 )));
             }
         }
-        if !task.assigned_to(actor) {
+        let on_behalf_of = match task.acting_for(actor) {
+            Some(on_behalf) => on_behalf,
+            None => {
+                return Err(WorkflowError::NotAllowed(
+                    "this task is not assigned to you".to_owned(),
+                ));
+            }
+        };
+        // A delegate never decides their own request for someone else (E09-009).
+        if on_behalf_of.is_some() && instance.started_by == actor.username {
             return Err(WorkflowError::NotAllowed(
-                "this task is not assigned to you".to_owned(),
+                "you cannot decide your own request on behalf of its approver".to_owned(),
             ));
         }
 
@@ -395,7 +419,15 @@ impl WorkflowEngine {
                     }
                     (WorkflowStepType::Approval, _) => {
                         let (role, users) = resolve_assignee(target, &payload)?;
-                        insert_task(&mut tx, instance.id, &target.id, role, users).await?;
+                        insert_task(
+                            &mut tx,
+                            instance.id,
+                            &target.id,
+                            role,
+                            users,
+                            due_in(target),
+                        )
+                        .await?;
                         sqlx::query(
                             "update workflow_instances set current_step = $2 where id = $1",
                         )
@@ -417,6 +449,7 @@ impl WorkflowEngine {
             comment.as_deref(),
             Some(&current.id),
             to_step,
+            on_behalf_of,
         )
         .await?;
         let new_status: Option<String> =
@@ -438,6 +471,8 @@ impl WorkflowEngine {
                 to_step,
                 status: InstanceStatus::parse(new_status.as_deref().unwrap_or("running"))?,
                 comment: comment.as_deref(),
+                on_behalf_of,
+                reassigned_to: None,
             },
         )
         .await?;
@@ -505,6 +540,7 @@ impl WorkflowEngine {
             comment.as_deref(),
             Some(&instance.current_step),
             None,
+            None,
         )
         .await?;
         audit(
@@ -521,6 +557,8 @@ impl WorkflowEngine {
                 to_step: None,
                 status: InstanceStatus::Cancelled,
                 comment: comment.as_deref(),
+                on_behalf_of: None,
+                reassigned_to: None,
             },
         )
         .await?;
@@ -551,34 +589,56 @@ impl WorkflowEngine {
     }
 
     /// The open tasks of `application_id` that `actor` may decide (E09-003): tasks of one of
-    /// their roles or naming them, oldest first.
+    /// their roles or naming them and, through an active delegation (E09-009), those of the
+    /// delegators in `actor.on_behalf` (marked with `on_behalf_of`), oldest first. A task the
+    /// actor may decide themselves is listed once, as their own.
     pub async fn inbox(
         &self,
         application_id: Uuid,
         actor: &Actor,
     ) -> Result<Vec<InboxItem>, WorkflowError> {
-        let rows = sqlx::query(AssertSqlSafe(format!(
-            "select {TASK_COLUMNS}, {INSTANCE_COLUMNS}
-               from workflow_tasks t join workflow_instances i on i.id = t.instance_id
-              where i.application_id = $1 and i.status = 'running' and t.status = 'open'
-                and (t.assignee_role = any($2) or $3 = any(t.assignee_users))
-              order by t.created_at, t.id
-              limit $4"
-        )))
-        .bind(application_id)
-        .bind(&actor.roles)
-        .bind(&actor.username)
-        .bind(INBOX_LIMIT)
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter()
-            .map(|r| {
-                Ok(InboxItem {
-                    task: task_from_row(r)?,
-                    instance: instance_from_row(r, 11)?,
-                })
-            })
-            .collect()
+        let mut items: Vec<InboxItem> = Vec::new();
+        let principals = std::iter::once((actor.username.as_str(), &actor.roles, None)).chain(
+            actor
+                .on_behalf
+                .iter()
+                .map(|p| (p.username.as_str(), &p.roles, Some(p.username.clone()))),
+        );
+        for (username, roles, on_behalf_of) in principals {
+            let rows = sqlx::query(AssertSqlSafe(format!(
+                "select {TASK_COLUMNS}, {INSTANCE_COLUMNS}
+                   from workflow_tasks t join workflow_instances i on i.id = t.instance_id
+                  where i.application_id = $1 and i.status = 'running' and t.status = 'open'
+                    and (t.assignee_role = any($2) or $3 = any(t.assignee_users))
+                  order by t.created_at, t.id
+                  limit $4"
+            )))
+            .bind(application_id)
+            .bind(roles)
+            .bind(username)
+            .bind(INBOX_LIMIT)
+            .fetch_all(&self.pool)
+            .await?;
+            for r in &rows {
+                let task = task_from_row(r)?;
+                if items.iter().any(|i| i.task.id == task.id) {
+                    continue;
+                }
+                let instance = instance_from_row(r, TASK_COLUMN_COUNT)?;
+                // A delegate does not get their own requests to decide for someone else.
+                if on_behalf_of.is_some() && instance.started_by == actor.username {
+                    continue;
+                }
+                items.push(InboxItem {
+                    task,
+                    instance,
+                    on_behalf_of: on_behalf_of.clone(),
+                });
+            }
+        }
+        items.sort_by_key(|i| (i.task.created_at, i.task.id));
+        items.truncate(usize::try_from(INBOX_LIMIT).unwrap_or(usize::MAX));
+        Ok(items)
     }
 
     /// A task and its instance.
@@ -594,7 +654,8 @@ impl WorkflowEngine {
         .ok_or_else(|| WorkflowError::NotFound(format!("unknown task `{task_id}`")))?;
         Ok(InboxItem {
             task: task_from_row(&row)?,
-            instance: instance_from_row(&row, 11)?,
+            instance: instance_from_row(&row, TASK_COLUMN_COUNT)?,
+            on_behalf_of: None,
         })
     }
 
@@ -632,7 +693,8 @@ impl WorkflowEngine {
     /// The trail of an instance, oldest first.
     pub async fn events(&self, instance_id: Uuid) -> Result<Vec<Event>, WorkflowError> {
         let rows = sqlx::query(
-            "select id, instance_id, task_id, action, actor, comment, from_step, to_step, created_at
+            "select id, instance_id, task_id, action, actor, comment, from_step, to_step,
+                    on_behalf_of, created_at
                from workflow_events where instance_id = $1 order by id",
         )
         .bind(instance_id)
@@ -653,7 +715,7 @@ impl WorkflowEngine {
         let rows = sqlx::query(
             "select * from (
                 select e.id, e.instance_id, e.task_id, e.action, e.actor, e.comment, e.from_step,
-                       e.to_step, e.created_at
+                       e.to_step, e.on_behalf_of, e.created_at
                   from workflow_events e
                   join workflow_instances i on i.id = e.instance_id
                  where i.application_id = $1 and i.workflow_id = $2 and i.business_key = $3
@@ -762,17 +824,20 @@ async fn insert_task(
     step_id: &str,
     role: Option<String>,
     users: Vec<String>,
+    due_in_seconds: Option<i64>,
 ) -> Result<Uuid, WorkflowError> {
     let id = rustapex_core::new_id();
     sqlx::query(
-        "insert into workflow_tasks (id, instance_id, step_id, assignee_role, assignee_users)
-         values ($1, $2, $3, $4, $5)",
+        "insert into workflow_tasks
+            (id, instance_id, step_id, assignee_role, assignee_users, due_at)
+         values ($1, $2, $3, $4, $5, now() + $6::bigint * interval '1 second')",
     )
     .bind(id)
     .bind(instance_id)
     .bind(step_id)
     .bind(role)
     .bind(users)
+    .bind(due_in_seconds)
     .execute(&mut **tx)
     .await?;
     Ok(id)
@@ -810,11 +875,12 @@ async fn insert_event(
     comment: Option<&str>,
     from_step: Option<&str>,
     to_step: Option<&str>,
+    on_behalf_of: Option<&str>,
 ) -> Result<(), WorkflowError> {
     sqlx::query(
         "insert into workflow_events
-            (instance_id, task_id, action, actor, comment, from_step, to_step)
-         values ($1, $2, $3, $4, $5, $6, $7)",
+            (instance_id, task_id, action, actor, comment, from_step, to_step, on_behalf_of)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(instance_id)
     .bind(task_id)
@@ -823,6 +889,7 @@ async fn insert_event(
     .bind(comment)
     .bind(from_step)
     .bind(to_step)
+    .bind(on_behalf_of)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -838,6 +905,10 @@ struct Audited<'a> {
     to_step: Option<&'a str>,
     status: InstanceStatus,
     comment: Option<&'a str>,
+    /// The delegator a delegate acted for (E09-009).
+    on_behalf_of: Option<&'a str>,
+    /// Where an escalation moved the task (E09-009).
+    reassigned_to: Option<&'a Json>,
 }
 
 /// One `audit_logs` entry per transition (E09-004), written in the transition's transaction so
@@ -869,6 +940,8 @@ async fn audit(
         "to_step": what.to_step,
         "status": what.status.as_str(),
         "comment": what.comment,
+        "on_behalf_of": what.on_behalf_of,
+        "reassigned_to": what.reassigned_to,
     }))
     .bind(actor.ip.as_deref())
     .bind(actor.request_id.as_deref())
@@ -910,6 +983,8 @@ fn task_from_row(r: &PgRow) -> Result<Task, WorkflowError> {
         comment: r.try_get(8)?,
         created_at: r.try_get(9)?,
         completed_at: r.try_get(10)?,
+        due_at: r.try_get(11)?,
+        escalated_at: r.try_get(12)?,
     })
 }
 
@@ -924,6 +999,364 @@ fn event(r: &sqlx::postgres::PgRow) -> Result<Event, WorkflowError> {
         comment: r.try_get("comment")?,
         from_step: r.try_get("from_step")?,
         to_step: r.try_get("to_step")?,
+        on_behalf_of: r.try_get("on_behalf_of")?,
         created_at: r.try_get("created_at")?,
     })
+}
+
+// --- due dates and escalation (E09-009) --------------------------------------------------
+
+/// The user the escalation sweep acts as in the trail and the audit.
+pub const SYSTEM_ACTOR: &str = "system";
+
+/// Longest delegation window.
+pub const MAX_DELEGATION_DAYS: i64 = 366;
+
+impl WorkflowEngine {
+    /// Marks open tasks due at or before `now` as overdue and, where their step has
+    /// `sla.escalate_to`, reassigns them (E09-009). Each task is handled once, in its own
+    /// transaction; `for update skip locked` lets several replicas sweep at the same time
+    /// without handling a task twice. Returns at most `limit` handled tasks.
+    pub async fn escalate_overdue(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<Escalation>, WorkflowError> {
+        let mut done = Vec::new();
+        while done.len() < limit {
+            let mut tx = self.pool.begin().await?;
+            let Some(row) = sqlx::query(AssertSqlSafe(format!(
+                "select {TASK_COLUMNS}, {INSTANCE_COLUMNS}
+                   from workflow_tasks t join workflow_instances i on i.id = t.instance_id
+                  where t.status = 'open' and t.escalated_at is null and t.due_at <= $1
+                    and i.status = 'running'
+                  order by t.due_at, t.id
+                  limit 1
+                    for update of t skip locked"
+            )))
+            .bind(now)
+            .fetch_optional(&mut *tx)
+            .await?
+            else {
+                tx.rollback().await?;
+                break;
+            };
+            let task = task_from_row(&row)?;
+            let instance = instance_from_row(&row, TASK_COLUMN_COUNT)?;
+            let def = self.version(instance.version_id).await?;
+            let wf = workflow(&def, &instance.workflow_id)?;
+            let current = step(wf, &task.step_id)?;
+            let target = current.sla.as_ref().and_then(|s| s.escalate_to.as_ref());
+            let reassigned_to = match target {
+                Some(WorkflowAssignee::Role { role }) => Some(serde_json::json!({ "role": role })),
+                Some(WorkflowAssignee::Users { users }) => {
+                    Some(serde_json::json!({ "users": users }))
+                }
+                // The schema allows no column here; keep the assignee.
+                Some(WorkflowAssignee::Column { .. }) | None => None,
+            };
+            match target {
+                Some(WorkflowAssignee::Role { role }) => {
+                    sqlx::query(
+                        "update workflow_tasks
+                            set escalated_at = $2, assignee_role = $3, assignee_users = '{}'
+                          where id = $1",
+                    )
+                    .bind(task.id)
+                    .bind(now)
+                    .bind(role)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                Some(WorkflowAssignee::Users { users }) => {
+                    sqlx::query(
+                        "update workflow_tasks
+                            set escalated_at = $2, assignee_role = null, assignee_users = $3
+                          where id = $1",
+                    )
+                    .bind(task.id)
+                    .bind(now)
+                    .bind(users)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                Some(WorkflowAssignee::Column { .. }) | None => {
+                    sqlx::query("update workflow_tasks set escalated_at = $2 where id = $1")
+                        .bind(task.id)
+                        .bind(now)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            insert_event(
+                &mut tx,
+                instance.id,
+                Some(task.id),
+                "escalate",
+                SYSTEM_ACTOR,
+                None,
+                Some(&current.id),
+                Some(&current.id),
+                None,
+            )
+            .await?;
+            audit(
+                &mut tx,
+                instance.application_id,
+                "escalate",
+                &Actor::new(SYSTEM_ACTOR, &[]),
+                &Audited {
+                    instance_id: instance.id,
+                    workflow_id: &instance.workflow_id,
+                    key: &instance.business_key,
+                    task_id: Some(task.id),
+                    from_step: Some(&current.id),
+                    to_step: Some(&current.id),
+                    status: instance.status,
+                    comment: None,
+                    on_behalf_of: None,
+                    reassigned_to: reassigned_to.as_ref(),
+                },
+            )
+            .await?;
+            tx.commit().await?;
+            done.push(Escalation {
+                task_id: task.id,
+                instance_id: instance.id,
+                application_id: instance.application_id,
+                reassigned_to,
+            });
+        }
+        Ok(done)
+    }
+
+    // --- delegation (E09-009) ------------------------------------------------------------
+
+    /// `delegator` hands their tasks of `application_id` to `delegate` from `starts_at` until
+    /// `ends_at`. Refused: delegating to oneself, an empty or reversed window, a window that has
+    /// already ended or is longer than [`MAX_DELEGATION_DAYS`] (400), and a window overlapping
+    /// another of the delegator's delegations in the application (409). The server checks that
+    /// the delegate is a user. Audited as `workflow_delegate`.
+    pub async fn delegate(
+        &self,
+        application_id: Uuid,
+        delegator: &Actor,
+        delegate: &str,
+        starts_at: OffsetDateTime,
+        ends_at: OffsetDateTime,
+        comment: Option<&str>,
+    ) -> Result<Delegation, WorkflowError> {
+        let comment = comment_text(comment)?;
+        let delegate = delegate.trim();
+        if delegate.is_empty() {
+            return Err(WorkflowError::Invalid(
+                "name the user to delegate to".to_owned(),
+            ));
+        }
+        if delegate.eq_ignore_ascii_case(&delegator.username) {
+            return Err(WorkflowError::Invalid(
+                "you cannot delegate to yourself".to_owned(),
+            ));
+        }
+        if ends_at <= starts_at {
+            return Err(WorkflowError::Invalid(
+                "a delegation must end after it starts".to_owned(),
+            ));
+        }
+        if ends_at <= OffsetDateTime::now_utc() {
+            return Err(WorkflowError::Invalid(
+                "this delegation would already be over".to_owned(),
+            ));
+        }
+        if ends_at - starts_at > time::Duration::days(MAX_DELEGATION_DAYS) {
+            return Err(WorkflowError::Invalid(format!(
+                "a delegation lasts at most {MAX_DELEGATION_DAYS} days"
+            )));
+        }
+        let mut tx = self.pool.begin().await?;
+        // Serialises the delegator's delegations, so two overlapping ones cannot both pass.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1::text || '/' || $2, 7))")
+            .bind(application_id)
+            .bind(&delegator.username)
+            .execute(&mut *tx)
+            .await?;
+        let overlapping: Option<String> = sqlx::query_scalar(
+            "select delegate from workflow_delegations
+              where application_id = $1 and delegator = $2 and revoked_at is null
+                and starts_at < $4 and ends_at > $3
+              limit 1",
+        )
+        .bind(application_id)
+        .bind(&delegator.username)
+        .bind(starts_at)
+        .bind(ends_at)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(other) = overlapping {
+            return Err(WorkflowError::InvalidTransition(format!(
+                "this window overlaps your delegation to `{other}`; revoke it first"
+            )));
+        }
+        let id = rustapex_core::new_id();
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "insert into workflow_delegations
+                (id, application_id, delegator, delegate, starts_at, ends_at, comment)
+             values ($1, $2, $3, $4, $5, $6, $7)
+             returning {DELEGATION_COLUMNS}"
+        )))
+        .bind(id)
+        .bind(application_id)
+        .bind(&delegator.username)
+        .bind(delegate)
+        .bind(starts_at)
+        .bind(ends_at)
+        .bind(&comment)
+        .fetch_one(&mut *tx)
+        .await?;
+        let delegation = delegation_from_row(&row)?;
+        audit_delegation(&mut tx, "delegate", delegator, &delegation).await?;
+        tx.commit().await?;
+        Ok(delegation)
+    }
+
+    /// Ends a delegation now. Only its delegator may (403); another application's delegation
+    /// is not found (404); revoking a revoked delegation is a replay. Audited as
+    /// `workflow_delegation_revoke`.
+    pub async fn revoke_delegation(
+        &self,
+        application_id: Uuid,
+        id: Uuid,
+        actor: &Actor,
+    ) -> Result<Delegation, WorkflowError> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "select {DELEGATION_COLUMNS} from workflow_delegations
+              where id = $1 and application_id = $2
+                for update"
+        )))
+        .bind(id)
+        .bind(application_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| WorkflowError::NotFound(format!("unknown delegation `{id}`")))?;
+        let delegation = delegation_from_row(&row)?;
+        if delegation.delegator != actor.username {
+            return Err(WorkflowError::NotAllowed(
+                "only the user who delegated may revoke a delegation".to_owned(),
+            ));
+        }
+        if delegation.revoked_at.is_some() {
+            tx.rollback().await?;
+            return Ok(delegation);
+        }
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "update workflow_delegations set revoked_at = now() where id = $1
+             returning {DELEGATION_COLUMNS}"
+        )))
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let revoked = delegation_from_row(&row)?;
+        audit_delegation(&mut tx, "delegation_revoke", actor, &revoked).await?;
+        tx.commit().await?;
+        Ok(revoked)
+    }
+
+    /// The delegations of `username` in the application, given or received, that have not
+    /// ended or been revoked, by start.
+    pub async fn delegations(
+        &self,
+        application_id: Uuid,
+        username: &str,
+    ) -> Result<Vec<Delegation>, WorkflowError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "select {DELEGATION_COLUMNS} from workflow_delegations
+              where application_id = $1 and (delegator = $2 or delegate = $2)
+                and revoked_at is null and ends_at > now()
+              order by starts_at, id
+              limit 200"
+        )))
+        .bind(application_id)
+        .bind(username)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(delegation_from_row).collect()
+    }
+
+    /// The users who delegated their tasks of the application to `delegate` at `now`. Only
+    /// direct delegations count: a delegate's own delegators are never passed on.
+    pub async fn delegators_of(
+        &self,
+        application_id: Uuid,
+        delegate: &str,
+        now: OffsetDateTime,
+    ) -> Result<Vec<String>, WorkflowError> {
+        Ok(sqlx::query_scalar(
+            "select distinct delegator from workflow_delegations
+              where application_id = $1 and delegate = $2 and revoked_at is null
+                and starts_at <= $3 and ends_at > $3
+              order by delegator",
+        )
+        .bind(application_id)
+        .bind(delegate)
+        .bind(now)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}
+
+const DELEGATION_COLUMNS: &str = "id, application_id, delegator, delegate, starts_at, ends_at, \
+     comment, created_at, revoked_at";
+
+fn delegation_from_row(r: &PgRow) -> Result<Delegation, WorkflowError> {
+    Ok(Delegation {
+        id: r.try_get("id")?,
+        application_id: r.try_get("application_id")?,
+        delegator: r.try_get("delegator")?,
+        delegate: r.try_get("delegate")?,
+        starts_at: r.try_get("starts_at")?,
+        ends_at: r.try_get("ends_at")?,
+        comment: r.try_get("comment")?,
+        created_at: r.try_get("created_at")?,
+        revoked_at: r.try_get("revoked_at")?,
+    })
+}
+
+/// One `audit_logs` entry per delegation change, in its transaction (ADR-0010).
+async fn audit_delegation(
+    tx: &mut Transaction<'_, Postgres>,
+    action: &str,
+    actor: &Actor,
+    d: &Delegation,
+) -> Result<(), WorkflowError> {
+    sqlx::query(
+        "insert into audit_logs
+            (id, workspace_id, application_id, actor, action, object_type, object_id, new_data,
+             ip_address, correlation_id)
+         select $1, a.workspace_id, a.id, $3, $4, 'workflow_delegation', $5, $6, $7::inet, $8
+           from applications a where a.id = $2",
+    )
+    .bind(rustapex_core::new_id())
+    .bind(d.application_id)
+    .bind(&actor.username)
+    .bind(format!("workflow_{action}"))
+    .bind(d.id.to_string())
+    .bind(serde_json::json!({
+        "delegator": d.delegator,
+        "delegate": d.delegate,
+        "starts_at": rfc3339(d.starts_at),
+        "ends_at": rfc3339(d.ends_at),
+        "comment": d.comment,
+        "revoked": d.revoked_at.is_some(),
+    }))
+    .bind(actor.ip.as_deref())
+    .bind(actor.request_id.as_deref())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+fn rfc3339(t: OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }

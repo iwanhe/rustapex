@@ -14,7 +14,7 @@ application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.5.0
+  version: 1.6.0
   home_page: request_list
   settings:
     theme: default
@@ -269,6 +269,9 @@ workflows:
         status: SUBMITTED
         assignee:
           role: APPROVER
+        # Due three days after it reaches the approver; the inbox then marks it overdue (E09-009).
+        sla:
+          due_in: 3d
         on_approve:
           # Same threshold as the finance notice on the request form.
           - when:

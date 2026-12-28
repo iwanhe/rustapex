@@ -708,3 +708,174 @@ async fn the_history_region_keeps_its_own_authorization(pool: PgPool) {
     let r = demo.history(Some(&both), "approval_history").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
 }
+
+// --- delegation and due dates (E09-009) ----------------------------------------------------
+
+fn at(offset: time::Duration) -> String {
+    (time::OffsetDateTime::now_utc() + offset)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+impl Demo {
+    async fn delegate(
+        &self,
+        s: &Session,
+        to: &str,
+        from: time::Duration,
+        until: time::Duration,
+    ) -> Reply {
+        self.post(
+            &format!("{API}/delegations"),
+            s,
+            json!({ "delegate": to, "starts_at": at(from), "ends_at": at(until), "comment": "On leave" }),
+        )
+        .await
+    }
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_delegate_sees_and_decides_the_delegators_tasks_over_http(pool: PgPool) {
+    use time::Duration;
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let dewi = demo.user("dewi", &["APP_USER"]).await;
+    let key = demo.request(1_000_000).await;
+    demo.submit(&agus, &key).await;
+    assert!(demo.inbox(&dewi).await.is_empty());
+
+    let r = demo
+        .delegate(&rina, "dewi", -Duration::hours(1), Duration::days(7))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+    assert_eq!(r.json["direction"], "given");
+    assert_eq!(r.json["active"], true);
+    let id = r.json["id"].as_str().unwrap().to_owned();
+    let listed = demo.get(&format!("{API}/delegations"), Some(&dewi)).await;
+    assert_eq!(listed.json["delegations"][0]["direction"], "received");
+    assert_eq!(listed.json["delegations"][0]["delegator"], "rina");
+
+    // dewi now has rina's task, marked as such, and decides it.
+    let tasks = demo.inbox(&dewi).await;
+    assert_eq!(tasks.len(), 1, "{tasks:?}");
+    assert_eq!(tasks[0]["on_behalf_of"], "rina");
+    let task = tasks[0]["task_id"].as_str().unwrap().to_owned();
+    let r = demo.decide(&dewi, &task, "approve", Some("For rina")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["instance"]["status"], "approved");
+    let (actor, data): (String, Value) =
+        sqlx::query_as("select actor, new_data from audit_logs where action = 'workflow_approve'")
+            .fetch_one(&demo.pool)
+            .await
+            .unwrap();
+    assert_eq!(actor, "dewi");
+    assert_eq!(data["on_behalf_of"], "rina");
+    let delegated: i64 = sqlx::query_scalar(
+        "select count(*) from audit_logs where action = 'workflow_delegate' and actor = 'rina'",
+    )
+    .fetch_one(&demo.pool)
+    .await
+    .unwrap();
+    assert_eq!(delegated, 1);
+
+    // Negative cases.
+    let bad = |r: Reply, status: StatusCode| assert_eq!(r.status, status, "{}", r.json);
+    bad(
+        demo.delegate(&rina, "nobody", Duration::ZERO, Duration::days(1))
+            .await,
+        StatusCode::BAD_REQUEST,
+    );
+    bad(
+        demo.delegate(&rina, "rina", Duration::ZERO, Duration::days(1))
+            .await,
+        StatusCode::BAD_REQUEST,
+    );
+    bad(
+        demo.delegate(&rina, "agus", Duration::days(1), Duration::days(2))
+            .await,
+        StatusCode::CONFLICT,
+    );
+    bad(
+        demo.post(
+            &format!("{API}/delegations"),
+            &rina,
+            json!({ "delegate": "agus" }),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    let no_csrf = demo
+        .post_with(
+            &format!("{API}/delegations"),
+            &rina,
+            json!({ "delegate": "agus", "starts_at": at(Duration::days(30)), "ends_at": at(Duration::days(31)) }),
+            None,
+        )
+        .await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.json);
+    assert_eq!(
+        demo.get(&format!("{API}/delegations"), None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let revoke = |s: &'static str| format!("{API}/delegations/{s}/revoke");
+    bad(
+        demo.post(&format!("{API}/delegations/{id}/revoke"), &dewi, json!({}))
+            .await,
+        StatusCode::FORBIDDEN,
+    );
+    bad(
+        demo.post(&revoke("not-a-uuid"), &rina, json!({})).await,
+        StatusCode::NOT_FOUND,
+    );
+    bad(
+        demo.post(
+            &revoke("0193a000-0000-7000-8000-000000000099"),
+            &rina,
+            json!({}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    );
+
+    // Revoked: dewi stands in for nobody any more.
+    let other = demo.request(2_000_000).await;
+    demo.submit(&agus, &other).await;
+    let r = demo
+        .post(&format!("{API}/delegations/{id}/revoke"), &rina, json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["revoked"], true);
+    assert!(demo.inbox(&dewi).await.is_empty());
+    assert_eq!(demo.inbox(&rina).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn inbox_entries_carry_the_due_date(pool: PgPool) {
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let key = demo.request(1_000_000).await;
+    demo.submit(&agus, &key).await;
+    // The example's department approval is due in three days.
+    let t = &demo.inbox(&rina).await[0];
+    let due = time::OffsetDateTime::parse(
+        t["due_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let expected = time::OffsetDateTime::now_utc() + time::Duration::days(3);
+    assert!((due - expected).abs() < time::Duration::minutes(1));
+    assert_eq!(
+        (t["overdue"].clone(), t["escalated"].clone()),
+        (json!(false), json!(false))
+    );
+    assert!(t["on_behalf_of"].is_null());
+
+    // Past due: overdue in the inbox before the sweep marks it.
+    sqlx::query("update workflow_tasks set due_at = now() - interval '1 hour'")
+        .execute(&demo.pool)
+        .await
+        .unwrap();
+    assert_eq!(demo.inbox(&rina).await[0]["overdue"], true);
+}

@@ -9,11 +9,12 @@ use rustapex_db_postgres::PostgresAdapter;
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::Workflow;
 use rustapex_workflow::{
-    Actor, InstanceStatus, Outcome, SubjectAccess, SubjectResolver, TaskDecision, TaskStatus,
-    WorkflowEngine, WorkflowError,
+    Actor, InstanceStatus, Outcome, Principal, SubjectAccess, SubjectResolver, TaskDecision,
+    TaskStatus, WorkflowEngine, WorkflowError,
 };
 use serde_json::Value as Json;
 use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 const PURCHASE_REQUEST: &str = include_str!("../../../examples/purchase-request/app.yaml");
@@ -82,7 +83,7 @@ async fn publish_version(pool: &PgPool, app: Uuid, revision: i32, doc: &Json) ->
         "insert into application_versions
             (id, application_id, revision, version, schema_version, status, definition, checksum,
              created_by, published_at)
-         values ($1, $2, $3, '1.5.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
+         values ($1, $2, $3, '1.6.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
     )
     .bind(id)
     .bind(app)
@@ -915,4 +916,405 @@ async fn history_lists_every_round_of_one_record(pool: PgPool) {
             .unwrap()
             .is_empty()
     );
+}
+
+// --- due dates, escalation and delegation (E09-009) --------------------------------------
+
+/// The example with a service level on department approval.
+fn with_sla(sla: Json) -> Json {
+    definition(|d| {
+        let steps = d["workflows"][0]["steps"].as_array_mut().unwrap();
+        let dept = steps
+            .iter_mut()
+            .find(|s| s["id"] == "department_approval")
+            .unwrap();
+        dept["sla"] = sla;
+    })
+}
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn overdue_tasks_escalate_once_to_the_escalation_role(pool: PgPool) {
+    let f = setup(
+        pool,
+        with_sla(serde_json::json!({ "due_in": "2d", "escalate_to": { "role": "FINANCE" } })),
+    )
+    .await;
+    let key = f.request(1_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+    let t = started.open_task.clone().unwrap();
+    let due = t.due_at.expect("a due date from the sla");
+    let expected = now() + Duration::days(2);
+    assert!(
+        (due - expected).abs() < Duration::minutes(1),
+        "{due} vs {expected}"
+    );
+    assert!(t.escalated_at.is_none());
+
+    // Not yet due: nothing happens.
+    assert!(
+        f.engine
+            .escalate_overdue(now(), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let later = now() + Duration::days(3);
+    let done = f.engine.escalate_overdue(later, 100).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].task_id, t.id);
+    assert_eq!(
+        done[0].reassigned_to,
+        Some(serde_json::json!({ "role": "FINANCE" }))
+    );
+    // Exactly once: a second sweep finds nothing.
+    assert!(
+        f.engine
+            .escalate_overdue(later, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let task = f.engine.task(t.id).await.unwrap().task;
+    assert_eq!(task.assignee_role.as_deref(), Some("FINANCE"));
+    assert!(task.escalated_at.is_some());
+    assert!(task.overdue_at(later));
+    // The department approver lost it; finance decides it.
+    let err = f
+        .engine
+        .decide(t.id, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    assert_eq!(f.engine.inbox(f.app, &fina()).await.unwrap().len(), 1);
+    let approved = f
+        .engine
+        .decide(t.id, TaskDecision::Approve, &fina(), None)
+        .await
+        .unwrap();
+    assert_eq!(approved.instance.status, InstanceStatus::Approved);
+
+    let events = f.engine.events(approved.instance.id).await.unwrap();
+    let trail: Vec<_> = events
+        .iter()
+        .map(|e| (e.action.as_str(), e.actor.as_str()))
+        .collect();
+    assert_eq!(
+        trail,
+        [
+            ("submit", "agus"),
+            ("escalate", "system"),
+            ("approve", "fina")
+        ]
+    );
+    let audit: Json = sqlx::query_scalar(
+        "select new_data from audit_logs where action = 'workflow_escalate' and actor = 'system'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audit["reassigned_to"],
+        serde_json::json!({ "role": "FINANCE" })
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn without_escalate_to_an_overdue_task_is_only_marked(pool: PgPool) {
+    let f = setup(pool, with_sla(serde_json::json!({ "due_in": "1h" }))).await;
+    let key = f.request(1_000_000).await;
+    let t = f.submit(&key, &agus()).await.unwrap().open_task.unwrap();
+    let done = f
+        .engine
+        .escalate_overdue(now() + Duration::hours(2), 100)
+        .await
+        .unwrap();
+    assert_eq!(done.len(), 1);
+    assert!(done[0].reassigned_to.is_none());
+    let marked = f.engine.task(t.id).await.unwrap().task;
+    assert_eq!(marked.assignee_role.as_deref(), Some("APPROVER"));
+    assert!(marked.escalated_at.is_some());
+    // The approver still decides it.
+    f.engine
+        .decide(t.id, TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    // A step without an sla has no due date: a large request's finance task.
+    let big = f.request(75_000_000).await;
+    let started = f.submit(&big, &agus()).await.unwrap();
+    let at_finance = f
+        .engine
+        .decide(task(&started), TaskDecision::Approve, &rina(), None)
+        .await
+        .unwrap();
+    assert!(at_finance.open_task.unwrap().due_at.is_none());
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn concurrent_sweeps_handle_each_task_once(pool: PgPool) {
+    let f = setup(
+        pool,
+        with_sla(serde_json::json!({ "due_in": "1h", "escalate_to": { "users": ["fina"] } })),
+    )
+    .await;
+    for amount in [1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000] {
+        let key = f.request(amount).await;
+        f.submit(&key, &agus()).await.unwrap();
+    }
+    let later = now() + Duration::hours(2);
+    let (a, b, c) = tokio::join!(
+        f.engine.escalate_overdue(later, 100),
+        f.engine.escalate_overdue(later, 100),
+        f.engine.escalate_overdue(later, 100),
+    );
+    let mut ids: Vec<Uuid> = [a.unwrap(), b.unwrap(), c.unwrap()]
+        .into_iter()
+        .flatten()
+        .map(|e| e.task_id)
+        .collect();
+    assert_eq!(ids.len(), 5, "every task once");
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 5, "no task twice");
+    let escalations: i64 =
+        sqlx::query_scalar("select count(*) from workflow_events where action = 'escalate'")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(escalations, 5);
+    // Reassigned to the named user; the limit bounds one sweep.
+    assert_eq!(
+        f.engine
+            .inbox(f.app, &Actor::new("fina", &[]))
+            .await
+            .unwrap()
+            .len(),
+        5
+    );
+}
+
+/// `actor` standing in for the delegators the engine finds for them now (what the server does).
+async fn with_delegations(f: &Fixture, actor: Actor, roles: &[(&str, &[&str])]) -> Actor {
+    let delegators = f
+        .engine
+        .delegators_of(f.app, &actor.username, now())
+        .await
+        .unwrap();
+    let principals = delegators
+        .iter()
+        .map(|d| {
+            let r = roles
+                .iter()
+                .find(|(u, _)| u == d)
+                .map_or(&[][..], |(_, r)| r);
+            Principal::new(d.clone(), r)
+        })
+        .collect();
+    actor.with_delegators(principals)
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_delegate_sees_and_decides_the_delegators_tasks(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let key = f.request(1_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+    let dewi = Actor::new("dewi", &["APP_USER"]);
+    let rina_roles: &[(&str, &[&str])] = &[("rina", &["APPROVER"])];
+
+    // Before any delegation dewi has nothing and may decide nothing.
+    let plain = with_delegations(&f, dewi.clone(), rina_roles).await;
+    assert!(plain.on_behalf.is_empty());
+    assert!(f.engine.inbox(f.app, &plain).await.unwrap().is_empty());
+
+    let d = f
+        .engine
+        .delegate(
+            f.app,
+            &rina(),
+            "dewi",
+            now() - Duration::hours(1),
+            now() + Duration::days(7),
+            Some("On leave"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (d.delegator.as_str(), d.delegate.as_str()),
+        ("rina", "dewi")
+    );
+    assert!(d.active_at(now()));
+
+    let dewi = with_delegations(&f, dewi, rina_roles).await;
+    let inbox = f.engine.inbox(f.app, &dewi).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].on_behalf_of.as_deref(), Some("rina"));
+    // rina still sees and may decide her own tasks.
+    assert_eq!(
+        f.engine.inbox(f.app, &rina()).await.unwrap()[0].on_behalf_of,
+        None
+    );
+
+    let done = f
+        .engine
+        .decide(
+            task(&started),
+            TaskDecision::Approve,
+            &dewi,
+            Some("For rina"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.instance.status, InstanceStatus::Approved);
+    let events = f.engine.events(done.instance.id).await.unwrap();
+    assert_eq!(events[1].actor, "dewi");
+    assert_eq!(events[1].on_behalf_of.as_deref(), Some("rina"));
+    let audit: Json =
+        sqlx::query_scalar("select new_data from audit_logs where action = 'workflow_approve'")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(audit["on_behalf_of"], "rina");
+    let created: i64 =
+        sqlx::query_scalar("select count(*) from audit_logs where action = 'workflow_delegate'")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(created, 1);
+
+    // Revoked: dewi no longer stands in for rina.
+    let other = f.request(2_000_000).await;
+    f.submit(&other, &agus()).await.unwrap();
+    let err = f
+        .engine
+        .revoke_delegation(f.app, d.id, &dewi)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
+    let revoked = f
+        .engine
+        .revoke_delegation(f.app, d.id, &rina())
+        .await
+        .unwrap();
+    assert!(revoked.revoked_at.is_some());
+    // Revoking again is a replay (no second audit entry).
+    f.engine
+        .revoke_delegation(f.app, d.id, &rina())
+        .await
+        .unwrap();
+    let revokes: i64 = sqlx::query_scalar(
+        "select count(*) from audit_logs where action = 'workflow_delegation_revoke'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(revokes, 1);
+    let dewi = with_delegations(&f, Actor::new("dewi", &["APP_USER"]), rina_roles).await;
+    assert!(dewi.on_behalf.is_empty());
+    assert!(f.engine.inbox(f.app, &dewi).await.unwrap().is_empty());
+    let err = f
+        .engine
+        .revoke_delegation(Uuid::now_v7(), d.id, &rina())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotFound(_)), "{err}");
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn delegations_are_checked_and_never_transitive(pool: PgPool) {
+    let f = setup(pool, definition(|_| {})).await;
+    let at = now();
+    let week = at + Duration::days(7);
+    let refused = |r: Result<_, WorkflowError>| match r {
+        Err(WorkflowError::Invalid(m)) => m,
+        other => panic!("expected Invalid, got {other:?}"),
+    };
+    let e = &f.engine;
+    assert!(refused(e.delegate(f.app, &rina(), "RINA", at, week, None).await).contains("yourself"));
+    assert!(refused(e.delegate(f.app, &rina(), " ", at, week, None).await).contains("name"));
+    assert!(
+        refused(e.delegate(f.app, &rina(), "dewi", week, at, None).await).contains("end after")
+    );
+    assert!(
+        refused(
+            e.delegate(
+                f.app,
+                &rina(),
+                "dewi",
+                at - Duration::days(9),
+                at - Duration::days(2),
+                None
+            )
+            .await
+        )
+        .contains("already be over")
+    );
+    assert!(
+        refused(
+            e.delegate(f.app, &rina(), "dewi", at, at + Duration::days(400), None)
+                .await
+        )
+        .contains("at most 366 days")
+    );
+
+    e.delegate(f.app, &rina(), "dewi", at, week, None)
+        .await
+        .unwrap();
+    // Overlapping windows of the same delegator are refused; a later one is fine.
+    let err = e
+        .delegate(
+            f.app,
+            &rina(),
+            "budi",
+            at + Duration::days(3),
+            at + Duration::days(10),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::InvalidTransition(_)), "{err}");
+    e.delegate(f.app, &rina(), "budi", week, week + Duration::days(2), None)
+        .await
+        .unwrap();
+    // A future delegation is listed but not active yet.
+    assert_eq!(
+        e.delegators_of(f.app, "budi", at).await.unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        e.delegators_of(f.app, "budi", week + Duration::hours(1))
+            .await
+            .unwrap(),
+        ["rina"]
+    );
+    assert_eq!(e.delegations(f.app, "rina").await.unwrap().len(), 2);
+
+    // dewi delegates onwards to agus: agus stands in for dewi only, never for rina.
+    e.delegate(f.app, &Actor::new("dewi", &[]), "agus", at, week, None)
+        .await
+        .unwrap();
+    assert_eq!(e.delegators_of(f.app, "agus", at).await.unwrap(), ["dewi"]);
+
+    // A delegate does not decide their own request on behalf of the approver.
+    let key = f.request(1_000_000).await;
+    let own = f
+        .submit(&key, &Actor::new("dewi", &["APP_USER"]))
+        .await
+        .unwrap();
+    let dewi = with_delegations(
+        &f,
+        Actor::new("dewi", &["APP_USER"]),
+        &[("rina", &["APPROVER"])],
+    )
+    .await;
+    assert!(e.inbox(f.app, &dewi).await.unwrap().is_empty());
+    let err = e
+        .decide(task(&own), TaskDecision::Approve, &dewi, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
 }

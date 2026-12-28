@@ -66,8 +66,29 @@ export interface InboxTask {
   submitted_by: string;
   submitted_at: string;
   assigned_at: string;
+  /** When the step's `sla` makes the task due (E09-009). */
+  due_at: string | null;
+  overdue: boolean;
+  /** The escalation sweep found it overdue (and reassigned it, if the step says so). */
+  escalated: boolean;
+  /** The delegator whose task this is, when the viewer is their delegate (E09-009). */
+  on_behalf_of: string | null;
   /** The record as submitted. */
   record: Record<string, unknown>;
+}
+
+/** An approver's tasks handed to another user for a window (E09-009). */
+export interface Delegation {
+  id: string;
+  delegator: string;
+  delegate: string;
+  starts_at: string;
+  ends_at: string;
+  comment: string | null;
+  /** Whether the viewer gave it or received it. */
+  direction: "given" | "received";
+  active: boolean;
+  revoked: boolean;
 }
 
 export type TaskDecision = "approve" | "reject" | "return";
@@ -170,9 +191,11 @@ export interface WorkflowHistoryEntry {
   /** RFC 3339 timestamp. */
   at: string;
   actor: string;
-  /** `submit`, `approve`, `reject`, `return` or `cancel`. */
+  /** `submit`, `approve`, `reject`, `return`, `cancel` or `escalate`. */
   action: string;
   comment: string | null;
+  /** The delegator a delegate decided for (E09-009). */
+  on_behalf_of?: string | null;
   from_step: string | null;
   from_step_name: string | null;
   to_step: string | null;
