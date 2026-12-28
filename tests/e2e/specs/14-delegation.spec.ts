@@ -23,7 +23,8 @@ test("an approver delegates to a colleague, who approves on their behalf until i
   // A second delegation for the same days overlaps the first.
   await form.getByLabel("Delegate to (user name)").fill("andi");
   await form.getByRole("button", { name: "Delegate my tasks" }).click();
-  await expect(approver.getByRole("alert")).toContainText("overlaps one of your delegations");
+  // Filtered by text: Next.js's route announcer is an alert too.
+  await expect(approver.getByRole("alert").filter({ hasText: "overlaps one of your delegations" })).toBeVisible();
 
   const requester = await (await browser.newContext()).newPage();
   await signIn(requester, "andi");
