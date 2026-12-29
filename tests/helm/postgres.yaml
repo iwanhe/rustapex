@@ -1,0 +1,45 @@
+# Throw-away PostgreSQL for the Helm chart test (tests/helm/install.sh). Not for real use:
+# production installations point the chart at a managed or operator-run database.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rustapex-database
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: chart-test-only
+  DATABASE_URL: postgres://postgres:chart-test-only@postgres:5432/postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rustapex-database, key: POSTGRES_PASSWORD }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres"]
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: { app: postgres }
+  ports:
+    - port: 5432

@@ -1,0 +1,17 @@
+RustAPEX {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
+
+Environment: {{ .Values.environment }} (deploy approval: {{ .Values.deployApproval }})
+Server:      http://{{ include "rustapex.fullname" . }}-server:{{ .Values.server.port }}
+{{- if .Values.web.enabled }}
+Web app:     http://{{ include "rustapex.fullname" . }}-web:{{ .Values.web.port }}
+{{- if .Values.ingress.enabled }}
+Ingress:     http://{{ .Values.ingress.host }}/
+{{- else }}
+
+Try it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "rustapex.fullname" . }}-web {{ .Values.web.port }}
+{{- end }}
+{{- end }}
+
+Check health and readiness:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "rustapex.fullname" . }}-doctor
+  labels:
+    {{- include "rustapex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    # `helm test <release>`: the server answers /health and /ready (database reachable).
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.server.podSecurityContext | nindent 4 }}
+  containers:
+    - name: doctor
+      image: {{ include "rustapex.image" (dict "root" . "repository" .Values.image.server) }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args:
+        - doctor
+        - --url
+        - {{ printf "http://%s-server:%v" (include "rustapex.fullname" .) .Values.server.port }}
+      securityContext:
+        {{- toYaml .Values.server.securityContext | nindent 8 }}

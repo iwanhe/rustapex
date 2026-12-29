@@ -148,7 +148,8 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · decisions: [`docs/adr
 | [ERD](docs/ERD.md) | Platform database model |
 | [Page Designer](docs/PAGE-DESIGNER.md) | Builder UX specification (Phase 2) |
 | [Security](docs/SECURITY.md) | Threat model, controls, release gate |
-| [Deployment](docs/DEPLOYMENT.md) | Docker Compose, configuration, environments |
+| [Deployment](docs/DEPLOYMENT.md) | Docker Compose, Kubernetes (Helm), configuration, environments |
+| [Releasing](docs/RELEASING.md) | Release artifacts, cutting a release, verifying signatures |
 | [AI architecture](docs/AI-ARCHITECTURE.md) | AI-assisted metadata generation |
 | [Roadmap](ROADMAP.md) | Phases, milestones, acceptance criteria |
 

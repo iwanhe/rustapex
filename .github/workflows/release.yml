@@ -1,0 +1,315 @@
+# Release pipeline (E01-007, E01-008, ADR-0035).
+#
+# A pushed tag `v<version>` publishes a release: CLI binaries for Linux, macOS and Windows,
+# multi-arch server and web images on GHCR, the Helm chart (OCI on GHCR and a release asset),
+# CycloneDX SBOMs, SHA256SUMS signed with Sigstore (keyless, GitHub OIDC) and build provenance
+# attestations. Tags are created by a maintainer, never by this workflow.
+#
+# Pull requests that touch the release machinery run the same builds as a dry run: nothing is
+# pushed, signed or published; the assembled files are kept as a workflow artifact.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - deploy/docker/**
+      - deploy/helm/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Only a pushed version tag publishes anything.
+  PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/rustapex
+
+jobs:
+  prepare:
+    name: Check version and write release notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            scripts/release/prepare.sh "${TAG#v}" release-notes.md >> "$GITHUB_OUTPUT"
+          else
+            scripts/release/prepare.sh --dry-run release-notes.md >> "$GITHUB_OUTPUT"
+          fi
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 7
+
+  binaries:
+    name: CLI · ${{ matrix.target }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest supported Ubuntu so the binaries run on older glibc too.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: ${{ matrix.target }}
+          cache-key: release-${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked -p rustapex-cli --target ${{ matrix.target }}
+      - name: Smoke test
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          exe=target/${{ matrix.target }}/release/rustapex
+          "$exe" --version
+          "$exe" app validate examples/hello-world/app.yaml
+      - name: Package
+        run: scripts/release/package-binary.sh ${{ matrix.target }} ${{ needs.prepare.outputs.version }} dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+          retention-days: 7
+
+  sbom:
+    name: SBOM (CycloneDX)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust (rustapex CLI and server)
+        run: |
+          cargo install --locked cargo-cyclonedx@0.5.10
+          cargo cyclonedx --manifest-path crates/rustapex-cli/Cargo.toml --format json \
+            --spec-version 1.6 --no-build-deps --override-filename rustapex-sbom
+          mkdir -p dist
+          mv crates/rustapex-cli/rustapex-sbom.json dist/rustapex-${{ needs.prepare.outputs.version }}.cdx.json
+      - name: Web app (production npm dependencies)
+        run: |
+          npm ci --no-audit --no-fund
+          npx --yes @cyclonedx/cyclonedx-npm@4 --workspace apps/web --omit dev \
+            --spec-version 1.6 --output-format JSON \
+            --output-file dist/rustapex-web-${{ needs.prepare.outputs.version }}.cdx.json
+      - name: Check
+        run: |
+          for f in dist/*.cdx.json; do
+            jq -e '.bomFormat == "CycloneDX" and (.components | length) > 0' "$f" > /dev/null
+            echo "$f: $(jq '.components | length' "$f") components"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: dist/*
+          retention-days: 7
+
+  images:
+    name: Image · ${{ matrix.image }} · ${{ matrix.platform }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [server, web]
+        platform: [linux/amd64, linux/arm64]
+        include:
+          - { platform: linux/amd64, runner: ubuntu-24.04, arch: amd64 }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/${{ matrix.image }}.Dockerfile
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=release-${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.image }}-${{ matrix.arch }}
+          # A dry run builds only; a release pushes the image by digest, with an SBOM and
+          # provenance attestation, and the manifest job below tags it.
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0}-{1},push-by-digest=true,name-canonical=true,push=true', env.IMAGE_PREFIX, matrix.image) || 'type=cacheonly' }}
+          sbom: ${{ env.PUBLISH == 'true' }}
+          provenance: ${{ env.PUBLISH == 'true' && 'mode=max' || 'false' }}
+      - name: Record digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true'
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: digests/*
+          retention-days: 1
+
+  manifests:
+    name: Publish images · ${{ matrix.image }}
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        image: [server, web]
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/rustapex-${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-${{ matrix.image }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - id: manifest
+        name: Tag the multi-arch image
+        run: |
+          tags=(-t "$IMAGE:$VERSION")
+          if [ "$PRERELEASE" = false ]; then tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest"); fi
+          sources=()
+          for d in digests/*; do sources+=("$IMAGE@sha256:$(basename "$d")"); done
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign (cosign keyless)
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+
+  assemble:
+    name: ${{ github.event_name == 'push' && 'Publish release' || 'Assemble release (dry run)' }}
+    if: ${{ !cancelled() && !failure() }}
+    needs: [prepare, binaries, sbom, images, manifests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: "{cli-*,sbom}"
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - uses: azure/setup-helm@v5
+      - name: Package the Helm chart
+        run: helm package deploy/helm/rustapex --destination dist
+      - name: Checksums
+        working-directory: dist
+        run: |
+          rm -f ./*.sha256
+          sha256sum -- * | tee SHA256SUMS
+          {
+            echo "### Release files ($VERSION)"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH != 'true'
+        with:
+          name: release-dry-run
+          path: dist/*
+          retention-days: 7
+      - uses: sigstore/cosign-installer@v3
+        if: env.PUBLISH == 'true'
+      - name: Sign SHA256SUMS (cosign keyless)
+        if: env.PUBLISH == 'true'
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        if: env.PUBLISH == 'true'
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Push the Helm chart to GHCR
+        if: env.PUBLISH == 'true'
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
+          helm push "dist/rustapex-$VERSION.tgz" "oci://$REGISTRY/${{ github.repository_owner }}/charts"
+      - name: Create the GitHub release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --verify-tag --title "RustAPEX $VERSION" \
+            --notes-file release-notes.md "${flags[@]}"
