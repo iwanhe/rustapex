@@ -34,6 +34,10 @@ pub struct ServerConfig {
     /// How long succeeded jobs and their trail are kept before the daily prune deletes them.
     /// Dead jobs are kept.
     pub jobs_retention: std::time::Duration,
+    /// SMTP settings for email notifications (E11-005); `None` sends no email.
+    pub mail: Option<rustapex_mail::MailConfig>,
+    /// The web app's public address (`https://apps.example.com`), for links in emails.
+    pub public_url: Option<String>,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

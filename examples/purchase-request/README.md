@@ -16,6 +16,8 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Optimistic locking: a save over someone else's change is refused (Phase 3) | every update and delete |
 | Report over a SQL query, filtered by values kept for each user (Phase 3) | page `requests_by_department` |
 | List of values from a SQL query (Phase 3) | item `department` on `requests_by_department` |
+| Approval workflow: submit, inbox, approve / reject / return, finance review above Rp 50,000,000, history, due date, delegation (Phase 3) | `workflows`, region `approval_history`, `/inbox` |
+| Approval request emails, caught by the stack's Mailpit (Phase 3) | job `mail.approval_request` |
 
 ## Run it
 
@@ -29,7 +31,8 @@ DEMO_PASSWORD='choose-a-long-password' examples/purchase-request/setup.sh
 
 `setup.sh` creates the tables and 40 sample requests, imports and publishes the application,
 creates the users `andi`, `rina` and `fajar` with `DEMO_PASSWORD` (at least 12 characters, and it
-must not contain a user name) and assigns their roles. It is safe to run again.
+must not contain a user name) and `@example.test` addresses, and assigns their roles. It is safe
+to run again. Emails land in the stack's Mailpit: <http://127.0.0.1:8025>.
 
 Open <http://localhost:3000/apps/purchase-request>.
 
@@ -54,7 +57,11 @@ Open <http://localhost:3000/apps/purchase-request>.
    button, the **New Request** menu entry, the **By Department** button and the row links. Opening
    `/apps/purchase-request/requests/edit` directly answers **403** and is audited as
    `access_denied`; so is a direct API call to the submit endpoint.
-6. Sign out: the old session cookie no longer works.
+6. As **andi**, open a request and press **Submit for approval**. Within seconds Mailpit
+   (<http://127.0.0.1:8025>) shows a plain-text approval request to `rina@example.test`. Sign in
+   as **rina**, open **Inbox** and approve it. Above Rp 50,000,000, **fajar** gets the finance
+   review next, by email and in his inbox. The request's form shows its approval history.
+7. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).
@@ -63,10 +70,7 @@ and in the browser (`tests/e2e`).
 
 These are known limits, not configuration you can switch on:
 
-- **Approval workflow and row ownership.** `app.yaml` already declares the approval workflow
-  (department approval, then finance review above Rp 50,000,000; schema 1.2, ADR-0023), but the
-  engine that runs it arrives with E09-002…E09-004. Until then `status` is display-only and stays
-  `DRAFT`, and any `APP_USER` may edit any request.
+- **Row ownership.** Any `APP_USER` may edit any request; row-level policies arrive with E07-012.
 - **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
 - **Cascading lists of values.** The demo has no list that depends on another item; the
   runtime supports them (`lov.parents`, see `docs/METADATA-SCHEMA.md`).

@@ -13,6 +13,7 @@ async-trait.workspace = true
 rustapex-core.workspace = true
 rustapex-data.workspace = true
 rustapex-db.workspace = true
+rustapex-jobs.workspace = true
 rustapex-metadata.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -47,11 +47,30 @@ services:
       RUSTAPEX_TRUSTED_PROXIES: 172.31.250.10
       # Application datasource secrets (optional; empty = not configured).
       RUSTAPEX_DB_PRIMARY: ${RUSTAPEX_DB_PRIMARY:-}
+      # Email notifications (E11-005). By default every message goes to the bundled Mailpit
+      # (http://127.0.0.1:8025) and nothing leaves the machine. For real delivery set these in
+      # .env, e.g. Google Workspace: smtp://smtp.gmail.com:587?tls=required (docs/DEPLOYMENT.md).
+      RUSTAPEX_SMTP_URL: ${RUSTAPEX_SMTP_URL:-smtp://mailpit:1025}
+      RUSTAPEX_SMTP_USERNAME: ${RUSTAPEX_SMTP_USERNAME:-}
+      RUSTAPEX_SMTP_PASSWORD: ${RUSTAPEX_SMTP_PASSWORD:-}
+      RUSTAPEX_MAIL_FROM: ${RUSTAPEX_MAIL_FROM:-RustAPEX <no-reply@rustapex.localhost>}
+      # Where people open the web app; used for the inbox link in emails.
+      RUSTAPEX_PUBLIC_URL: ${RUSTAPEX_PUBLIC_URL:-http://localhost:3000}
     ports:
       - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Catches every email the server sends (SMTP on 1025, web UI and API on 8025). Development
+  # and tests only: point RUSTAPEX_SMTP_URL at a real server for production.
+  mailpit:
+    image: axllent/mailpit:v1.34
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: 5000
+    ports:
+      - "127.0.0.1:${RUSTAPEX_MAILPIT_PORT:-8025}:8025"
 
   # Imports and publishes the sample application once the server is healthy.
   # Idempotent: re-running it leaves an unchanged application untouched.

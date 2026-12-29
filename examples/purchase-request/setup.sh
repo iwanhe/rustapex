@@ -7,7 +7,8 @@
 # It is safe to run again. Steps:
 #   1. create the demo tables and 40 sample requests (schema.sql; rows only into an empty table)
 #   2. import and publish app.yaml with the bootstrap API token (the compose `seed` service)
-#   3. create the demo users andi (APP_USER), rina (APPROVER) and fajar (FINANCE)
+#   3. create the demo users andi (APP_USER), rina (APPROVER) and fajar (FINANCE), each with
+#      an @example.test address (approval emails land in the stack's Mailpit)
 #   4. assign their application roles with a short-lived token of the admin user, revoked after
 #
 # Needs RUSTAPEX_DB_PRIMARY in .env pointing at the stack's database (see .env.example).
@@ -34,7 +35,7 @@ for user in andi rina fajar; do
    if grep -qx "$user" <<<"$existing"; then
       echo "  $user exists"
    else
-      printf '%s\n' "$DEMO_PASSWORD" | cli user create "$user" --password-stdin
+      printf '%s\n' "$DEMO_PASSWORD" | cli user create "$user" --email "$user@example.test" --password-stdin
    fi
 done
 

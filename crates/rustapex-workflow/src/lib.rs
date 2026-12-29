@@ -33,8 +33,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub use engine::{
-    HISTORY_LIMIT, INBOX_LIMIT, InboxItem, MAX_DELEGATION_DAYS, Outcome, SYSTEM_ACTOR,
-    SubjectResolver, WorkflowEngine,
+    APPROVAL_REQUEST_JOB, HISTORY_LIMIT, INBOX_LIMIT, InboxItem, MAX_DELEGATION_DAYS, Outcome,
+    SYSTEM_ACTOR, SubjectResolver, TaskNotice, WorkflowEngine,
 };
 pub use subject::SubjectAccess;
 

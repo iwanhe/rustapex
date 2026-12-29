@@ -39,8 +39,35 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_WORKFLOW_SWEEP_SECONDS` | `60` | How often the job `workflow.escalate_overdue` (step `sla`) is scheduled. Every replica may schedule; each slot becomes one job. `0` schedules none from that replica ([ADR-0025](adr/0025-workflow-sla-delegation.md), [ADR-0026](adr/0026-background-jobs.md)). |
 | `RUSTAPEX_JOB_WORKERS` | `2` | Background job workers on the replica. `0` runs and schedules no jobs there, for a web-only replica; at least one replica needs workers ([ADR-0026](adr/0026-background-jobs.md)). |
 | `RUSTAPEX_JOBS_RETENTION_DAYS` | `30` | Succeeded jobs and their trail are deleted by the daily `jobs.prune` after this many days; dead jobs are kept. |
+| `RUSTAPEX_SMTP_URL` | — | SMTP server for email notifications: `smtp://host:port?tls=required` (STARTTLS) or `smtps://host:465`. Unset: no email is sent. The compose stack defaults to its Mailpit ([ADR-0027](adr/0027-email-notifications.md)). |
+| `RUSTAPEX_SMTP_USERNAME` / `RUSTAPEX_SMTP_PASSWORD` | — | SMTP credentials; refused over an unencrypted connection and inside the URL. Never logged. |
+| `RUSTAPEX_MAIL_FROM` | — | Sender, `Name <address>`; required with `RUSTAPEX_SMTP_URL`. |
+| `RUSTAPEX_PUBLIC_URL` | — | The web app's public address, for the inbox link in emails (`https://apps.example.com`). |
 | `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
+
+### Email (Google Workspace)
+
+Approval requests go out as plain-text email through the job queue (ADR-0027). The compose
+stack sends everything to Mailpit (<http://127.0.0.1:8025>) unless you configure a server. For
+Google Workspace, in `.env`:
+
+```bash
+RUSTAPEX_SMTP_URL=smtp://smtp.gmail.com:587?tls=required
+RUSTAPEX_SMTP_USERNAME=you@your-domain.com
+RUSTAPEX_SMTP_PASSWORD=<app password>
+RUSTAPEX_MAIL_FROM=RustAPEX <you@your-domain.com>
+RUSTAPEX_PUBLIC_URL=https://apps.your-domain.com
+```
+
+- The password is an **app password** of that account, which needs 2-Step Verification. Never
+  use the account's own password.
+- Alternatively, use the Workspace **SMTP relay** (`smtp-relay.gmail.com`), configured by the
+  Workspace administrator.
+- The sender must be the signed-in account or one of its aliases; Google rewrites other senders.
+- Users receive email only when their platform account has an address
+  (`rustapex user create … --email`).
+- Every message is recorded in `notification_deliveries`, sent or skipped with the reason.
 
 ### Application datasources
 

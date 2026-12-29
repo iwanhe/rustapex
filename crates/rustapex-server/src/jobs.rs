@@ -4,15 +4,19 @@
 //! - `workflow.escalate_overdue` (E09-009): marks overdue workflow tasks and reassigns them as
 //!   their step's `sla` says. Scheduled every `RUSTAPEX_WORKFLOW_SWEEP_SECONDS`.
 //! - `jobs.prune`: deletes succeeded jobs older than `RUSTAPEX_JOBS_RETENTION_DAYS`, daily.
+//! - `mail.approval_request` (E11-005): emails the approvers of a new or escalated task;
+//!   enqueued by the workflow engine.
 
 use async_trait::async_trait;
 use rustapex_jobs::{Job, JobHandler, JobQueue, Schedule, Worker};
-use rustapex_workflow::WorkflowEngine;
+use rustapex_mail::Mailer;
+use rustapex_workflow::{APPROVAL_REQUEST_JOB, WorkflowEngine};
 use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::AppState;
+use crate::notifications::ApprovalMail;
 
 /// Escalates overdue workflow tasks.
 pub const ESCALATE_OVERDUE: &str = "workflow.escalate_overdue";
@@ -63,10 +67,34 @@ fn worker_id() -> String {
     format!("{host}:{}", std::process::id())
 }
 
+/// What the server's worker needs besides the state.
+#[derive(Debug, Clone)]
+pub struct JobOptions {
+    /// How often escalation is scheduled from this replica (zero: never).
+    pub sweep_every: Duration,
+    /// How long succeeded jobs are kept.
+    pub retention: Duration,
+    /// Sends email notifications; `None` when email is not configured.
+    pub mailer: Option<Arc<dyn Mailer>>,
+    /// The web app's public address, for links in emails.
+    pub public_url: Option<String>,
+}
+
+impl Default for JobOptions {
+    fn default() -> Self {
+        Self {
+            sweep_every: Duration::from_secs(60),
+            retention: Duration::from_secs(30 * 86_400),
+            mailer: None,
+            public_url: None,
+        }
+    }
+}
+
 /// The worker for this server: its handlers and schedules. A zero `sweep_every` schedules no
 /// escalation from this replica (the job still runs when another replica schedules it).
 #[must_use]
-pub fn worker(state: &AppState, sweep_every: Duration, retention: Duration) -> Worker {
+pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
     let queue = state.jobs().clone();
     let mut worker = Worker::new(queue.clone(), worker_id())
         .handle(
@@ -77,12 +105,20 @@ pub fn worker(state: &AppState, sweep_every: Duration, retention: Duration) -> W
             PRUNE,
             Arc::new(Prune {
                 queue,
-                older_than: retention,
+                older_than: options.retention,
+            }),
+        )
+        .handle(
+            APPROVAL_REQUEST_JOB,
+            Arc::new(ApprovalMail {
+                state: state.clone(),
+                mailer: options.mailer.clone(),
+                public_url: options.public_url.clone(),
             }),
         )
         .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)));
-    if !sweep_every.is_zero() {
-        worker = worker.schedule(Schedule::every(ESCALATE_OVERDUE, sweep_every));
+    if !options.sweep_every.is_zero() {
+        worker = worker.schedule(Schedule::every(ESCALATE_OVERDUE, options.sweep_every));
     }
     worker
 }

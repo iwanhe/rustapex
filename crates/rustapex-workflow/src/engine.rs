@@ -751,6 +751,60 @@ impl WorkflowEngine {
         Ok((id, parse_definition(definition)?))
     }
 
+    /// What a notification about a task needs (E11-005), read from the version the instance
+    /// was started with. `None` when the task does not exist.
+    pub async fn notice(&self, task_id: Uuid) -> Result<Option<TaskNotice>, WorkflowError> {
+        let item = match self.task(task_id).await {
+            Ok(item) => item,
+            Err(WorkflowError::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let def = self.version(item.instance.version_id).await?;
+        let wf = workflow(&def, &item.instance.workflow_id)?;
+        let current = step(wf, &item.task.step_id)?;
+        Ok(Some(TaskNotice {
+            application_id: item.instance.application_id,
+            application_name: def.application.name.clone(),
+            slug: def.application.slug.clone(),
+            workflow_name: wf.name.clone(),
+            step_name: current.name.clone().unwrap_or_else(|| current.id.clone()),
+            key: item.instance.business_key.clone(),
+            submitted_by: item.instance.started_by.clone(),
+            settings_locale: def
+                .application
+                .settings
+                .as_ref()
+                .and_then(|s| s.locale.clone()),
+            settings_timezone: def
+                .application
+                .settings
+                .as_ref()
+                .and_then(|s| s.timezone.clone()),
+            task: item.task,
+        }))
+    }
+
+    /// The active delegates (E09-009) of each of `delegators` in the application at `now`, as
+    /// (delegator, delegate) pairs.
+    pub async fn delegates_of(
+        &self,
+        application_id: Uuid,
+        delegators: &[String],
+        now: OffsetDateTime,
+    ) -> Result<Vec<(String, String)>, WorkflowError> {
+        Ok(sqlx::query_as(
+            "select delegator, delegate from workflow_delegations
+              where application_id = $1 and delegator = any($2) and revoked_at is null
+                and starts_at <= $3 and ends_at > $3
+              order by delegator, delegate",
+        )
+        .bind(application_id)
+        .bind(delegators)
+        .bind(now)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// The version an instance was started with: its workflow stays the same even after a
     /// newer version is published.
     async fn version(&self, version_id: Uuid) -> Result<ApplicationDefinition, WorkflowError> {
@@ -840,7 +894,50 @@ async fn insert_task(
     .bind(due_in_seconds)
     .execute(&mut **tx)
     .await?;
+    notify(tx, id, "assigned").await?;
     Ok(id)
+}
+
+/// Everything a notification about a task shows (E11-005).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskNotice {
+    pub task: Task,
+    pub application_id: Uuid,
+    pub application_name: String,
+    pub slug: String,
+    pub workflow_name: String,
+    pub step_name: String,
+    /// The record's key.
+    pub key: String,
+    pub submitted_by: String,
+    pub settings_locale: Option<String>,
+    pub settings_timezone: Option<String>,
+}
+
+/// The job that emails the approvers of a task (E11-005). Enqueued in the transaction that
+/// creates or reassigns the task, so it exists exactly when the task does; one per task and
+/// reason. Payload: the task id and why (`assigned` or `escalated`).
+pub const APPROVAL_REQUEST_JOB: &str = "mail.approval_request";
+
+async fn notify(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: Uuid,
+    reason: &str,
+) -> Result<(), WorkflowError> {
+    rustapex_jobs::enqueue_in(
+        tx,
+        rustapex_jobs::NewJob::new(
+            APPROVAL_REQUEST_JOB,
+            serde_json::json!({ "task_id": task_id, "reason": reason }),
+        )
+        .dedupe(format!("{APPROVAL_REQUEST_JOB}:{task_id}:{reason}")),
+    )
+    .await
+    .map_err(|e| match e {
+        rustapex_jobs::JobError::Database(d) => WorkflowError::Database(d),
+        other => WorkflowError::Corrupt(format!("could not queue the notification: {other}")),
+    })?;
+    Ok(())
 }
 
 async fn end_instance(
@@ -1087,6 +1184,9 @@ impl WorkflowEngine {
                         .execute(&mut *tx)
                         .await?;
                 }
+            }
+            if reassigned_to.is_some() {
+                notify(&mut tx, task.id, "escalated").await?;
             }
             insert_event(
                 &mut tx,

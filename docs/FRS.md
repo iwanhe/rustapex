@@ -177,6 +177,9 @@ versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐
 exactly once across replicas while workers are up. It retries with exponential backoff and ends
 failing jobs as `dead` (audited). Schedules enqueue one job per slot. The `job_events` trail is
 readable at `GET /api/v1/jobs`. Workflow escalation runs as a scheduled job.
+Email notifications ✅ (E11-005, ADR-0027). New and escalated workflow tasks enqueue an approval-request
+job in the task's transaction. It sends plain text over SMTP to the task's users, its role's
+holders and their delegates, and records each recipient once (`notification_deliveries`).
 
 ## 11. Audit
 

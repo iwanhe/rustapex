@@ -1318,3 +1318,53 @@ async fn delegations_are_checked_and_never_transitive(pool: PgPool) {
         .unwrap_err();
     assert!(matches!(err, WorkflowError::NotAllowed(_)), "{err}");
 }
+
+// --- notifications (E11-005) ---------------------------------------------------------------
+
+async fn mail_jobs(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "select payload->>'reason' from jobs where kind = 'mail.approval_request' order by created_at",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn new_and_escalated_tasks_queue_one_notification_each(pool: PgPool) {
+    let f = setup(
+        pool,
+        with_sla(serde_json::json!({ "due_in": "1h", "escalate_to": { "role": "FINANCE" } })),
+    )
+    .await;
+    let key = f.request(1_000_000).await;
+    let started = f.submit(&key, &agus()).await.unwrap();
+    // A replayed submit adds no second job.
+    f.submit(&key, &agus()).await.unwrap();
+    assert_eq!(mail_jobs(&f.pool).await, ["assigned"]);
+    f.engine
+        .escalate_overdue(now() + Duration::hours(2), 100)
+        .await
+        .unwrap();
+    assert_eq!(mail_jobs(&f.pool).await, ["assigned", "escalated"]);
+    let payload: Json = sqlx::query_scalar(
+        "select payload from jobs where kind = 'mail.approval_request' and payload->>'reason' = 'escalated'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["task_id"], task(&started).to_string());
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn an_overdue_mark_without_escalate_to_tells_nobody_new(pool: PgPool) {
+    let g = setup(pool, with_sla(serde_json::json!({ "due_in": "1h" }))).await;
+    let other = g.request(2_000_000).await;
+    g.submit(&other, &agus()).await.unwrap();
+    let before = mail_jobs(&g.pool).await.len();
+    g.engine
+        .escalate_overdue(now() + Duration::hours(2), 100)
+        .await
+        .unwrap();
+    assert_eq!(mail_jobs(&g.pool).await.len(), before);
+}

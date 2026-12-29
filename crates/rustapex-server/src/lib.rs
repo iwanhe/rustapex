@@ -17,6 +17,7 @@ mod datasources;
 mod error;
 pub mod jobs;
 mod metadata_cache;
+mod notifications;
 mod page_state;
 mod queries;
 mod routes;
@@ -149,13 +150,28 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     if !config.metadata_cache_ttl.is_zero() {
         state.spawn_metadata_listener();
     }
+    let mailer: Option<std::sync::Arc<dyn rustapex_mail::Mailer>> = match &config.mail {
+        Some(mail) => {
+            let smtp = rustapex_mail::SmtpMailer::new(mail).context("email settings")?;
+            tracing::info!(smtp = %mail.smtp_url, from = %mail.from, "email notifications enabled");
+            Some(std::sync::Arc::new(smtp))
+        }
+        None => {
+            tracing::info!("email notifications disabled (RUSTAPEX_SMTP_URL is not set)");
+            None
+        }
+    };
     if config.job_workers == 0 {
         tracing::info!("background jobs disabled on this replica");
     } else {
         let worker = jobs::worker(
             &state,
-            config.workflow_sweep_interval,
-            config.jobs_retention,
+            &jobs::JobOptions {
+                sweep_every: config.workflow_sweep_interval,
+                retention: config.jobs_retention,
+                mailer: mailer.clone(),
+                public_url: config.public_url.clone(),
+            },
         );
         tracing::info!(workers = config.job_workers, kinds = ?worker.kinds(), "background jobs started");
         drop(worker.spawn(config.job_workers));
