@@ -51,6 +51,34 @@ fn definition() -> Value {
                           "columns": ["id", "name"] },
               "operations": ["list"],
               "authorization": { "roles": ["CLERK"] } }
+        ],
+        "endpoints": [
+            { "name": "orders_by_customer", "version": 1, "deprecated": true,
+              "source": { "datasource": "primary",
+                          "query": { "type": "sql", "dialect": "postgres",
+                                     "statement": "select order_number, amount from orders where customer = :customer" },
+                          "primary_key": "order_number" },
+              "parameters": [ { "name": "customer", "type": "string", "required": true } ],
+              "authorization": { "roles": ["USER", "CLERK"] } },
+            { "name": "orders_by_customer", "version": 2, "description": "Orders of a customer",
+              "source": { "datasource": "primary",
+                          "query": { "type": "sql", "dialect": "postgres",
+                                     "statement": "select order_number, customer, amount, paid from orders where (:customer::text is null or customer ilike :customer) and (:min_amount::numeric is null or amount >= :min_amount) and (:paid::boolean is null or paid = :paid) and owner <> :APP_USER || 'x'" },
+                          "primary_key": "order_number",
+                          "order_by": [{ "column": "order_number" }] },
+              "parameters": [
+                  { "name": "customer", "type": "string", "description": "Pattern (ILIKE)" },
+                  { "name": "min_amount", "type": "number" },
+                  { "name": "paid", "type": "boolean" }
+              ],
+              "authorization": { "roles": ["USER", "CLERK"] } },
+            { "name": "big_orders", "version": 1,
+              "source": { "datasource": "primary",
+                          "query": { "type": "query_builder", "source": { "table": "orders" },
+                                     "select": ["order_number", "amount"],
+                                     "filters": [ { "column": "amount", "operator": "greater_than_or_equal", "bind": "at_least" } ] } },
+              "parameters": [ { "name": "at_least", "type": "integer", "required": true } ],
+              "authorization": { "roles": ["CLERK"] } }
         ] }
     })
 }
@@ -754,5 +782,184 @@ async fn publish_checks_resource_tables_and_columns(pool: PgPool) {
     assert!(
         paths.contains(&"/rest_api/resources[departments]/source/table"),
         "{paths:?}"
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn custom_endpoints_bind_parameters_and_keep_versions(pool: PgPool) {
+    let app = App::new(pool).await;
+    app.user("carla", &["CLERK"]).await;
+    app.user("umar", &["USER"]).await;
+    let clerk = app.token("carla", &["data:api"]).await;
+    let user = app.token("umar", &["data:api"]).await;
+    let app = &app;
+    let get = |uri: String, token: String| async move {
+        let req = Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        app.send(req).await
+    };
+
+    // Version 1, deprecated: still served, with a header saying so.
+    let (v1, headers) = get(
+        format!("{API}/v1/orders_by_customer?customer=Budi"),
+        clerk.clone(),
+    )
+    .await;
+    assert_eq!(v1.status, StatusCode::OK, "{}", v1.json);
+    assert_eq!(
+        v1.json["items"],
+        json!([{ "order_number": "SO-002", "amount": "250.50" }])
+    );
+    assert_eq!(headers.get("deprecation").unwrap(), "true");
+
+    // Version 2: optional parameters, typed, with the list parameters of a report.
+    let (v2, headers) = get(
+        format!("{API}/v2/orders_by_customer?min_amount=200&paid=false&sort=-amount&total=true&page_size=1"),
+        clerk.clone(),
+    )
+    .await;
+    assert_eq!(v2.status, StatusCode::OK, "{}", v2.json);
+    assert!(headers.get("deprecation").is_none());
+    assert_eq!(v2.json["items"][0]["order_number"], "SO-003");
+    assert_eq!(
+        (v2.json["total"].as_i64(), v2.json["has_more"].as_bool()),
+        (Some(2), Some(true))
+    );
+    let (pattern, _) = get(
+        format!("{API}/v2/orders_by_customer?customer=bud%25&columns=order_number"),
+        clerk.clone(),
+    )
+    .await;
+    assert_eq!(pattern.json["items"], json!([{ "order_number": "SO-002" }]));
+    // A value is data, never SQL.
+    let (hostile, _) = get(
+        format!("{API}/v1/orders_by_customer?customer=x%27%20or%20%271%27%3D%271"),
+        clerk.clone(),
+    )
+    .await;
+    assert_eq!(hostile.status, StatusCode::OK);
+    assert_eq!(hostile.json["items"], json!([]));
+    // Query builder binds.
+    let (big, _) = get(format!("{API}/v1/big_orders?at_least=500"), clerk.clone()).await;
+    assert_eq!(
+        big.json["items"],
+        json!([{ "order_number": "SO-003", "amount": "900.00" }])
+    );
+
+    // Row policies hold: umar's own orders only.
+    let (own, _) = get(
+        format!("{API}/v2/orders_by_customer?total=true"),
+        user.clone(),
+    )
+    .await;
+    assert_eq!(own.json["total"], 2, "{}", own.json);
+
+    for (uri, status) in [
+        (
+            format!("{API}/v1/orders_by_customer"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v1/orders_by_customer?customer="),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v2/orders_by_customer?min_amount=lots"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v2/orders_by_customer?paid=maybe"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v2/orders_by_customer?paid=true&paid=false"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v2/orders_by_customer?owner=umar"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v2/orders_by_customer?sort=secret"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("{API}/v3/orders_by_customer"),
+            StatusCode::NOT_FOUND,
+        ),
+        (format!("{API}/v1/nothing"), StatusCode::NOT_FOUND),
+    ] {
+        let (r, _) = get(uri.clone(), clerk.clone()).await;
+        assert_eq!(r.status, status, "{uri}: {}", r.json);
+    }
+    // Roles and callers.
+    let (denied, _) = get(format!("{API}/v1/big_orders?at_least=1"), user.clone()).await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let anonymous = app
+        .call(
+            Method::GET,
+            &format!("{API}/v1/orders_by_customer?customer=Ana"),
+            Auth::None,
+            None,
+        )
+        .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn endpoints_are_in_the_openapi_document_and_checked_on_publish(pool: PgPool) {
+    let app = App::new(pool).await;
+    app.user("carla", &["CLERK"]).await;
+    let token = app.token("carla", &["data:api"]).await;
+    let r = app
+        .call(
+            Method::GET,
+            &format!("{API}/openapi.json"),
+            Auth::Token(&token),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let schema: Value = serde_json::from_str(OAS_31).unwrap();
+    let validator = jsonschema::draft202012::new(&schema).unwrap();
+    assert!(validator.is_valid(&r.json));
+    let v1 = &r.json["paths"]["/v1/orders_by_customer"]["get"];
+    assert_eq!(v1["deprecated"], true);
+    assert_eq!(v1["parameters"][0]["name"], "customer");
+    assert_eq!(v1["parameters"][0]["required"], true);
+    let v2 = &r.json["paths"]["/v2/orders_by_customer"]["get"];
+    assert!(v2.get("deprecated").is_none());
+    assert_eq!(v2["parameters"][1]["schema"]["type"], "number");
+    let row = &r.json["components"]["schemas"]["OrdersByCustomerV2"];
+    assert_eq!(
+        row["properties"]["paid"]["type"],
+        json!(["boolean", "null"])
+    );
+
+    let mut def = definition();
+    def["application"]["slug"] = json!("shop3");
+    def["application"]["id"] = json!("app_shop3");
+    def["rest_api"]["endpoints"][0]["source"]["query"]["statement"] =
+        json!("select order_number, nope from orders where customer = :customer");
+    let created = app.admin(Method::POST, "/api/v1/applications", def).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.json);
+    let published = app
+        .admin(
+            Method::POST,
+            "/api/v1/applications/shop3/publish",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(
+        published.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        published.json
+    );
+    assert_eq!(
+        published.json["error"]["issues"][0]["path"],
+        "/rest_api/endpoints[orders_by_customer/v1]/source/query"
     );
 }

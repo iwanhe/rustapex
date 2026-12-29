@@ -128,3 +128,147 @@ fn names_operations_and_write_roles_are_checked() {
     let i = issue(|d| d["rest_api"]["resources"][0]["name"] = json!("Bad-Name"));
     assert!(i.iter().any(|x| x.kind == IssueKind::Schema));
 }
+
+fn with_endpoint(endpoint: Value) -> Value {
+    let mut d = doc();
+    d["rest_api"]["endpoints"] = json!([endpoint]);
+    d
+}
+
+fn endpoint() -> Value {
+    json!({
+        "name": "orders_by_customer",
+        "version": 2,
+        "description": "Orders of one customer",
+        "deprecated": true,
+        "source": {
+            "datasource": "primary",
+            "query": { "type": "sql", "dialect": "postgres",
+                       "statement": "select order_number, amount from orders where customer = :customer and (:min_amount::numeric is null or amount >= :MIN_AMOUNT) and owner = :APP_USER" },
+            "primary_key": "order_number",
+            "order_by": [{ "column": "order_number" }]
+        },
+        "parameters": [
+            { "name": "customer", "type": "string", "required": true },
+            { "name": "min_amount", "type": "number", "description": "Smallest amount" }
+        ],
+        "authorization": { "roles": ["USER"] }
+    })
+}
+
+const E: &str = "/rest_api/endpoints[orders_by_customer/v2]";
+
+#[test]
+fn endpoints_parse_round_trip_and_resolve_binds() {
+    let d = with_endpoint(endpoint());
+    let v = validate(&d).unwrap();
+    let e = &v.definition.rest_api.as_ref().unwrap().endpoints[0];
+    assert!(e.deprecated);
+    assert_eq!(
+        e.parameter_for_bind(":MIN_AMOUNT").unwrap().name,
+        "min_amount"
+    );
+    assert!(e.parameter_for_bind("other").is_none());
+    assert_eq!(serde_json::to_value(&v.definition).unwrap(), d);
+    // An API of endpoints only.
+    let mut only = d.clone();
+    only["rest_api"]
+        .as_object_mut()
+        .unwrap()
+        .remove("resources");
+    validate(&only).unwrap();
+    // But not an empty one.
+    let mut empty = doc();
+    empty["rest_api"] = json!({});
+    assert!(validate(&empty).is_err());
+}
+
+#[test]
+fn endpoint_binds_must_name_parameters() {
+    let mut e = endpoint();
+    e["source"]["query"]["statement"] =
+        json!("select order_number from orders where owner = :someone");
+    let i = validate(&with_endpoint(e)).unwrap_err().issues;
+    assert!(
+        has(&i, &format!("{E}/source/query/statement"), ":someone"),
+        "{i:?}"
+    );
+
+    let mut builder = endpoint();
+    builder["source"]["query"] = json!({ "type": "query_builder",
+        "source": { "table": "orders" }, "select": ["order_number", "amount"],
+        "filters": [{ "column": "customer", "operator": "equals", "bind": "nobody" }] });
+    let i = validate(&with_endpoint(builder)).unwrap_err().issues;
+    assert!(
+        has(&i, &format!("{E}/source/query/filters/0/bind"), ":nobody"),
+        "{i:?}"
+    );
+
+    // A page query may not bind an endpoint-style name.
+    let mut page = doc();
+    page["pages"][0]["regions"] = json!([{ "id": "r", "type": "report", "source": {
+        "datasource": "primary",
+        "query": { "type": "sql", "dialect": "postgres", "statement": "select 1 as x where :customer::text is null" } } }]);
+    let i = validate(&page).unwrap_err().issues;
+    assert!(i.iter().any(|x| x.message.contains("CUSTOMER")), "{i:?}");
+}
+
+#[test]
+fn endpoint_names_versions_parameters_and_roles_are_checked() {
+    let mut d = with_endpoint(endpoint());
+    let copy = d["rest_api"]["endpoints"][0].clone();
+    d["rest_api"]["endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .push(copy);
+    let i = validate(&d).unwrap_err().issues;
+    assert!(has(&i, E, "duplicate endpoint"), "{i:?}");
+
+    // Another version of the same endpoint is fine.
+    let mut d = with_endpoint(endpoint());
+    let mut v1 = endpoint();
+    v1["version"] = json!(1);
+    d["rest_api"]["endpoints"].as_array_mut().unwrap().push(v1);
+    validate(&d).unwrap();
+
+    for (name, needle) in [("page", "reserved"), ("app_user", "reserved")] {
+        let mut e = endpoint();
+        e["parameters"][1]["name"] = json!(name);
+        let i = validate(&with_endpoint(e)).unwrap_err().issues;
+        assert!(
+            has(&i, &format!("{E}/parameters/1/name"), needle),
+            "{name}: {i:?}"
+        );
+    }
+    let mut e = endpoint();
+    e["parameters"][1]["name"] = json!("customer");
+    let i = validate(&with_endpoint(e)).unwrap_err().issues;
+    assert!(has(&i, &format!("{E}/parameters/1/name"), "duplicate"));
+
+    let mut e = endpoint();
+    e["authorization"]["roles"] = json!(["BOSS"]);
+    let i = validate(&with_endpoint(e)).unwrap_err().issues;
+    assert!(i.iter().any(|x| x.message.contains("BOSS")));
+
+    for bad in [json!(0), json!("1"), json!(100)] {
+        let mut e = endpoint();
+        e["version"] = bad.clone();
+        let i = validate(&with_endpoint(e)).unwrap_err().issues;
+        assert!(i.iter().any(|x| x.kind == IssueKind::Schema), "{bad}");
+    }
+    let mut e = endpoint();
+    e["parameters"][0]["type"] = json!("json");
+    assert!(validate(&with_endpoint(e)).is_err());
+}
+
+#[test]
+fn resource_names_cannot_look_like_versions() {
+    let i = issue(|d| d["rest_api"]["resources"][0]["name"] = json!("v2"));
+    assert!(has(&i, "/rest_api/resources[v2]/name", "reserved"), "{i:?}");
+    validate(&{
+        let mut d = doc();
+        d["rest_api"]["resources"][0]["name"] = json!("vendors");
+        d
+    })
+    .unwrap();
+}

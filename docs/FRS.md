@@ -179,7 +179,9 @@ Generated CRUD API, custom APIs, OpenAPI, authentication, authorization; rate li
 versioning (P1). **Status:** platform and runtime APIs ✅; generated CRUD API with OpenAPI ✅
 (E11-001, ADR-0031: resources declared in metadata schema 1.4, bearer token with `data:api` or
 session, application roles and row policies, audited writes, OpenAPI 3.1 per application at
-`/api/v1/rest/{app}/openapi.json`); custom APIs ☐. Background jobs ✅
+`/api/v1/rest/{app}/openapi.json`); custom endpoints ✅ (E11-002, ADR-0032: read-only queries
+with typed parameters bound by name, versioned as `/v{n}/{name}`, deprecation, in the OpenAPI
+document). Background jobs ✅
 (E11-004, ADR-0026). A PostgreSQL queue claimed with `skip locked` under a lease runs each job
 exactly once across replicas while workers are up. It retries with exponential backoff and ends
 failing jobs as `dead` (audited). Schedules enqueue one job per slot. The `job_events` trail is

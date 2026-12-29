@@ -176,7 +176,7 @@ export type OrderBy = {
   direction?: "asc" | "desc";
 }[];
 /**
- * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, or APP_USER for the signed-in user's name.
+ * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "bind_name".
@@ -816,7 +816,7 @@ export interface RowCondition {
   username?: true;
 }
 /**
- * REST API of the application (schema 1.4, E11-001). Nothing is exposed unless it is listed here; every call needs a signed-in user or a personal API token, and the application roles named here.
+ * REST API of the application (schema 1.4, E11-001, E11-002). Nothing is exposed unless it is listed here; every call needs a signed-in user or a personal API token, and the application roles named here.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "rest_api".
@@ -825,7 +825,11 @@ export interface RestApi {
   /**
    * @minItems 1
    */
-  resources: [RestResource, ...RestResource[]];
+  resources?: [RestResource, ...RestResource[]];
+  /**
+   * @minItems 1
+   */
+  endpoints?: [RestEndpoint, ...RestEndpoint[]];
 }
 /**
  * Generated CRUD endpoints over one table: `/api/v1/rest/{app}/{name}` and `/api/v1/rest/{app}/{name}/{key}`. Row policies apply as in the runtime.
@@ -879,19 +883,241 @@ export interface Authorization2 {
   roles: [RoleName, ...RoleName[]];
 }
 /**
- * Declarative table source.
+ * A custom read-only endpoint over a query (E11-002): `GET /api/v1/rest/{app}/v{version}/{name}`. Its parameters come from the query string and are bound by name (`:department`), never written into the SQL. Several versions of an endpoint can be published side by side.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "table_source".
+ * via the `definition` "rest_endpoint".
  */
-export interface TableSource1 {
-  datasource: Identifier;
-  schema?: ColumnName;
-  table: ColumnName;
-  primary_key?: ColumnName;
-  columns?: ColumnName[];
-  order_by?: OrderBy;
-  page_size?: number;
+export interface RestEndpoint {
+  name: Identifier;
+  version: number;
+  description?: PlainText;
+  /**
+   * Still served, marked deprecated in the OpenAPI document and with a `Deprecation` header.
+   */
+  deprecated?: boolean;
+  source: QuerySource;
+  /**
+   * @maxItems 20
+   */
+  parameters?:
+    | []
+    | [RestParameter]
+    | [RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ];
+  authorization: Authorization3;
 }
 /**
  * Read-only query source for report regions (schema 1.1). Values reach the query only as bind variables.
@@ -906,6 +1132,42 @@ export interface QuerySource {
    * Database column or table name (unquoted identifier).
    */
   primary_key?: string;
+  order_by?: OrderBy;
+  page_size?: number;
+}
+/**
+ * A query-string parameter of a custom endpoint, bound as `:name` in its query.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "rest_parameter".
+ */
+export interface RestParameter {
+  name: Identifier;
+  type: "string" | "integer" | "number" | "boolean" | "date";
+  required?: boolean;
+  description?: PlainText;
+}
+/**
+ * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
+ */
+export interface Authorization3 {
+  /**
+   * @minItems 1
+   */
+  roles: [RoleName, ...RoleName[]];
+}
+/**
+ * Declarative table source.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "table_source".
+ */
+export interface TableSource1 {
+  datasource: Identifier;
+  schema?: ColumnName;
+  table: ColumnName;
+  primary_key?: ColumnName;
+  columns?: ColumnName[];
   order_by?: OrderBy;
   page_size?: number;
 }

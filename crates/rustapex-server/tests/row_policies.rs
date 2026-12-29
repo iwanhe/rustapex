@@ -613,7 +613,7 @@ async fn publishing_checks_policies_against_the_database(pool: PgPool) {
     ] {
         let app = APP
             .replacen(from, to, 1)
-            .replace("version: 1.8.0", "version: 1.8.1");
+            .replace("version: 1.9.0", "version: 1.9.1");
         assert_ne!(app, APP);
         let req = Request::put("/api/v1/applications/purchase-request/draft")
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))

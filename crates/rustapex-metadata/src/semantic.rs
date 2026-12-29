@@ -7,8 +7,8 @@ use crate::mask::FormatMask;
 use crate::model::{
     ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ConditionOperator,
     DynamicAction, Item, ItemType, Lov, Page, Query, QuerySource, Region, RegionSource, RegionType,
-    Validation, ValidationType, Workflow, WorkflowAssignee, WorkflowCondition, WorkflowNext,
-    WorkflowSla, WorkflowStep, WorkflowStepType,
+    RestEndpoint, Validation, ValidationType, Workflow, WorkflowAssignee, WorkflowCondition,
+    WorkflowNext, WorkflowSla, WorkflowStep, WorkflowStepType,
 };
 use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
@@ -24,6 +24,14 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     v.row_policies();
     v.rest_api();
     v.issues
+}
+
+/// What the bind variables of a query may name: items of a page, or parameters of a REST
+/// endpoint (E11-002).
+#[derive(Clone, Copy)]
+enum Binds<'a> {
+    Page(&'a Page),
+    Endpoint(&'a RestEndpoint),
 }
 
 struct Checker<'a> {
@@ -154,6 +162,17 @@ impl Checker<'_> {
                         &mut missing,
                     );
                 }
+            }
+            for e in &api.endpoints {
+                collect_unknown(
+                    &e.authorization.roles,
+                    declared,
+                    &format!(
+                        "/rest_api/endpoints[{}/v{}]/authorization",
+                        e.name, e.version
+                    ),
+                    &mut missing,
+                );
             }
         }
         for (path, role) in missing {
@@ -656,7 +675,8 @@ impl Checker<'_> {
         }
         let qpath = format!("{path}/query");
         // Output columns, when the metadata knows them (query builder).
-        let known_columns = self.query(page, &source.datasource, &source.query, &qpath);
+        let known_columns =
+            self.query(Binds::Page(page), &source.datasource, &source.query, &qpath);
         if let Some(columns) = known_columns {
             let unknown = |c: &String| !columns.contains(c);
             if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
@@ -719,7 +739,7 @@ impl Checker<'_> {
                         "lists of values from a query need `schema_version: \"1.1\"`",
                     );
                 }
-                if let Some(columns) = self.query(page, datasource, query, &qpath)
+                if let Some(columns) = self.query(Binds::Page(page), datasource, query, &qpath)
                     && columns.len() != 2
                 {
                     self.push(
@@ -783,7 +803,7 @@ impl Checker<'_> {
     /// output columns when the metadata knows them (query builder).
     fn query<'q>(
         &mut self,
-        page: &Page,
+        page: Binds<'_>,
         datasource: &str,
         query: &'q Query,
         qpath: &str,
@@ -843,16 +863,27 @@ impl Checker<'_> {
         known_columns
     }
 
-    fn bind(&mut self, page: &Page, bind: &str, path: &str) {
-        if !crate::is_application_bind(bind) && page.item_for_bind(bind).is_none() {
-            self.push(
+    fn bind(&mut self, scope: Binds<'_>, bind: &str, path: &str) {
+        if crate::is_application_bind(bind) {
+            return;
+        }
+        match scope {
+            Binds::Page(page) if page.item_for_bind(bind).is_none() => self.push(
                 path,
                 format!(
                     "unknown bind variable `:{}`: it must name an item on this page (P{}_<ITEM>) or be :APP_USER",
                     bind.to_ascii_uppercase(),
                     page.page_number
                 ),
-            );
+            ),
+            Binds::Endpoint(endpoint) if endpoint.parameter_for_bind(bind).is_none() => self.push(
+                path,
+                format!(
+                    "unknown bind variable `:{}`: it must name a parameter of the endpoint or be :APP_USER",
+                    bind.trim_start_matches(':').to_ascii_lowercase()
+                ),
+            ),
+            _ => {}
         }
     }
 
@@ -984,6 +1015,12 @@ impl Comparable {
 #[must_use]
 pub fn comparable_param(value: &serde_json::Value) -> Option<Comparable> {
     Comparable::from_json(value)
+}
+
+/// `v1`, `v2` …: the path segment of an endpoint version.
+fn is_version_segment(name: &str) -> bool {
+    name.strip_prefix('v')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn collect_unknown(
@@ -1199,6 +1236,69 @@ impl Checker<'_> {
                     format!("{base}/write_authorization"),
                     "the resource has no create, update or delete operation",
                 );
+            }
+            if is_version_segment(&r.name) {
+                self.push(
+                    format!("{base}/name"),
+                    format!(
+                        "`{}` is reserved for endpoint versions (`v1`, `v2` …)",
+                        r.name
+                    ),
+                );
+            }
+        }
+        let mut endpoints = HashSet::new();
+        for e in &api.endpoints {
+            let base = format!("/rest_api/endpoints[{}/v{}]", e.name, e.version);
+            if !endpoints.insert((e.name.as_str(), e.version)) {
+                self.push(
+                    base.clone(),
+                    format!("duplicate endpoint `{}` version {}", e.name, e.version),
+                );
+            }
+            if !self.def.datasources.contains_key(&e.source.datasource) {
+                self.push(
+                    format!("{base}/source/datasource"),
+                    format!("unknown datasource `{}`", e.source.datasource),
+                );
+            }
+            let mut params = HashSet::new();
+            for (i, p) in e.parameters.iter().enumerate() {
+                let path = format!("{base}/parameters/{i}/name");
+                if !params.insert(p.name.as_str()) {
+                    self.push(path.clone(), format!("duplicate parameter `{}`", p.name));
+                }
+                if crate::model::RESERVED_REST_PARAMETERS.contains(&p.name.as_str())
+                    || crate::is_application_bind(&p.name)
+                {
+                    self.push(
+                        path,
+                        format!("`{}` is reserved for list parameters", p.name),
+                    );
+                }
+            }
+            let qpath = format!("{base}/source/query");
+            if let Some(columns) = self.query(
+                Binds::Endpoint(e),
+                &e.source.datasource,
+                &e.source.query,
+                &qpath,
+            ) {
+                let unknown = |c: &String| !columns.contains(c);
+                if let Some(pk) = e.source.primary_key.as_ref().filter(|c| unknown(c)) {
+                    self.push(
+                        format!("{base}/source/primary_key"),
+                        format!("column `{pk}` is not selected by the query"),
+                    );
+                }
+                for (i, o) in e.source.order_by.iter().enumerate() {
+                    if unknown(&o.column) {
+                        self.push(
+                            format!("{base}/source/order_by/{i}/column"),
+                            format!("column `{}` is not selected by the query", o.column),
+                        );
+                    }
+                }
             }
         }
     }

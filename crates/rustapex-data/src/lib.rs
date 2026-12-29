@@ -36,7 +36,9 @@ pub use crud::{Expected, FormAccess, Record};
 pub use lov::{
     DEFAULT_LOV_ROWS, LovAccess, LovEntry, LovPage, LovScope, MAX_LOV_ROWS, MAX_LOV_SEARCH,
 };
-pub use query::{AppValue, ParamSource, RenderedQuery, bind_values, render_query};
+pub use query::{
+    AppValue, ParamSource, RenderedQuery, bind_values, render_query, render_query_with,
+};
 pub use report::{
     Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
 };

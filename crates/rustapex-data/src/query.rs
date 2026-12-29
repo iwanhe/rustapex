@@ -28,7 +28,8 @@ const ROW_BIND_PREFIX: &str = "APP_ROW_POLICY_";
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ParamSource {
-    /// The current value of a page item (item name, e.g. `department`).
+    /// The current value of a page item (item name, e.g. `department`), or of a REST endpoint
+    /// parameter (its name).
     Item(String),
     /// A constant from the metadata.
     Constant(Value),
@@ -61,17 +62,30 @@ pub fn render_query(
     query: &Query,
     rules: &[RowRule],
 ) -> Result<RenderedQuery, DataError> {
+    render_query_with(dialect, query, rules, &|bind| item_param(page, bind))
+}
+
+/// Renders a query whose bind variables `resolve` names: for a REST endpoint (E11-002) its
+/// parameters, instead of page items. `resolve` gets the bind as written, without the colon.
+pub fn render_query_with(
+    dialect: Dialect,
+    query: &Query,
+    rules: &[RowRule],
+    resolve: &dyn Fn(&str) -> Result<ParamSource, DataError>,
+) -> Result<RenderedQuery, DataError> {
     match query {
-        Query::Sql(sql) => render_sql(dialect, page, sql, rules),
-        Query::QueryBuilder(builder) => render_builder(dialect, page, builder, rules),
+        Query::Sql(sql) => render_sql(dialect, sql, rules, resolve),
+        Query::QueryBuilder(builder) => render_builder(dialect, builder, rules, resolve),
     }
 }
 
+type Resolve<'a> = &'a dyn Fn(&str) -> Result<ParamSource, DataError>;
+
 fn render_sql(
     dialect: Dialect,
-    page: &Page,
     query: &SqlQuery,
     rules: &[RowRule],
+    resolve: Resolve<'_>,
 ) -> Result<RenderedQuery, DataError> {
     let compatible = match (query.dialect, dialect) {
         (SqlDialect::Postgres, Dialect::Postgres) => true,
@@ -116,7 +130,7 @@ fn render_sql(
                 .and_then(|n| row_values.get(n.checked_sub(1)?))
             {
                 Some(values) => Ok(ParamSource::Constant(values.clone())),
-                None => item_param(page, bind),
+                None => resolve(bind),
             }
         })
         .collect::<Result<_, _>>()?;
@@ -128,9 +142,9 @@ fn render_sql(
 
 fn render_builder(
     dialect: Dialect,
-    page: &Page,
     builder: &QueryBuilder,
     rules: &[RowRule],
+    resolve: Resolve<'_>,
 ) -> Result<RenderedQuery, DataError> {
     let select = builder
         .select
@@ -143,7 +157,7 @@ fn render_builder(
     let mut params = Vec::new();
     for (i, filter) in builder.filters.iter().enumerate() {
         sql.push_str(if i == 0 { " where " } else { " and " });
-        sql.push_str(&condition(dialect, page, filter, &mut params)?);
+        sql.push_str(&condition(dialect, filter, &mut params, resolve)?);
     }
     let limits = rules
         .iter()
@@ -163,14 +177,14 @@ fn render_builder(
 
 fn condition(
     dialect: Dialect,
-    page: &Page,
     filter: &QueryFilter,
     params: &mut Vec<ParamSource>,
+    resolve: Resolve<'_>,
 ) -> Result<String, DataError> {
     let column = dialect.quote_ident(&filter.column)?;
     let mut operand = || -> Result<String, DataError> {
         let param = match (&filter.bind, &filter.value) {
-            (Some(bind), None) => item_param(page, bind)?,
+            (Some(bind), None) => resolve(bind)?,
             (None, Some(value)) => ParamSource::Constant(constant(&filter.column, value)?),
             _ => {
                 return Err(DataError::Unsupported(format!(

@@ -16,6 +16,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Custom REST endpoints (E11-002, #58, ADR-0032):
+  - **Metadata.** `rest_api.endpoints` (schema 1.4): `name`, `version`, `description`,
+    `deprecated`, a query `source` (SQL or query builder), typed `parameters` and
+    `authorization`. Query-builder binds may name endpoint parameters.
+  - **Endpoint.** `GET /api/v1/rest/{app}/v{version}/{name}`. Parameters come from the query
+    string, are checked against their type and bound by name (`:customer`), never written into
+    the SQL; `:APP_USER` is the caller. The report parameters page, sort, filter and search the
+    rows. A deprecated version answers with `Deprecation: true`.
+  - **Checks.** Same callers, roles, row policies and denial audit as resources. Publish checks
+    binds and describes each query. Resource names may not look like a version (`v1`).
+  - **OpenAPI.** Each version is an operation with its parameters and a row schema from the
+    described columns.
+  - **Demo 1.9.0:** endpoint `request_totals` (requests and amounts per department and status).
+    Browser test `19-rest-api` covers it.
+
 - Generated REST API with OpenAPI (E11-001, #57, ADR-0031):
   - **Metadata schema 1.4.** `rest_api.resources` declares tables as resources: `primary_key`
     and `columns` (required), `operations` (`list`, `get`, `create`, `update`, `delete`),
