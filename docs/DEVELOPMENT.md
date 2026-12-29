@@ -100,7 +100,7 @@ curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources 
 curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables | jq
 curl -s -H "$H" localhost:8080/api/v1/applications/purchase-request/datasources/primary/tables/purchase_requests | jq
 curl -s localhost:8080/api/v1/runtime/apps/hello | jq
-# report rows (anonymous for public apps; signed-in apps need the session cookie): page, page_size, sort (-col = desc), filter=col:op:value, total
+# report rows (anonymous for public apps; signed-in apps need the session cookie): page, page_size, sort (-col = desc), filter=col:op:value, q, columns=a,b, total
 curl -s 'localhost:8080/api/v1/runtime/apps/reports/regions/requests/rows?sort=-amount&filter=department:eq:IT&total=true' | jq
 curl -s 'localhost:8080/api/v1/runtime/apps/hello/page?path=/about' | jq
 ```

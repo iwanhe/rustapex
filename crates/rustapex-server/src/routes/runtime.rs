@@ -6,6 +6,8 @@
 //! GET /api/v1/runtime/apps/{slug}/access?path=/x         may the viewer open the page? (204)
 //! GET /api/v1/runtime/apps/{slug}/regions/{region}/rows
 //!     ?page=1&page_size=25&sort=-request_date,amount&filter=department:eq:IT&q=text&total=true
+//!     [&columns=request_number,amount]
+//! GET|PUT|DELETE /api/v1/runtime/apps/{slug}/regions/{region}/settings   (see `report_settings`)
 //! GET /api/v1/runtime/apps/{slug}/page/lov?path=/x&item=P1_DEPT[&search=..][&limit=50] (see `form`)
 //! GET  /api/v1/runtime/apps/{slug}/page/state?path=/x[&key=42]   (see `form`)
 //! POST /api/v1/runtime/apps/{slug}/page/submit                   (see `form`)
@@ -58,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{slug}/access", get(access))
         .route("/apps/{slug}/page", get(page))
         .route("/apps/{slug}/regions/{region}/rows", get(region_rows))
+        .merge(super::report_settings::router())
         .merge(super::form::router())
         .merge(super::lov::router())
         .merge(super::workflow::router())
@@ -131,7 +134,7 @@ async fn access(
 
 /// Paged rows of a report region. Query: `page`, `page_size`, `sort` (comma list, `-` for
 /// descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte), `q` (search),
-/// `total`.
+/// `columns` (comma list of the columns to return, E06-013), `total`.
 async fn region_rows(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,
@@ -139,13 +142,40 @@ async fn region_rows(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
+    let (page, region) = report_region(&record, &viewer, &region_id)?;
+    let request = report_request(&params)?;
+    let result = run_report(&state, &record, &viewer, page, region, request).await?;
+    let rows: Vec<Vec<Value>> = result
+        .rows
+        .iter()
+        .map(|row| row.iter().map(rustapex_db::Value::to_json).collect())
+        .collect();
+    Ok(Json(json!({
+        "columns": result.columns,
+        "available": result.available,
+        "rows": rows,
+        "page": result.page,
+        "page_size": result.page_size,
+        "has_more": result.has_more,
+        "total": result.total,
+        "keys": result.keys,
+        "revision": record.info.revision,
+    })))
+}
+
+/// The report region `region_id` and its page, if the viewer may see both.
+pub(super) fn report_region<'a>(
+    record: &'a PublishedApp,
+    viewer: &Viewer,
+    region_id: &str,
+) -> ApiResult<(&'a Page, &'a Region)> {
     let def = &record.definition;
     let (page, region) = def
         .pages
         .iter()
         .find_map(|p| p.all_regions().find(|r| r.id == region_id).map(|r| (p, r)))
         .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` not found")))?;
-    if !viewer.may(page.authorization.as_ref()) || !region_visible(page, &region_id, &viewer) {
+    if !viewer.may(page.authorization.as_ref()) || !region_visible(page, region_id, viewer) {
         return Err(viewer.denied("region"));
     }
     if !matches!(
@@ -156,7 +186,20 @@ async fn region_rows(
             "region `{region_id}` is not a report"
         )));
     }
-    let mut request = report_request(&params)?;
+    Ok((page, region))
+}
+
+/// Runs a report region's request for the viewer: the region's source, the viewer's rows
+/// (E07-012) and, for a query source, its binds from the page state (ADR-0022).
+pub(super) async fn run_report(
+    state: &AppState,
+    record: &PublishedApp,
+    viewer: &Viewer,
+    page: &Page,
+    region: &Region,
+    mut request: rustapex_data::ReportRequest,
+) -> ApiResult<rustapex_data::ReportPage> {
+    let def = &record.definition;
     request.include_keys = region.row_link.is_some();
     let result = if let Some(source) = region.query_source() {
         // Query source (#123): parameters from the page's values as the server holds them
@@ -170,7 +213,7 @@ async fn region_rows(
             &viewer.row_rules(def, &source.datasource),
         )
         .await?;
-        let values = super::form::page_values(&state, &viewer, &record, page).await?;
+        let values = super::form::page_values(state, viewer, record, page).await?;
         let user = viewer.identity.as_ref().map(|i| i.username.as_str());
         let bound = planned.bind(&values, user)?;
         let report = rustapex_data::ReportAccess::for_query(
@@ -186,7 +229,7 @@ async fn region_rows(
     } else {
         let source = region
             .table_source()
-            .ok_or_else(|| ApiError::NotFound(format!("region `{region_id}` has no source")))?;
+            .ok_or_else(|| ApiError::NotFound(format!("region `{}` has no source", region.id)))?;
         let ds = def.datasources.get(&source.datasource).ok_or_else(|| {
             ApiError::NotFound(format!("datasource `{}` not found", source.datasource))
         })?;
@@ -195,7 +238,7 @@ async fn region_rows(
             .describe(ds, source.schema.as_deref(), &source.table)
             .await
             .map_err(|e| {
-                tracing::warn!(%slug, region = %region_id, error = %e, "report catalogue lookup failed");
+                tracing::warn!(region = %region.id, error = %e, "report catalogue lookup failed");
                 ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
             })?;
         let adapter = state.datasources().adapter(ds)?;
@@ -207,24 +250,15 @@ async fn region_rows(
         )?;
         report.fetch(adapter.as_ref(), &request).await?
     };
-    let rows: Vec<Vec<Value>> = result
-        .rows
-        .iter()
-        .map(|row| row.iter().map(rustapex_db::Value::to_json).collect())
-        .collect();
-    Ok(Json(json!({
-        "columns": result.columns,
-        "rows": rows,
-        "page": result.page,
-        "page_size": result.page_size,
-        "has_more": result.has_more,
-        "total": result.total,
-        "keys": result.keys,
-        "revision": record.info.revision,
-    })))
+    Ok(result)
 }
 
-fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::ReportRequest> {
+/// Most filters one report request may carry.
+pub(super) const MAX_FILTERS: usize = 20;
+
+pub(super) fn report_request(
+    params: &[(String, String)],
+) -> ApiResult<rustapex_data::ReportRequest> {
     use rustapex_data::{Filter, FilterOp, ReportRequest, SortSpec};
     let bad = |m: String| ApiError::BadRequest(m);
     let mut req = ReportRequest::default();
@@ -268,11 +302,19 @@ fn report_request(params: &[(String, String)]) -> ApiResult<rustapex_data::Repor
                     "lte" => FilterOp::Lte,
                     other => return Err(bad(format!("unknown filter operator `{other}`"))),
                 };
+                if req.filters.len() == MAX_FILTERS {
+                    return Err(bad(format!("at most {MAX_FILTERS} filters are allowed")));
+                }
                 req.filters.push(Filter {
                     column: column.to_owned(),
                     op,
                     value: v.to_owned(),
                 });
+            }
+            "columns" => {
+                for part in value.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                    req.columns.push(part.to_owned());
+                }
             }
             other => return Err(bad(format!("unknown parameter `{other}`"))),
         }

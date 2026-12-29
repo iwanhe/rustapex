@@ -142,7 +142,10 @@ export interface PageState {
 
 /** `GET …/regions/{id}/rows`: one page of a report region (E06-009). */
 export interface ReportRows {
+  /** Returned (shown) columns, in the source's order. */
   columns: string[];
+  /** Every column the report can show, sort and filter by (E06-013). */
+  available?: string[];
   rows: (string | number | boolean | null)[][];
   page: number;
   page_size: number;
@@ -151,6 +154,9 @@ export interface ReportRows {
   /** Primary key of each row, for regions with a row link. */
   keys?: (string | null)[];
 }
+
+/** Outcome of saving or resetting an interactive report's settings (E06-013). */
+export type ReportSettingsOutcome = { ok: true } | { ok: false; message: string };
 
 /** Outcome of an LOV search, as returned by the server action to the form. */
 export type LovSearchOutcome = { ok: true; lov: LovPage } | { ok: false; message: string };

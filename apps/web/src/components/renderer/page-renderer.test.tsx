@@ -143,7 +143,7 @@ describe("PageRenderer", () => {
           reports: {
             orders: {
               query: { page: 2, sort: "-customer", q: "bu" },
-              params: { orders_page: "2", orders_sort: "-customer", orders_q: "bu" },
+              params: [["orders_page", "2"], ["orders_sort", "-customer"], ["orders_q", "bu"]],
               rows: {
                 columns: ["order_number", "customer", "paid"],
                 rows: [
@@ -197,7 +197,7 @@ describe("PageRenderer", () => {
           reports: {
             orders: {
               query: { q: "<b>zzz</b>" },
-              params: {},
+              params: [],
               rows: { columns: ["order_number"], rows: [], page: 1, page_size: 25, has_more: false, total: 0 },
             },
           },
@@ -210,7 +210,7 @@ describe("PageRenderer", () => {
 
     render(
       <PageRenderer
-        ctx={{ ...ctxFor(page([report])), reports: { orders: { query: {}, params: {}, error: "The datasource is unavailable." } } }}
+        ctx={{ ...ctxFor(page([report])), reports: { orders: { query: {}, params: [], error: "The datasource is unavailable." } } }}
       />,
     );
     expect(screen.getByRole("alert").textContent).toBe("The datasource is unavailable.");
@@ -230,7 +230,7 @@ describe("PageRenderer", () => {
           reports: {
             orders: {
               query: {},
-              params: {},
+              params: [],
               rows: { columns: ["order_number"], rows: [["SO-1"]], keys: ["1"], page: 1, page_size: 25, has_more: false },
             },
           },

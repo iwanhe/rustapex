@@ -8,7 +8,7 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Sign-in, sessions, CSRF, sign-out | every page (`security.authentication: true`) |
 | Application roles and page/button authorization | `APP_USER`, `APPROVER`, `FINANCE` |
 | Navigation that only shows what the viewer may open | `navigation` |
-| Interactive report: paging (25 rows), sorting, search, row links | page `request_list` |
+| Interactive report: paging (25 rows), sorting, search, column filters, column chooser, view saved per user, row links | page `request_list` |
 | Form bound to a table: create, update, delete, audit | page `request_form` |
 | Server-side validation, required items, format mask | `validations`, `required`, `format_mask` |
 | Table list of values (values outside the list are refused) | item `department` |
@@ -42,7 +42,9 @@ Open <http://localhost:3000/apps/purchase-request>.
 ## Walkthrough
 
 1. Sign in as **andi** (`APP_USER`). The report lists 40 requests, newest first, 25 per page.
-   Sort by a column, search for `server rack`, page to the second page.
+   Sort by a column, search for `server rack`, page to the second page. Add the filter
+   *Department equals IT*, hide *Description* under *Columns* and press *Save report*: the report
+   opens this way for you until you press *Reset*.
 2. Press **New Request**. Leave the description empty and enter `-5` as amount, then **Save**: each
    item shows its error and nothing is stored. Pick a department, fix the values, **Save**: the
    request gets the next number (`PR-00041`) and you are back on the report. While you type an

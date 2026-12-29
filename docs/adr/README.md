@@ -34,5 +34,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0027](0027-email-notifications.md) | Email notifications as background jobs, plain text only | Accepted |
 | [0028](0028-webhooks-and-outbound-http.md) | Signed webhooks over a guarded outbound HTTP client | Accepted |
 | [0029](0029-row-policies.md) | Row policies over user attributes, enforced on every path to the data | Accepted |
+| [0030](0030-interactive-reports.md) | Interactive reports keep their view in the URL and save it per user | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

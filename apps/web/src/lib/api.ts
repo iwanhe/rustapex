@@ -6,6 +6,7 @@ import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-s
 import type { AuditPage } from "./audit";
 import type { Definition, MetadataIssue } from "./builder/definition";
 import type { Page } from "./metadata.generated";
+import type { ReportQuery, ReportSettings } from "./report-view";
 import type {
   AppShell,
   ApplicationSummary,
@@ -75,7 +76,7 @@ async function forwardedHeaders(withSession: boolean): Promise<Record<string, st
 interface RequestInit2 {
   /** Forward the browser's session cookie (Builder, runtime and auth calls). */
   session?: boolean;
-  method?: "GET" | "POST" | "PUT";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   extraHeaders?: Record<string, string>;
 }
@@ -351,22 +352,53 @@ export async function getPageState(slug: string, path: string, key?: string): Pr
   return request(`/api/v1/runtime/apps/${enc(slug)}/page/state?${query.toString()}`, { session: true });
 }
 
-/** Report view parameters from the page URL (E06-009). */
-export interface ReportQuery {
-  page?: number;
-  sort?: string;
-  q?: string;
-}
-
 /** One page of a report region's rows, with the total row count. */
 export async function getRegionRows(slug: string, regionId: string, query: ReportQuery): Promise<ReportRows> {
   const params = new URLSearchParams({ total: "true" });
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.sort) params.set("sort", query.sort);
   if (query.q) params.set("q", query.q);
+  for (const f of query.filters ?? []) params.append("filter", `${f.column}:${f.op}:${f.value}`);
+  if (query.columns?.length) params.set("columns", query.columns.join(","));
   return request(`/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/rows?${params.toString()}`, {
     session: true,
   });
+}
+
+const settingsPath = (slug: string, regionId: string) =>
+  `/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/settings`;
+
+/** The signed-in user's saved settings of an interactive report, or null (E06-013). */
+export async function getReportSettings(slug: string, regionId: string): Promise<ReportSettings | null> {
+  const body = await request<{ settings: ReportSettings | null }>(settingsPath(slug, regionId), { session: true });
+  return body.settings;
+}
+
+/** Saves the user's settings of an interactive report; the server runs the report to check them. */
+export async function putReportSettings(
+  slug: string,
+  regionId: string,
+  csrfToken: string,
+  settings: ReportSettings,
+): Promise<ReportSettings> {
+  const res = await send(settingsPath(slug, regionId), {
+    method: "PUT",
+    session: true,
+    body: { settings },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  if (!res.ok) throw await failure(res);
+  return ((await res.json()) as { settings: ReportSettings }).settings;
+}
+
+/** Deletes the user's saved settings of an interactive report. */
+export async function deleteReportSettings(slug: string, regionId: string, csrfToken: string): Promise<void> {
+  const res = await send(settingsPath(slug, regionId), {
+    method: "DELETE",
+    session: true,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  if (!res.ok) throw await failure(res);
 }
 
 /** Searches the list of values of a page item (`P2_DEPARTMENT_ID`) by label (E06-012). */

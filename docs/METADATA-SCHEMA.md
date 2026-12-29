@@ -194,6 +194,13 @@ At runtime a report shows its rows with paging, column sorting (source columns o
 across the returned columns; the state lives in the page URL as `{region}_page`, `{region}_sort`
 and `{region}_q`.
 
+An `interactive_report` adds a toolbar ([ADR-0030](adr/0030-interactive-reports.md)): column
+filters (equals, contains, at least, at most; repeated `{region}_f=column:op:value`), a column
+chooser (repeated `{region}_col`), and *Save report* / *Reset*, which keep the search, sort,
+filters and shown columns as the signed-in user's own view. A page opened without any of the
+region's URL parameters shows that saved view. Filters and the chooser offer the source's columns
+only.
+
 A **filter region** is a plain `region` with `items` and a `submit` button on a page without a
 form region with a source. Submitting it runs the validations and keeps the values in the
 signed-in user's page state; nothing is written to a table. Reports and lists on the page bind

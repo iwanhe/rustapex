@@ -2,9 +2,18 @@
 
 import { redirect } from "next/navigation";
 
-import { ApiError, getLov, getSession, pageWorkflowAction, submitPage } from "@/lib/api";
+import {
+  ApiError,
+  deleteReportSettings,
+  getLov,
+  getSession,
+  pageWorkflowAction,
+  putReportSettings,
+  submitPage,
+} from "@/lib/api";
+import { isReportSettings, type ReportSettings } from "@/lib/report-view";
 import { isWorkflowAction, recordHref } from "@/lib/workflow-panel";
-import type { LovSearchOutcome, SubmitOutcome } from "@/lib/types";
+import type { LovSearchOutcome, ReportSettingsOutcome, SubmitOutcome } from "@/lib/types";
 
 /**
  * Submits a runtime page (E04-011). Runs on the Next.js server: it forwards the browser's
@@ -129,4 +138,48 @@ export async function workflowAction(formData: FormData): Promise<void> {
         : "failed";
   }
   redirect(recordHref(slug, path, key, result));
+}
+
+const REGION_ID = /^[a-z][a-z0-9_]{0,99}$/;
+
+/**
+ * Saves the signed-in user's settings of an interactive report (E06-013). The Rust server
+ * checks that the viewer may see the report and runs it once with the settings before it
+ * stores them; this action checks the argument shapes and forwards the session.
+ */
+export async function saveReportSettingsAction(
+  slug: string,
+  regionId: string,
+  settings: ReportSettings,
+): Promise<ReportSettingsOutcome> {
+  if (typeof slug !== "string" || typeof regionId !== "string" || !REGION_ID.test(regionId) || !isReportSettings(settings)) {
+    return { ok: false, message: "The settings are not valid." };
+  }
+  const session = await getSession().catch(() => null);
+  if (!session) return { ok: false, message: "Your session has ended. Sign in again to save." };
+  try {
+    await putReportSettings(slug, regionId, session.csrf_token, settings);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    console.error("report settings save failed", error);
+    return { ok: false, message: "The settings could not be saved. Try again." };
+  }
+}
+
+/** Deletes the user's saved settings of an interactive report, so it shows its defaults. */
+export async function resetReportSettingsAction(slug: string, regionId: string): Promise<ReportSettingsOutcome> {
+  if (typeof slug !== "string" || typeof regionId !== "string" || !REGION_ID.test(regionId)) {
+    return { ok: false, message: "The request is not valid." };
+  }
+  const session = await getSession().catch(() => null);
+  if (!session) return { ok: false, message: "Your session has ended. Sign in again." };
+  try {
+    await deleteReportSettings(slug, regionId, session.csrf_token);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    console.error("report settings reset failed", error);
+    return { ok: false, message: "The settings could not be reset. Try again." };
+  }
 }
