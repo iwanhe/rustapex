@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-auth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2085,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-data"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "regex",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-db"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "rust_decimal",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-db-postgres"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-jobs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "rustapex-core",
@@ -2151,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-mail"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "lettre",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-metadata"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hex",
  "jiff",
@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-outbound"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "reqwest",
@@ -2191,7 +2191,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-webhooks"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "rustapex-workflow"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "rustapex-core",

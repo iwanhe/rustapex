@@ -48,7 +48,7 @@ Page types: dashboard, report, form, detail, landing, blank, wizard, modal.
 | Table / Report | Data display | P0 | ✅ rows with paging, sorting, search and row links to a form page (E06-009, [ADR-0014](adr/0014-runtime-data-regions-lov-status-pages.md)) |
 | Interactive Report | Search/filter/sort | P0 | ✅ toolbar search, column filters, column selection and settings saved per user (E06-013, [ADR-0030](adr/0030-interactive-reports.md)) |
 | Breadcrumb | Navigation | P0 | ✅ |
-| Button | Action | P0 | ✅ navigate, save, submit, delete, cancel; authorized server-side on submit (E04-011). `save` and `submit` behave the same until workflow (Phase 3) |
+| Button | Action | P0 | ✅ navigate, save, submit, delete, cancel; authorized server-side on submit (E04-011). `save` and `submit` buttons behave the same; approval starts with *Submit for approval* on a workflow's form (E09-003, E09-004) |
 | Alert | Notification | P0 | ✅ |
 | Editable Grid | Inline editing | P1 | ☐ |
 | Chart, KPI, Tabs, Cards, Modal, File Upload | | P1 | ☐ |
