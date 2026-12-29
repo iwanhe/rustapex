@@ -39,5 +39,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0032](0032-custom-rest-endpoints.md) | Custom REST endpoints are versioned queries with bound parameters | Accepted |
 | [0033](0033-deployment-packages.md) | Deployment packages with forward-only data-model migrations | Accepted |
 | [0034](0034-environments-and-approved-deployments.md) | One server per environment, promotion of the same package, approval on the server | Accepted |
+| [0035](0035-release-pipeline-and-helm-chart.md) | Releases from a maintainer's tag, signed keylessly, and a Helm chart without a database | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

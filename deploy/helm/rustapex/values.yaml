@@ -1,0 +1,102 @@
+# RustAPEX Helm chart (E01-011, ADR-0035). PostgreSQL is not part of the chart: point
+# `database` at a managed or operator-run database.
+
+image:
+  # Images published by the release workflow (multi-arch, signed with cosign).
+  registry: ghcr.io
+  server: iwanhe/rustapex-server
+  web: iwanhe/rustapex-web
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+database:
+  # Name of an existing Secret with the key `DATABASE_URL` (postgres://user:password@host/db).
+  # Recommended. When empty, the chart creates one from `url`.
+  existingSecret: ""
+  url: ""
+
+# The environment this installation serves (E10-007). In production set `deployApproval`
+# to `required`: deployments then wait for another user's approval.
+environment: development
+deployApproval: none
+
+bootstrap:
+  # First administrator, created on the first start when no user exists. Keep the password in
+  # an existing Secret with the key `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` (and, optionally,
+  # `RUSTAPEX_BOOTSTRAP_API_TOKEN`), or set `password` here for a throw-away installation.
+  # Neither: no user is created (use `rustapex user create`).
+  username: admin
+  existingSecret: ""
+  password: ""
+
+# Application datasource secrets (RUSTAPEX_DB_*), as an existing Secret whose keys are the
+# secret names, e.g. RUSTAPEX_DB_PRIMARY: postgres://…  Added to the server's environment.
+datasourcesSecret: ""
+
+server:
+  replicas: 1
+  port: 8080
+  # Other RUSTAPEX_* settings (see docs/DEPLOYMENT.md), e.g. RUSTAPEX_PUBLIC_URL.
+  env: {}
+  # Addresses whose X-Forwarded-For is believed (comma-separated IPs/CIDRs): the pod network
+  # of the web app, e.g. 10.244.0.0/16. Empty: client addresses are the direct peers.
+  trustedProxies: ""
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: [ALL] }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+web:
+  enabled: true
+  replicas: 1
+  port: 3000
+  env: {}
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities: { drop: [ALL] }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Platform database migrations run in a Job before every install and upgrade (Helm hook);
+# the server itself starts without --migrate.
+migrations:
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Routes / to the web app; the web app calls the server inside the cluster.
+  host: apps.example.com
+  tls: []
+
+serviceAccount:
+  create: true
+  name: ""

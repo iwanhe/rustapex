@@ -222,6 +222,45 @@ version) so the previous version keeps working on the newer data model. A packag
 of at most 2 MiB; load large data sets outside packages. The datasource user runs the scripts, so
 give it rights on the application's schema only.
 
+## Kubernetes (Helm)
+
+The chart in `deploy/helm/rustapex` ([ADR-0035](adr/0035-release-pipeline-and-helm-chart.md))
+runs the server and the web app; PostgreSQL is yours to provide (a managed service, or an
+operator such as CloudNativePG). Each release publishes it to `oci://ghcr.io/iwanhe/charts`.
+
+```bash
+kubectl create namespace rustapex
+kubectl -n rustapex create secret generic rustapex-database \
+  --from-literal=DATABASE_URL='postgres://rustapex:…@db.example.internal:5432/rustapex'
+kubectl -n rustapex create secret generic rustapex-bootstrap \
+  --from-literal=RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 16)"
+helm install rustapex oci://ghcr.io/iwanhe/charts/rustapex --version 0.5.0 -n rustapex \
+  --set database.existingSecret=rustapex-database \
+  --set bootstrap.existingSecret=rustapex-bootstrap \
+  --set environment=production --set deployApproval=required \
+  --set ingress.enabled=true --set ingress.host=apps.example.com
+helm test rustapex -n rustapex
+```
+
+| Value | Meaning |
+|---|---|
+| `database.existingSecret` / `database.url` | Secret with the key `DATABASE_URL` (recommended), or a URL the chart stores in a Secret. One is required. |
+| `bootstrap.existingSecret` / `bootstrap.password`, `bootstrap.username` | First administrator, created when no user exists; the Secret may also hold `RUSTAPEX_BOOTSTRAP_API_TOKEN`. |
+| `datasourcesSecret` | Secret whose keys are datasource secret names (`RUSTAPEX_DB_PRIMARY: postgres://…`). |
+| `environment`, `deployApproval` | `RUSTAPEX_ENVIRONMENT`, `RUSTAPEX_DEPLOY_APPROVAL` (see Environments and promotion). |
+| `server.env`, `web.env` | Further settings, e.g. `RUSTAPEX_PUBLIC_URL`, `RUSTAPEX_SMTP_URL`. |
+| `server.trustedProxies` | Pod network of the web app (CIDR), so client addresses survive the hop. |
+| `server.replicas`, `web.replicas`, `ingress.*`, `image.*`, `*.resources` | As usual. |
+
+- **Migrations** run in a Job before every install and upgrade (`rustapex db migrate`); a failed
+  migration fails the release and the running pods stay as they were. The server starts without
+  `--migrate`, so any number of replicas can start together.
+- **Probes:** startup and liveness on `/health`, readiness on `/ready`.
+- **Hardening:** non-root, all capabilities dropped, read-only root file system for the server,
+  no service account token mounted.
+- CI installs the chart on kind, runs `helm test`, signs in and upgrades it
+  (`tests/helm/install.sh`).
+
 ## Production notes
 
 - Terminate TLS at a reverse proxy (Caddy, Nginx, Traefik, a cloud load balancer); expose only the
@@ -236,5 +275,5 @@ give it rights on the application's schema only.
 | Target | Priority |
 |---|---|
 | Local development, Docker Compose, Linux server, VPS, cloud VM | P0 |
-| Kubernetes, AWS, OCI, Azure | P1 |
+| Kubernetes (Helm chart), AWS, OCI, Azure | P1 |
 | Windows native | P2 |

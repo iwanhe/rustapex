@@ -1,0 +1,125 @@
+{{- $fullname := include "rustapex.fullname" . -}}
+{{- $bootstrapSecret := .Values.bootstrap.existingSecret -}}
+{{- if and (not $bootstrapSecret) .Values.bootstrap.password -}}
+{{- $bootstrapSecret = printf "%s-bootstrap" $fullname -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "rustapex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      {{- include "rustapex.selector" (dict "root" . "component" "server") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "rustapex.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      serviceAccountName: {{ include "rustapex.serviceAccount" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.server.podSecurityContext | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "rustapex.image" (dict "root" . "repository" .Values.image.server) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Platform migrations run in the pre-install/pre-upgrade Job, not here.
+          args: ["server"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.server.port }}
+          env:
+            - name: RUSTAPEX_BIND
+              value: {{ printf "0.0.0.0:%v" .Values.server.port | quote }}
+            - name: RUSTAPEX_LOG_FORMAT
+              value: json
+            - name: RUSTAPEX_ENVIRONMENT
+              value: {{ .Values.environment | quote }}
+            - name: RUSTAPEX_DEPLOY_APPROVAL
+              value: {{ .Values.deployApproval | quote }}
+            - name: RUSTAPEX_TRUSTED_PROXIES
+              value: {{ .Values.server.trustedProxies | quote }}
+            {{- if .Values.bootstrap.username }}
+            - name: RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME
+              value: {{ .Values.bootstrap.username | quote }}
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "rustapex.databaseSecret" . }}
+                  key: DATABASE_URL
+            {{- range $name, $value := .Values.server.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- if or $bootstrapSecret .Values.datasourcesSecret }}
+          envFrom:
+            {{- if $bootstrapSecret }}
+            - secretRef:
+                name: {{ $bootstrapSecret }}
+            {{- end }}
+            {{- if .Values.datasourcesSecret }}
+            - secretRef:
+                name: {{ .Values.datasourcesSecret }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          securityContext:
+            {{- toYaml .Values.server.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "rustapex.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "rustapex.selector" (dict "root" . "component" "server") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.server.port }}
+      targetPort: http

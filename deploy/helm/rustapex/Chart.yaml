@@ -1,0 +1,13 @@
+apiVersion: v2
+name: rustapex
+description: RustAPEX — metadata-driven application platform (server, web app, migration job)
+type: application
+# Released together with RustAPEX: version and appVersion always equal the release
+# (checked by scripts/release/prepare.sh).
+version: 0.4.0
+appVersion: "0.4.0"
+home: https://github.com/iwanhe/rustapex
+sources:
+  - https://github.com/iwanhe/rustapex
+license: Apache-2.0
+keywords: [low-code, metadata, postgresql]

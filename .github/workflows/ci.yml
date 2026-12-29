@@ -88,6 +88,14 @@ jobs:
           if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
             echo "::error::.env files must not be committed"; exit 1
           fi
+      - name: Release preparation (versions, changelog; E01-007)
+        run: tests/release/prepare.test.sh
+      - uses: azure/setup-helm@v5
+      - name: Helm chart lint and render checks (E01-011)
+        run: |
+          helm lint deploy/helm/rustapex --strict --set database.existingSecret=db
+          helm template rx deploy/helm/rustapex --set database.existingSecret=db > /dev/null
+          ! helm template rx deploy/helm/rustapex > /dev/null 2>&1
 
   compose:
     name: Docker Compose · end-to-end smoke test
@@ -326,6 +334,18 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
           npx playwright test
+      - uses: azure/setup-helm@v5
+      - name: Kubernetes cluster for the Helm chart (kind)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: rustapex
+      - name: Helm chart install, test and upgrade on Kubernetes (E01-011)
+        env:
+          SERVER_IMAGE: rustapex/runtime:dev
+          WEB_IMAGE: rustapex/web:dev
+        run: |
+          kind load docker-image "$SERVER_IMAGE" "$WEB_IMAGE" --name rustapex
+          tests/helm/install.sh
       - name: Playwright report and traces
         if: failure()
         uses: actions/upload-artifact@v7
@@ -341,6 +361,10 @@ jobs:
         run: |
           docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color
           docker logs rustapex-prod || true
+          if kubectl get namespace rustapex-test > /dev/null 2>&1; then
+            kubectl -n rustapex-test get all,events
+            kubectl -n rustapex-test logs -l app.kubernetes.io/instance=rx --all-containers --prefix --tail=200 || true
+          fi
       - name: Tear down
         if: always()
         run: |

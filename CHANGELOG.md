@@ -60,6 +60,21 @@ All notable changes to this project are documented here. The format follows
     server, promotes it to an approval-protected production server, ships a second version and
     rolls back (`tests/deploy/git-deploy.sh`) — the Phase 4 acceptance criteria.
 
+- Release pipeline (E01-007, #62, ADR-0035): pushing a tag `v<version>` publishes multi-arch
+  (amd64, arm64) server and web images to GHCR (`ghcr.io/iwanhe/rustapex-server`,
+  `rustapex-web`), CLI binaries for Linux (x86_64, aarch64), macOS (x86_64, aarch64) and Windows
+  (x86_64), the Helm chart, and a GitHub release whose notes are the version's CHANGELOG section.
+  The tag must match `Cargo.toml`, the chart and a CHANGELOG section, or nothing is built. Pull
+  requests that touch the release machinery run the same builds as a dry run. See
+  `docs/RELEASING.md`.
+- SBOM and signatures (E01-008, #63, ADR-0035): CycloneDX 1.6 SBOMs for the Rust crates and the
+  web app's npm dependencies on every release; images and `SHA256SUMS` signed keylessly with
+  cosign (Sigstore), GitHub build provenance attestations for images and files.
+- Helm chart (E01-011, #72, ADR-0035): `deploy/helm/rustapex` with probes, secrets from existing
+  Secrets, a pre-install/pre-upgrade migration Job, optional web app and Ingress, `environment`
+  and `deployApproval`, and `helm test`. CI installs it on kind, tests, signs in and upgrades it
+  (`tests/helm/install.sh`).
+
 ### Security
 
 - New permission and token scope `apps:deploy` (ADMIN only): deploying runs SQL against application
