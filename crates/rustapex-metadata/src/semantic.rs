@@ -21,6 +21,7 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     v.application();
     v.pages();
     v.workflows();
+    v.row_policies();
     v.issues
 }
 
@@ -1112,6 +1113,71 @@ impl Checker<'_> {
                 self.push(base.clone(), format!("duplicate workflow id `{}`", wf.id));
             }
             self.workflow(wf, &base, &declared);
+        }
+    }
+
+    /// Row policies (schema 1.3, E07-012, ADR-0029): every reference resolves and every
+    /// condition compares with exactly one thing.
+    fn row_policies(&mut self) {
+        let security = self.def.application.security.as_ref();
+        let attributes: HashSet<&str> = security
+            .map(|s| s.user_attributes.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let roles: HashSet<&str> = security
+            .map(|s| s.roles.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let old = matches!(self.def.schema_version.as_str(), "1.0" | "1.1" | "1.2");
+        if old && !attributes.is_empty() {
+            self.push(
+                "/application/security/user_attributes",
+                "user attributes need `schema_version: \"1.3\"`",
+            );
+        }
+        if old && !self.def.row_policies.is_empty() {
+            self.push(
+                "/row_policies",
+                "row policies need `schema_version: \"1.3\"`",
+            );
+        }
+        let mut ids = HashSet::new();
+        for policy in &self.def.row_policies {
+            let base = format!("/row_policies[{}]", policy.id);
+            if !ids.insert(policy.id.as_str()) {
+                self.push(
+                    base.clone(),
+                    format!("duplicate row policy id `{}`", policy.id),
+                );
+            }
+            if !self.def.datasources.contains_key(&policy.datasource) {
+                self.push(
+                    format!("{base}/datasource"),
+                    format!("unknown datasource `{}`", policy.datasource),
+                );
+            }
+            for role in &policy.bypass_roles {
+                if !roles.contains(role.as_str()) {
+                    self.push(
+                        format!("{base}/bypass_roles"),
+                        format!("role `{role}` is not declared in application.security.roles"),
+                    );
+                }
+            }
+            for (i, c) in policy.conditions.iter().enumerate() {
+                let path = format!("{base}/conditions/{i}");
+                match (&c.attribute, c.username) {
+                    (Some(name), None) if !attributes.contains(name.as_str()) => self.push(
+                        format!("{path}/attribute"),
+                        format!(
+                            "attribute `{name}` is not declared in application.security.user_attributes"
+                        ),
+                    ),
+                    (Some(_), None) | (None, Some(true)) => {}
+                    _ => self.push(
+                        path,
+                        "a condition needs exactly one of `attribute` and `username: true`",
+                    ),
+                }
+            }
         }
     }
 

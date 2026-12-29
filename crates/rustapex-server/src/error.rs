@@ -161,6 +161,7 @@ impl From<rustapex_data::DataError> for ApiError {
         match value {
             E::NotAllowed(_) | E::InvalidValue { .. } => Self::BadRequest(value.to_string()),
             E::NotFound => Self::NotFound(value.to_string()),
+            E::RowDenied => Self::Forbidden(value.to_string()),
             E::Conflict(_) => Self::Conflict(
                 "someone else changed this record since you opened it; reload it and apply your change again"
                     .to_owned(),

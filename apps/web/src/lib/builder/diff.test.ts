@@ -369,6 +369,29 @@ describe("diffLines", () => {
     }
   });
 
+  it("lists added, changed and removed row policies", () => {
+    const base = DEMO as unknown as Definition;
+    const policy = (role: string) => ({
+      ...base,
+      row_policies: [
+        {
+          id: "own_department",
+          datasource: "primary",
+          table: "purchase_requests",
+          bypass_roles: [role],
+          conditions: [{ column: "department", attribute: "department" }],
+        },
+      ],
+    });
+    const one = policy("APPROVER") as unknown as Definition;
+    const two = policy("FINANCE") as unknown as Definition;
+    const pick = (a: Definition, b: Definition) =>
+      diffDefinitions(a, b).map((c) => `${c.kind} ${c.object} ${c.id} ${c.fields.join(",")}`.trim());
+    expect(pick(base, one)).toEqual(["added row_policy own_department"]);
+    expect(pick(one, two)).toEqual(["changed row_policy own_department bypass_roles"]);
+    expect(pick(one, base)).toEqual(["removed row_policy own_department"]);
+  });
+
   it("groups changes into hunks with context and line numbers", () => {
     const old = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
     const next = [...old];

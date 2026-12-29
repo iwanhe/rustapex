@@ -97,3 +97,21 @@ pub async fn seeded(pool: PgPool) -> PgPool {
     seed_admin(&pool).await;
     pool
 }
+
+/// Every department of the Purchase Request demo.
+pub const DEPARTMENTS: [&str; 6] = ["FIN", "HR", "IT", "MKT", "OPS", "PRC"];
+
+/// Gives `username` the `department` values in the Purchase Request demo (row policies).
+pub async fn set_departments(pool: &PgPool, username: &str, values: &[&str]) {
+    sqlx::query(
+        "insert into user_attributes (user_id, application_id, name, value, granted_by)
+         select u.id, a.id, 'department', v, 'test'
+           from platform_users u, applications a, unnest($2::text[]) as v
+          where u.username = $1 and a.slug = 'purchase-request'",
+    )
+    .bind(username)
+    .bind(values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>())
+    .execute(pool)
+    .await
+    .unwrap();
+}

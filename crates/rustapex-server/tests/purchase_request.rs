@@ -109,6 +109,7 @@ impl Demo {
             )
             .await
             .unwrap();
+        common::set_departments(&self.pool, username, &common::DEPARTMENTS).await;
         for role in roles {
             let r = self
                 .admin(

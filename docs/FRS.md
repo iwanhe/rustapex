@@ -139,7 +139,11 @@ the platform API and Builder; application roles (APP_USER, APPROVER, … as decl
 assigned per user and enforced on pages, regions, items and buttons; personal API tokens replace the
 interim admin token, and the Builder uses sign-in instead of Basic auth. Buttons, items and their
 regions are checked again on page submit (E04-011, [ADR-0013](adr/0013-page-submit-pipeline.md)):
-changing an item the user may not change is refused and audited; row-level policies (P1) ☐.
+changing an item the user may not change is refused and audited. Row-level policies ✅ (E07-012,
+[ADR-0029](adr/0029-row-policies.md)): `row_policies` in the metadata limit a table's rows by user
+attributes (e.g. `department`, set by an administrator) or user name, for reading and writing, in
+reports, forms, lists of values, SQL sources and workflow actions; roles may bypass a policy, and a
+user without a value sees no rows.
 
 ## 9. Workflow (FR-WF)
 

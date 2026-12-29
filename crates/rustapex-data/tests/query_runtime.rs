@@ -78,7 +78,7 @@ async fn report(
     pk: Option<&str>,
 ) -> (ReportAccess, rustapex_data::RenderedQuery, Vec<String>) {
     let query = sql(statement);
-    let rendered = render_query(Dialect::Postgres, &page(), &query).unwrap();
+    let rendered = render_query(Dialect::Postgres, &page(), &query, &[]).unwrap();
     let described = db.describe_query(&rendered.sql).await.unwrap();
     let source: QuerySource = serde_json::from_value(json!({
         "datasource": "primary",
@@ -285,7 +285,7 @@ async fn query_reports_refuse_ambiguous_or_unnamed_columns(pool: PgPool) {
         "select r.id, d.code as id from requests r join departments d on d.code = r.department",
         "select id, amount * 2 from requests",
     ] {
-        let rendered = render_query(Dialect::Postgres, &page(), &sql(statement)).unwrap();
+        let rendered = render_query(Dialect::Postgres, &page(), &sql(statement), &[]).unwrap();
         let described = db.describe_query(&rendered.sql).await.unwrap();
         let source: QuerySource = serde_json::from_value(json!({
             "datasource": "primary", "query": sql(statement)
@@ -314,15 +314,14 @@ async fn query_lists_use_the_first_column_as_label_and_bind_parent_values(pool: 
     let untyped = render_query(
         Dialect::Postgres,
         &page(),
-        &sql("select id from requests where (:P10_DEPARTMENT is null or department = :P10_DEPARTMENT)"),
-    )
+        &sql("select id from requests where (:P10_DEPARTMENT is null or department = :P10_DEPARTMENT)"), &[])
     .unwrap();
     assert!(db.describe_query(&untyped.sql).await.is_err());
     let query = sql(
         "select name || ' (' || code || ')', code from cost_centers \
          where department_code = :P10_DEPARTMENT and (owner = :APP_USER or :APP_USER is null)",
     );
-    let rendered = render_query(Dialect::Postgres, &page(), &query).unwrap();
+    let rendered = render_query(Dialect::Postgres, &page(), &query, &[]).unwrap();
     let described = db.describe_query(&rendered.sql).await.unwrap();
     let lov = LovAccess::for_query(
         db.dialect(),
@@ -407,6 +406,7 @@ async fn cascading_table_lists_follow_their_parent_and_are_empty_without_one(poo
         "code",
         "name",
         &["department_code".to_owned()],
+        &[],
     )
     .unwrap();
     let scope = |dept: Json| LovScope {
@@ -459,5 +459,15 @@ async fn cascading_table_lists_follow_their_parent_and_are_empty_without_one(poo
         lov.fetch(&db, &LovScope::default(), None, 10).await,
         Err(DataError::Unsupported(_))
     ));
-    assert!(LovAccess::table(db.dialect(), &meta, "code", "name", &["nope".to_owned()]).is_err());
+    assert!(
+        LovAccess::table(
+            db.dialect(),
+            &meta,
+            "code",
+            "name",
+            &["nope".to_owned()],
+            &[]
+        )
+        .is_err()
+    );
 }

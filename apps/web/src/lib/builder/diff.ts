@@ -3,7 +3,7 @@
  *
  * `diffDefinitions` compares the canonical documents object by object: pages by id, regions,
  * validations and dynamic actions by id within their page, items and buttons by name within
- * their page, datasources by name. Each object is compared without its children, so a changed
+ * their page, datasources by name, row policies by id. Each object is compared without its children, so a changed
  * label shows on the item and not on the region and page around it. `diffLines` compares the
  * YAML exports line by line (Myers' algorithm) for the text view.
  */
@@ -12,7 +12,7 @@ import type { Definition } from "./definition";
 
 export type ChangeKind = "added" | "changed" | "removed";
 export type DiffObject =
-  "application" | "navigation" | "datasource" | "page" | "region" | "item" | "button" | "validation" | "action";
+  "application" | "navigation" | "datasource" | "page" | "region" | "item" | "button" | "validation" | "action" | "row_policy";
 
 export interface Change {
   kind: ChangeKind;
@@ -67,6 +67,14 @@ function entries(definition: Definition): Map<string, Entry> {
       id: name,
       where: "",
       value: datasource as unknown as Json,
+    });
+  }
+  for (const policy of definition.row_policies ?? []) {
+    put(`row_policy:${policy.id}`, {
+      object: "row_policy",
+      id: policy.id,
+      where: "",
+      value: policy as unknown as Json,
     });
   }
   definition.pages.forEach((page) => {

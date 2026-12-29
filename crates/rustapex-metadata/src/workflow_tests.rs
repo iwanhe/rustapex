@@ -151,12 +151,12 @@ fn workflows_need_schema_1_2_and_signed_in_users() {
 }
 
 #[test]
-fn older_documents_upgrade_to_1_2_unchanged() {
+fn older_documents_upgrade_unchanged() {
     let mut d = doc();
     d.as_object_mut().unwrap().remove("workflows");
     d["schema_version"] = json!("1.1");
     let up = upgrade(&d).unwrap();
-    assert_eq!(up.definition.schema_version, "1.2");
+    assert_eq!(up.definition.schema_version, SCHEMA_VERSION);
     assert!(up.definition.workflows.is_empty());
     assert!(
         up.document.get("workflows").is_none(),

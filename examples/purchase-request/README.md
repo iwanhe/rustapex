@@ -17,6 +17,7 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Report over a SQL query, filtered by values kept for each user (Phase 3) | page `requests_by_department` |
 | List of values from a SQL query (Phase 3) | item `department` on `requests_by_department` |
 | Approval workflow: submit, inbox, approve / reject / return, finance review above Rp 50,000,000, history, due date, delegation (Phase 3) | `workflows`, region `approval_history`, `/inbox` |
+| Row policies: a requester sees and changes only their own department's requests, in every report, form, list, query and workflow action (Phase 3) | `row_policies`, `security.user_attributes` |
 | Approval request emails, caught by the stack's Mailpit (Phase 3) | job `mail.approval_request` |
 
 ## Run it
@@ -30,9 +31,10 @@ DEMO_PASSWORD='choose-a-long-password' examples/purchase-request/setup.sh
 ```
 
 `setup.sh` creates the tables and 40 sample requests, imports and publishes the application,
-creates the users `andi`, `rina`, `fajar` and `nadia` with `DEMO_PASSWORD` (at least 12 characters,
+creates the users `andi`, `hana`, `rina`, `fajar` and `nadia` with `DEMO_PASSWORD` (at least 12 characters,
 and it must not contain a user name) and `@example.test` addresses, and assigns their roles: `nadia`
-is an AUDITOR (platform role) with no application role. It is safe
+is an AUDITOR (platform role) with no application role. `andi` belongs to the department IT and
+`hana` to HR (`rustapex app set-attribute`). It is safe
 to run again. Emails land in the stack's Mailpit: <http://127.0.0.1:8025>.
 
 Open <http://localhost:3000/apps/purchase-request>.
@@ -65,7 +67,9 @@ Open <http://localhost:3000/apps/purchase-request>.
 7. Sign in as **nadia** at <http://localhost:3000/builder/audit>: the audit trail shows the
    sign-ins, saves and approval decisions above. Filter by user, action, application or date and
    press **Export CSV**. rina cannot open it.
-8. Sign out: the old session cookie no longer works.
+8. Sign in as **hana**: the same report shows HR's requests only, and the link to one of andi's
+   requests answers *not found*. rina and fajar see every department.
+9. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).
@@ -74,7 +78,8 @@ and in the browser (`tests/e2e`).
 
 These are known limits, not configuration you can switch on:
 
-- **Row ownership.** Any `APP_USER` may edit any request; row-level policies arrive with E07-012.
+- **Separate read and write policies.** A row policy covers reading and writing alike: whoever sees
+  a request of their department may also edit it.
 - **Save vs. submit.** Both buttons would run the same pipeline; the demo has only **Save**.
 - **Cascading lists of values.** The demo has no list that depends on another item; the
   runtime supports them (`lov.parents`, see `docs/METADATA-SCHEMA.md`).

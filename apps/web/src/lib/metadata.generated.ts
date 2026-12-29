@@ -184,13 +184,13 @@ export type OrderBy = {
 export type BindName = string;
 
 /**
- * Metadata schema v1.2 (1.0 and 1.1 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.3 (1.0, 1.1 and 1.2 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -206,6 +206,10 @@ export interface RustAPEXApplicationDefinition {
    * Declarative approval workflows (schema 1.2). A workflow moves one row of a table (its subject) through approval steps to a terminal step. No code: approvers, routes and conditions are data.
    */
   workflows?: Workflow[];
+  /**
+   * Row-level access policies (schema 1.3). A policy limits which rows of a table a viewer can read, create, change, delete or submit, in every region, form, list of values, query and workflow action of the application. Enforced on the server.
+   */
+  row_policies?: RowPolicy[];
 }
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -229,6 +233,209 @@ export interface Application {
   security?: {
     authentication?: boolean;
     roles?: RoleName[];
+    /**
+     * Names of the attributes administrators give the application's users (schema 1.3), e.g. `department`. Row policies compare columns with them.
+     *
+     * @maxItems 20
+     */
+    user_attributes?:
+      | []
+      | [Identifier]
+      | [Identifier, Identifier]
+      | [Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier]
+      | [Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier, Identifier]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ]
+      | [
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier,
+          Identifier
+        ];
   };
   navigation?: {
     type?: "side_menu" | "top_menu" | "none";
@@ -531,6 +738,81 @@ export interface WorkflowSla {
      */
     users?: [Username, ...Username[]];
   };
+}
+/**
+ * Limits the rows of one table (E07-012). A row is accessible when every condition holds, or when the viewer has one of `bypass_roles`. When several policies name a table, all of them apply. A viewer without a value for an attribute sees no rows.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "row_policy".
+ */
+export interface RowPolicy {
+  id: Identifier;
+  description?: PlainText;
+  datasource: Identifier;
+  /**
+   * Database column or table name (unquoted identifier).
+   */
+  schema?: string;
+  table: ColumnName;
+  /**
+   * Application roles this policy does not limit.
+   *
+   * @minItems 1
+   */
+  bypass_roles?: [RoleName, ...RoleName[]];
+  /**
+   * @minItems 1
+   * @maxItems 10
+   */
+  conditions:
+    | [RowCondition]
+    | [RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition, RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition]
+    | [RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition, RowCondition]
+    | [
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition
+      ]
+    | [
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition,
+        RowCondition
+      ];
+}
+/**
+ * The column must equal one of the viewer's values: of a user attribute, or their user name. Exactly one of `attribute` and `username`. Values are compared as text; a null column never matches.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "row_condition".
+ */
+export interface RowCondition {
+  column: ColumnName;
+  /**
+   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   */
+  attribute?: string;
+  /**
+   * Compare with the signed-in user's name.
+   */
+  username?: true;
 }
 /**
  * Declarative table source.

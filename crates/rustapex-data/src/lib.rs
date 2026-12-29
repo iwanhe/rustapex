@@ -10,6 +10,7 @@
 //!   items (E06-012, #122, #124).
 //! - [`render_query`] / [`bind_values`] — query sources (schema 1.1) as dialect SQL with bound,
 //!   typed parameters (E03-011, ADR-0022).
+//! - [`RowRule`] — the rows a viewer may access; every plan above takes them (E07-012, ADR-0029).
 //!
 //! Safety rules (ADR-0008): identifiers come only from metadata that was verified against the
 //! catalogue and are emitted through [`rustapex_db::Dialect::quote_ident`]; every value is a
@@ -23,6 +24,7 @@ mod crud;
 mod lov;
 mod query;
 mod report;
+mod rows;
 pub mod validate;
 
 use async_trait::async_trait;
@@ -38,6 +40,7 @@ pub use query::{AppValue, ParamSource, RenderedQuery, bind_values, render_query}
 pub use report::{
     Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
 };
+pub use rows::{RowCondition, RowRule, row_accessible};
 
 /// Largest page a report may return.
 pub const MAX_PAGE_SIZE: u32 = 1000;
@@ -57,6 +60,10 @@ pub enum DataError {
     /// was written. Names the changed items.
     #[error("the record was changed by someone else since it was read ({})", .0.join(", "))]
     Conflict(Vec<String>),
+    /// The record as written would lie outside the rows the viewer may access (E07-012); the
+    /// change was rolled back.
+    #[error("the record would be outside the rows you may access; nothing was saved")]
+    RowDenied,
     /// The metadata cannot be served against this table (no primary key, unknown column …).
     #[error("{0}")]
     Unsupported(String),

@@ -25,7 +25,7 @@ component definitions and dynamic execution are not designed safely. To report a
 | Arbitrary code execution | No scripts/HTML in metadata (schema `additionalProperties: false`, allowlists); no `eval` (lint-enforced) | ✅ tested |
 | Metadata tampering | Schema validation, canonical SHA-256 per version, DB-enforced immutability after publish | ✅ |
 | Secrets leakage | Datasources reference secret names only; tokens redacted in logs/`Debug`; `.env` never committed (CI check) | ✅ |
-| Data leakage | Datasource permissions + row access | ◐ objects the viewer lacks a role for are never sent; region data endpoints check the region; row-level access later |
+| Data leakage | Object authorization, and row policies on every path to the data: reports, forms, lists, SQL sources (rewritten), workflow actions; closed by default ([ADR-0029](adr/0029-row-policies.md)) | ✅ tested (E07-006, E07-012); views and functions over a protected table need their own policy |
 | File upload attack | MIME/content validation, size limits | ☐ (request body limited to 2 MiB) |
 | SSRF | One guarded client for outbound requests: https only, optional host allowlist, non-public addresses refused as literals and after DNS (cloud metadata included), connection pinned to the checked address, no redirects, no proxies, timeouts ([ADR-0028](adr/0028-webhooks-and-outbound-http.md)) | ✅ tested (E11-003) |
 | Webhook forgery or leakage | Standard Webhooks HMAC-SHA256 signatures with a per-webhook secret shown once; payloads hold workflow facts only, never record data; registration needs `webhooks:manage` (ADMIN) and is audited without the secret | ✅ tested (E11-003) |
@@ -49,7 +49,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 |---|---|---|---|---|
 | `apps:read` | list, view, export applications; list application roles | ✓ | ✓ | ✓ |
 | `apps:write` | create, save draft, publish, roll back, archive, validate; schema discovery; generate pages from a table | ✓ | ✓ | |
-| `roles:manage` | assign and remove application roles | ✓ | | |
+| `roles:manage` | assign and remove application roles; set user attributes (row policies) | ✓ | | |
 | `webhooks:manage` | register, change, test and delete outgoing webhooks; read their deliveries | ✓ | | |
 | `audit:read` | browse and export the audit trail (Builder *Audit trail*, `GET /api/v1/audit[/export]`) | ✓ | | ✓ |
 

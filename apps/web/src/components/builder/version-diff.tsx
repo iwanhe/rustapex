@@ -73,6 +73,7 @@ const OBJECT_LABELS: Record<Change["object"], string> = {
   application: "Application",
   navigation: "Menu",
   datasource: "Datasource",
+  row_policy: "Row policy",
   page: "Page",
   region: "Region",
   item: "Item",

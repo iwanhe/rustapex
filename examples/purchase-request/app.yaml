@@ -7,14 +7,15 @@
 # page of requests by department: a report over a SQL query whose filters, a list of values from
 # a query among them, are kept per user (ADR-0022). Schema 1.2 adds the approval workflow at the
 # end of this file (E09-001, ADR-0023): department approval, then finance review above
-# Rp 50,000,000.
+# Rp 50,000,000. Schema 1.3 adds row policies (E07-012, ADR-0029): a requester sees and changes
+# only the requests of their own department; approvers and finance see all of them.
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.2"
+schema_version: "1.3"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.6.0
+  version: 1.7.0
   home_page: request_list
   settings:
     theme: default
@@ -23,6 +24,9 @@ application:
   security:
     authentication: true
     roles: [APP_USER, APPROVER, FINANCE]
+    # Set per user by an administrator: `rustapex app set-attribute purchase-request andi
+    # department IT`. A user may have several departments; without one they see no requests.
+    user_attributes: [department]
   navigation:
     type: side_menu
     items:
@@ -244,6 +248,26 @@ pages:
             - column: request_number
               direction: desc
           page_size: 10
+
+# Which rows a viewer may read and write, everywhere in the application: reports, forms, lists of
+# values, SQL queries and workflow actions (E07-012, ADR-0029).
+row_policies:
+  - id: own_department_requests
+    description: Requesters work with the requests of their own department.
+    datasource: primary
+    table: purchase_requests
+    bypass_roles: [APPROVER, FINANCE]
+    conditions:
+      - column: department
+        attribute: department
+  # The department lists offer only departments the viewer can use.
+  - id: own_departments
+    datasource: primary
+    table: departments
+    bypass_roles: [APPROVER, FINANCE]
+    conditions:
+      - column: code
+        attribute: department
 
 # Approval workflow (E09-001, ADR-0023). Submitting a request starts an instance; each step sets
 # `purchase_requests.status`. The engine that runs it arrives with E09-002…E09-004.

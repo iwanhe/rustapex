@@ -465,6 +465,23 @@ enum AppCommand {
         #[command(flatten)]
         remote: RemoteArgs,
     },
+    /// List the attributes of the application's users, which its row policies use.
+    Attributes {
+        slug: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Set an attribute of a user, replacing its values (needs the `roles:manage` permission).
+    /// Without values the attribute is removed.
+    SetAttribute {
+        slug: String,
+        username: String,
+        /// Attribute name declared by the application, e.g. department.
+        name: String,
+        values: Vec<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
 }
 
 #[tokio::main]
@@ -1281,6 +1298,63 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             println!(
                 "✔ {username} no longer has role {role} in {slug} (effective on their next request)"
             );
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::Attributes { slug, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .get_json(&format!("/api/v1/applications/{slug}/attributes"))
+                .await?;
+            let texts = |v: &Value| {
+                v.as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default()
+            };
+            let declared = texts(&body["declared"]);
+            println!(
+                "{slug} declares {}",
+                if declared.is_empty() {
+                    "no attributes"
+                } else {
+                    &declared
+                }
+            );
+            for a in body["attributes"].as_array().into_iter().flatten() {
+                println!(
+                    "{:<24} {:<24} {}",
+                    a["username"].as_str().unwrap_or("?"),
+                    a["name"].as_str().unwrap_or("?"),
+                    texts(&a["values"])
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AppCommand::SetAttribute {
+            slug,
+            username,
+            name,
+            values,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let path = format!("/api/v1/applications/{slug}/attributes/{name}/users/{username}");
+            if values.is_empty() {
+                client.delete(&path).await?;
+                println!("✔ {username} has no {name} in {slug} (effective on their next request)");
+            } else {
+                client
+                    .put_json(&path, &serde_json::json!({ "values": values }))
+                    .await?;
+                println!(
+                    "✔ {username} has {name} = {} in {slug} (effective on their next request)",
+                    values.join(", ")
+                );
+            }
             Ok(ExitCode::SUCCESS)
         }
     }

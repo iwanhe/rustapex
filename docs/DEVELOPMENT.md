@@ -49,6 +49,9 @@ cargo run -q -p rustapex-cli -- token revoke <token-id>
 cargo run -q -p rustapex-cli -- app roles purchase-request
 cargo run -q -p rustapex-cli -- app assign purchase-request APPROVER budi
 cargo run -q -p rustapex-cli -- app unassign purchase-request APPROVER budi
+# User attributes, which row policies compare with (same permission; no value removes it)
+cargo run -q -p rustapex-cli -- app set-attribute purchase-request budi department IT OPS
+cargo run -q -p rustapex-cli -- app attributes purchase-request
 ```
 
 Passwords are only read from stdin (never as arguments, which end up in shell history and process

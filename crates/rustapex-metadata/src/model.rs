@@ -19,6 +19,39 @@ pub struct ApplicationDefinition {
     /// Approval workflows (schema 1.2, E09-001).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<Workflow>,
+    /// Row-level access policies (schema 1.3, E07-012).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_policies: Vec<RowPolicy>,
+}
+
+/// Limits which rows of one table a viewer can read or write (E07-012, ADR-0029).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowPolicy {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub datasource: String,
+    /// Omitted: every table of this name, whatever its schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub table: String,
+    /// Roles this policy does not limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bypass_roles: Vec<String>,
+    /// All must hold.
+    pub conditions: Vec<RowCondition>,
+}
+
+/// `column` equals one of the viewer's values; exactly one of `attribute` and `username`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowCondition {
+    pub column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<bool>,
 }
 
 impl ApplicationDefinition {
@@ -85,6 +118,9 @@ pub struct Security {
     pub authentication: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    /// Attributes administrators give the application's users (schema 1.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_attributes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
