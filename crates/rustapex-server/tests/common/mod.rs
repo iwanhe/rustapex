@@ -19,7 +19,13 @@ pub async fn seed_admin(pool: &PgPool) -> Uuid {
         &["ADMIN"],
         Some((
             TOKEN,
-            &["apps:read", "apps:write", "roles:manage", "webhooks:manage"],
+            &[
+                "apps:read",
+                "apps:write",
+                "roles:manage",
+                "webhooks:manage",
+                "audit:read",
+            ],
         )),
     )
     .await

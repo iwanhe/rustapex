@@ -3,6 +3,7 @@ import "server-only";
 import { cookies, headers } from "next/headers";
 
 import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-shared";
+import type { AuditPage } from "./audit";
 import type { Definition, MetadataIssue } from "./builder/definition";
 import type { Page } from "./metadata.generated";
 import type {
@@ -134,6 +135,24 @@ async function request<T>(path: string, init: RequestInit2 = {}): Promise<T> {
 const enc = encodeURIComponent;
 
 // --- platform API (builder): needs a platform role ------------------------------------
+
+/** One page of the audit trail (`audit:read`); `query` comes from `auditQuery`. */
+export async function listAudit(query: string): Promise<AuditPage> {
+  return request<AuditPage>(`/api/v1/audit${query ? `?${query}` : ""}`, { session: true });
+}
+
+/**
+ * The audit trail as CSV (`audit:read`), at most 10,000 rows. Returns the server's response
+ * so the route can stream it with its headers; failures throw like any other call.
+ */
+export async function exportAudit(query: string): Promise<Response> {
+  const res = await send(`/api/v1/audit/export${query ? `?${query}` : ""}`, {
+    session: true,
+    extraHeaders: { accept: "text/csv" },
+  });
+  if (!res.ok) throw await failure(res);
+  return res;
+}
 
 export async function listApplications(): Promise<ApplicationSummary[]> {
   const body = await request<{ applications: ApplicationSummary[] }>("/api/v1/applications", { session: true });

@@ -61,6 +61,7 @@ pub fn router(state: AppState) -> Router {
             routes::applications::validate_router(state.clone()),
         )
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
+        .nest("/api/v1/audit", routes::audit::router(state.clone()))
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/auth", routes::auth::router())
         .fallback(routes::not_found)

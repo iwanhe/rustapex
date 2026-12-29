@@ -196,7 +196,12 @@ ID, old values, new values, IP address, correlation ID. **Status:** metadata mod
 publish, rollback and archive audited with actor, IP and request ID in an append-only table ✅;
 workflow submit, approve, reject, return and cancel audited with actor, comment and record key ✅
 (E09-004); every background job transition in `job_events` and dead jobs in `audit_logs` ✅
-(E11-004).
+(E11-004). Audit viewer ✅ (E07-013): the Builder's **Audit trail** page and
+`GET /api/v1/audit` list the trail newest first for `audit:read` (ADMIN, AUDITOR), filtered by
+application, user, action, object type and date (UTC days), 50 per page with a cursor; old and
+new values are shown as text. **Export CSV** (`GET /api/v1/audit/export`) returns the filtered
+rows, at most 10,000, with formula-like cells neutralised, and is audited as `audit_exported`.
+DEVELOPER and application users get `403`.
 
 ## Non-functional requirements
 

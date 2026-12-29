@@ -40,7 +40,7 @@ cargo run -q -p rustapex-cli -- user sign-out budi         # forced sign-out
 cargo run -q -p rustapex-cli -- user grant budi DEVELOPER   # platform roles: ADMIN, DEVELOPER, AUDITOR
 cargo run -q -p rustapex-cli -- user revoke budi DEVELOPER
 
-# Personal API tokens (secret printed once; scopes apps:read, apps:write, roles:manage, webhooks:manage)
+# Personal API tokens (secret printed once; scopes apps:read, apps:write, roles:manage, webhooks:manage, audit:read)
 cargo run -q -p rustapex-cli -- token create budi --name laptop --scope apps:read --scope apps:write
 cargo run -q -p rustapex-cli -- token list budi
 cargo run -q -p rustapex-cli -- token revoke <token-id>

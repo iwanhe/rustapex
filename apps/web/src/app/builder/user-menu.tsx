@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { connection } from "next/server";
 
 import { signOut } from "@/app/login/actions";
@@ -19,5 +20,17 @@ export async function UserMenu() {
         Sign out
       </button>
     </form>
+  );
+}
+
+/** The audit trail link, for the roles that may read it (ADMIN, AUDITOR); the server decides. */
+export async function AuditLink() {
+  await connection();
+  const session = await getSession().catch(() => null);
+  if (!session?.platform_roles.some((r) => r === "ADMIN" || r === "AUDITOR")) return null;
+  return (
+    <Link href="/builder/audit" className="text-sm text-slate-600 hover:text-slate-900 hover:underline">
+      Audit trail
+    </Link>
   );
 }
