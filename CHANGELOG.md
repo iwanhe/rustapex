@@ -263,8 +263,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Metadata schema 1.2 is the latest version: `upgrade` produces 1.2 (only `schema_version`
-  changes) and new applications from the Builder start at 1.2. 1.0 and 1.1 documents stay valid.
+- Metadata schema 1.4 is the latest version: `upgrade` produces 1.4 (only `schema_version`
+  changes) and new applications from the Builder start at 1.4. 1.0 to 1.3 documents stay valid.
 - **Breaking (publish):** dynamic actions the runtime cannot run are refused: steps not allowed for
   their event, wrong targets, missing `alert` messages or `submit` buttons, `refresh` on
   `change`/`load`, and `execute_query` (#49; it stays refused, ADR-0022).
