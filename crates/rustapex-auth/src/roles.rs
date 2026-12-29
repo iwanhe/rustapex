@@ -104,10 +104,14 @@ pub enum Permission {
     /// the application's datasources, then import and publish the metadata (E10-006, ADR-0033).
     #[serde(rename = "apps:deploy")]
     AppsDeploy,
+    /// Approve or reject a deployment or rollback another user requested, where the server
+    /// requires approval (E10-007, ADR-0034). Nobody approves their own request.
+    #[serde(rename = "deployments:approve")]
+    DeploymentsApprove,
 }
 
 impl Permission {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
@@ -115,6 +119,7 @@ impl Permission {
         Self::AuditRead,
         Self::DataApi,
         Self::AppsDeploy,
+        Self::DeploymentsApprove,
     ];
 
     /// Permissions every user holds, whatever their platform roles.
@@ -130,6 +135,7 @@ impl Permission {
             Self::AuditRead => "audit:read",
             Self::DataApi => "data:api",
             Self::AppsDeploy => "apps:deploy",
+            Self::DeploymentsApprove => "deployments:approve",
         }
     }
 }

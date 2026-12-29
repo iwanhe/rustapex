@@ -1,0 +1,159 @@
+# Reusable workflow for RustAPEX application repositories (E10-009, ADR-0034).
+#
+# Every run validates the metadata, checks it is at the latest schema version and builds the
+# deployment package (artifact `rustapex-package`). With `deploy: true` it then deploys that
+# package to `url`, or, with `promote-from-url`, deploys to `url` the package that is live on
+# that other server (e.g. QA → production), exactly as it was deployed there.
+#
+# Each RustAPEX environment has its own server. Where that server requires approval
+# (RUSTAPEX_DEPLOY_APPROVAL=required) the deployment waits until another user runs
+# `rustapex app approve <id>`; `environment` additionally applies the GitHub Environment's
+# protection rules (required reviewers, branches) before the job starts.
+#
+#   jobs:
+#     build:
+#       uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+#     qa:
+#       needs: build
+#       if: github.ref == 'refs/heads/main'
+#       uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+#       with: { deploy: true, environment: qa, url: "${{ vars.RUSTAPEX_QA_URL }}" }
+#       secrets: { token: "${{ secrets.RUSTAPEX_QA_TOKEN }}" }
+#
+# Tokens: `rustapex token create <user> --scope apps:read --scope apps:write --scope apps:deploy`
+# on each server; `from-token` needs only `apps:read`.
+
+name: RustAPEX application
+
+on:
+  workflow_call:
+    inputs:
+      project-directory:
+        description: Directory with the metadata file, migrations/ and seed/
+        type: string
+        default: "."
+      metadata-file:
+        description: Metadata file inside the project directory
+        type: string
+        default: app.yaml
+      deploy:
+        description: Deploy after packaging
+        type: boolean
+        default: false
+      url:
+        description: RustAPEX server to deploy to (needed with deploy)
+        type: string
+        default: ""
+      environment:
+        description: GitHub Environment of the deploy job (empty for none)
+        type: string
+        default: ""
+      promote-from-url:
+        description: Deploy the package live on this server instead of the one built here
+        type: string
+        default: ""
+      rustapex-ref:
+        description: Git revision of RustAPEX to install the CLI from (a tag such as v0.5.0)
+        type: string
+        default: main
+    secrets:
+      token:
+        description: API token on `url` with apps:deploy
+        required: false
+      from-token:
+        description: API token on `promote-from-url` with apps:read
+        required: false
+    outputs:
+      application:
+        description: Application slug
+        value: ${{ jobs.package.outputs.application }}
+      digest:
+        description: Digest of the package built in this run
+        value: ${{ jobs.package.outputs.digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Validate and package
+    runs-on: ubuntu-latest
+    outputs:
+      application: ${{ steps.package.outputs.application }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rustapex
+          key: rustapex-cli-${{ runner.os }}-${{ inputs.rustapex-ref }}
+      - name: Install the rustapex CLI
+        env:
+          REF: ${{ inputs.rustapex-ref }}
+        run: command -v rustapex || cargo install --locked --git https://github.com/iwanhe/rustapex --rev "$REF" rustapex-cli
+      - name: Validate metadata
+        working-directory: ${{ inputs.project-directory }}
+        env:
+          FILE: ${{ inputs.metadata-file }}
+        run: |
+          rustapex app validate "$FILE"
+          rustapex app migrate --check "$FILE"
+      - name: Build the deployment package
+        id: package
+        env:
+          DIR: ${{ inputs.project-directory }}
+          FILE: ${{ inputs.metadata-file }}
+        run: |
+          rustapex app package "$DIR" --file "$FILE" --output "$RUNNER_TEMP/package/package.rpx.json"
+          echo "application=$(jq -r .application.slug "$RUNNER_TEMP/package/package.rpx.json")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(jq -r .digest "$RUNNER_TEMP/package/package.rpx.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustapex-package
+          path: ${{ runner.temp }}/package/package.rpx.json
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy
+    if: inputs.deploy
+    needs: package
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: rustapex-deploy-${{ inputs.url }}-${{ needs.package.outputs.application }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rustapex
+          key: rustapex-cli-${{ runner.os }}-${{ inputs.rustapex-ref }}
+      - name: Install the rustapex CLI
+        env:
+          REF: ${{ inputs.rustapex-ref }}
+        run: command -v rustapex || cargo install --locked --git https://github.com/iwanhe/rustapex --rev "$REF" rustapex-cli
+      - uses: actions/download-artifact@v7
+        if: inputs.promote-from-url == ''
+        with:
+          name: rustapex-package
+          path: ${{ runner.temp }}/package
+      - name: Deploy the package built in this run
+        if: inputs.promote-from-url == ''
+        env:
+          RUSTAPEX_URL: ${{ inputs.url }}
+          RUSTAPEX_TOKEN: ${{ secrets.token }}
+        run: |
+          test -n "$RUSTAPEX_URL" || { echo "::error::set the url input"; exit 1; }
+          rustapex app environment
+          rustapex app deploy "$RUNNER_TEMP/package/package.rpx.json"
+      - name: Promote the package live on the source server
+        if: inputs.promote-from-url != ''
+        env:
+          RUSTAPEX_URL: ${{ inputs.url }}
+          RUSTAPEX_TOKEN: ${{ secrets.token }}
+          RUSTAPEX_FROM_URL: ${{ inputs.promote-from-url }}
+          RUSTAPEX_FROM_TOKEN: ${{ secrets.from-token }}
+          APPLICATION: ${{ needs.package.outputs.application }}
+        run: |
+          test -n "$RUSTAPEX_URL" || { echo "::error::set the url input"; exit 1; }
+          rustapex app environment
+          rustapex app promote "$APPLICATION"

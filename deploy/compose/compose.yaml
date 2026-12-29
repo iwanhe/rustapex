@@ -59,6 +59,10 @@ services:
       # Webhooks (E11-003) reach public HTTPS hosts only; see docs/DEPLOYMENT.md.
       RUSTAPEX_OUTBOUND_ALLOWED_HOSTS: ${RUSTAPEX_OUTBOUND_ALLOWED_HOSTS:-}
       RUSTAPEX_OUTBOUND_PRIVATE_HOSTS: ${RUSTAPEX_OUTBOUND_PRIVATE_HOSTS:-}
+      # Which environment this stack is; `required` makes deployments wait for approval and
+      # refuses direct metadata changes (production). See docs/DEPLOYMENT.md.
+      RUSTAPEX_ENVIRONMENT: ${RUSTAPEX_ENVIRONMENT:-development}
+      RUSTAPEX_DEPLOY_APPROVAL: ${RUSTAPEX_DEPLOY_APPROVAL:-none}
     ports:
       - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
     depends_on:

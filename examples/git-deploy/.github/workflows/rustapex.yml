@@ -1,0 +1,51 @@
+# Deploys this project from Git (E10-009): every push and pull request is validated and
+# packaged; main is deployed to QA; production gets, on request, exactly the package that is
+# live in QA. The production server requires approval (RUSTAPEX_DEPLOY_APPROVAL=required), so
+# the promotion waits until another user runs `rustapex app approve <id>`.
+#
+# Repository settings: variables RUSTAPEX_QA_URL and RUSTAPEX_PROD_URL; secrets
+# RUSTAPEX_QA_TOKEN (apps:read, apps:write, apps:deploy on QA) and RUSTAPEX_PROD_TOKEN (the
+# same scopes on production); GitHub Environments `qa` and `production` (add required
+# reviewers to `production` for a second gate before the job starts).
+
+name: RustAPEX
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: Promote the package live in QA to production
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+
+  qa:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+    with:
+      deploy: true
+      environment: qa
+      url: ${{ vars.RUSTAPEX_QA_URL }}
+    secrets:
+      token: ${{ secrets.RUSTAPEX_QA_TOKEN }}
+
+  production:
+    if: github.event_name == 'workflow_dispatch' && inputs.promote
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+    with:
+      deploy: true
+      environment: production
+      url: ${{ vars.RUSTAPEX_PROD_URL }}
+      promote-from-url: ${{ vars.RUSTAPEX_QA_URL }}
+    secrets:
+      token: ${{ secrets.RUSTAPEX_PROD_TOKEN }}
+      from-token: ${{ secrets.RUSTAPEX_QA_TOKEN }}

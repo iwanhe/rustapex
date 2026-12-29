@@ -46,6 +46,20 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store;
 
+/// In an environment that needs approved deployments (E10-007), metadata changes only through
+/// them: creating, saving, generating, publishing and archiving are refused there.
+fn unprotected(state: &AppState) -> ApiResult<()> {
+    let env = state.environment_config();
+    if env.deploy_approval {
+        return Err(ApiError::ProtectedEnvironment(format!(
+            "`{}` takes application changes only through approved deployments \
+             (`rustapex app deploy`, then `rustapex app approve`)",
+            env.name
+        )));
+    }
+    Ok(())
+}
+
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
@@ -108,6 +122,7 @@ async fn create(
     headers: HeaderMap,
     body: String,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    unprotected(&state)?;
     let v = parse_body(&headers, &body)?;
     let ws = store::default_workspace(state.pool()).await?;
     let version = store::create_application(state.pool(), ws, &v, &ctx).await?;
@@ -125,6 +140,7 @@ async fn save_draft(
     headers: HeaderMap,
     body: String,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    unprotected(&state)?;
     let v = parse_body(&headers, &body)?;
     let expected = if_match(&headers)?;
     let ws = store::default_workspace(state.pool()).await?;
@@ -188,6 +204,7 @@ async fn generate(
     headers: HeaderMap,
     Json(body): Json<GenerateRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    unprotected(&state)?;
     use rustapex_metadata::generate::{CrudRequest, crud_pages};
     let expected = if_match(&headers)?;
     let identifier = |v: &str| {
@@ -322,6 +339,7 @@ async fn publish(
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
+    unprotected(&state)?;
     let expected = if_match(&headers)?;
     let ws = store::default_workspace(state.pool()).await?;
     let app = store::get_application(state.pool(), ws, &slug).await?;
@@ -355,10 +373,24 @@ struct RollbackRequest {
 
 async fn rollback(
     State(state): State<AppState>,
+    Caller(caller): Caller,
     Audit(ctx): Audit,
     Path(slug): Path<String>,
     Json(req): Json<RollbackRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if state.environment_config().deploy_approval {
+        // A rollback is a deployment here: it waits for another user's approval (202).
+        caller.require(Permission::AppsDeploy)?;
+        let request = crate::deploy::Request::Rollback {
+            slug: &slug,
+            revision: req.revision,
+        };
+        let d = crate::deploy::request(&state, request, &caller, &ctx).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({ "slug": slug, "deployment": d })),
+        ));
+    }
     let ws = store::default_workspace(state.pool()).await?;
     let app = store::get_application(state.pool(), ws, &slug).await?;
     // The target was valid when it was published, but the database may have changed since.
@@ -368,7 +400,10 @@ async fn rollback(
     let version = store::rollback(state.pool(), ws, &slug, req.revision, &ctx).await?;
     state.metadata_cache().invalidate(ws, &slug);
     tracing::info!(%slug, revision = version.revision, "application rolled back");
-    Ok(Json(json!({ "slug": slug, "version": version })))
+    Ok((
+        StatusCode::OK,
+        Json(json!({ "slug": slug, "version": version })),
+    ))
 }
 
 async fn archive(
@@ -376,6 +411,7 @@ async fn archive(
     Audit(ctx): Audit,
     Path(slug): Path<String>,
 ) -> ApiResult<StatusCode> {
+    unprotected(&state)?;
     let ws = store::default_workspace(state.pool()).await?;
     store::archive(state.pool(), ws, &slug, &ctx).await?;
     state.metadata_cache().invalidate(ws, &slug);

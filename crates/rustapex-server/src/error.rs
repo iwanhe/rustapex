@@ -40,6 +40,9 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("too many requests; try again in {retry_after} seconds")]
     TooManyRequests { retry_after: u64 },
+    /// The environment takes metadata changes only through approved deployments (409).
+    #[error("{0}")]
+    ProtectedEnvironment(String),
     /// A deployment package is malformed or was changed after it was built (422).
     #[error("{0}")]
     InvalidPackage(String),
@@ -87,6 +90,7 @@ impl ApiError {
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
             Self::ValidationFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),
+            Self::ProtectedEnvironment(_) => (StatusCode::CONFLICT, "protected_environment"),
             Self::InvalidPackage(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_package"),
             Self::DeploymentFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "deployment_failed"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),

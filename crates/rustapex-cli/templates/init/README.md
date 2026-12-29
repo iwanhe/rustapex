@@ -33,6 +33,15 @@ live again.
 
 ## CI
 
-`.github/workflows/rustapex.yml` validates `app.yaml` on every push and pull request. Its manual
-`deploy` job imports and publishes to the server in the `RUSTAPEX_URL` variable with the
-`RUSTAPEX_TOKEN` secret (a personal API token with `apps:read` and `apps:write`).
+Tables behind the application go in `migrations/` (see its README), reference rows in `seed/`.
+`rustapex app package .` bundles them with `app.yaml` into `dist/{{slug}}-<version>.rpx.json`.
+
+## CI and environments
+
+`.github/workflows/rustapex.yml` calls RustAPEX's reusable workflow: every push and pull request
+validates and packages the application; a push to `main` deploys it to QA; running the workflow
+by hand with *promote* deploys the package live in QA to production. Set the variables
+`RUSTAPEX_QA_URL` and `RUSTAPEX_PROD_URL` and the secrets `RUSTAPEX_QA_TOKEN` and
+`RUSTAPEX_PROD_TOKEN` (personal API tokens with `apps:read`, `apps:write` and `apps:deploy`).
+A production server started with `RUSTAPEX_DEPLOY_APPROVAL=required` holds the deployment until
+another user runs `rustapex app approve <id>`.

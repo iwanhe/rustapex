@@ -38,5 +38,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0031](0031-generated-rest-api.md) | Generated REST API from declared resources, with the runtime's authorization | Accepted |
 | [0032](0032-custom-rest-endpoints.md) | Custom REST endpoints are versioned queries with bound parameters | Accepted |
 | [0033](0033-deployment-packages.md) | Deployment packages with forward-only data-model migrations | Accepted |
+| [0034](0034-environments-and-approved-deployments.md) | One server per environment, promotion of the same package, approval on the server | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

@@ -15,6 +15,7 @@ mod config;
 mod data_audit;
 mod datasources;
 mod deploy;
+pub mod environment;
 mod error;
 pub mod jobs;
 mod metadata_cache;
@@ -42,6 +43,7 @@ use tower_http::trace::TraceLayer;
 pub use config::{BootstrapAdmin, LogFormat, ServerConfig};
 pub use data_audit::PlatformAuditSink;
 pub use datasources::{EnvSecrets, SecretResolver, StaticSecrets};
+pub use environment::EnvironmentConfig;
 pub use metadata_cache::{CacheStats, MetadataCache};
 pub use state::{AppState, AppStateBuilder};
 
@@ -65,6 +67,10 @@ pub fn router(state: AppState) -> Router {
         .nest(
             "/api/v1/deployments",
             routes::deployments::router(state.clone()),
+        )
+        .nest(
+            "/api/v1/environment",
+            routes::deployments::environment_router(state.clone()),
         )
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
         .nest("/api/v1/audit", routes::audit::router(state.clone()))
@@ -156,7 +162,13 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .security(config.security.clone())
         .metadata_cache_ttl(config.metadata_cache_ttl)
         .outbound(config.outbound.clone())
+        .environment(config.environment.clone())
         .build();
+    tracing::info!(
+        environment = %config.environment.name,
+        deploy_approval = config.environment.deploy_approval,
+        "environment"
+    );
     tracing::info!(
         allowed_hosts = ?config.outbound.allowed_hosts(),
         private_hosts = ?config.outbound.private_hosts(),

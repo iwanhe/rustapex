@@ -41,6 +41,8 @@ pub struct ServerConfig {
     /// Where outbound requests such as webhooks may go (E11-003): allowlist, private hosts,
     /// timeout.
     pub outbound: rustapex_outbound::OutboundPolicy,
+    /// The environment this server serves and whether deployments need approval (E10-007).
+    pub environment: crate::environment::EnvironmentConfig,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

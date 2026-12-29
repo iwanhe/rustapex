@@ -82,6 +82,9 @@ rustapex app migrate <files…> [--write|--check]  upgrade metadata to the lates
 rustapex app package [dir] [-o file]        build <slug>-<version>.rpx.json (metadata + SQL scripts)
 rustapex app deploy <package>               run pending migrations and seed scripts, then publish
 rustapex app deployments [slug]             list deployments, newest first
+rustapex app promote <slug> --from <url>    deploy here the package live on another server
+rustapex app approve|reject <id>            decide a pending deployment (approval environments)
+rustapex app environment                    the server's environment and approval policy
 rustapex app generate <slug> --table t      add report and form pages for a table to the draft
 rustapex app list                           list applications
 rustapex app roles|assign|unassign <slug> …  application roles and assignments
