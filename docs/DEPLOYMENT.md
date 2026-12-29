@@ -43,6 +43,9 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_SMTP_USERNAME` / `RUSTAPEX_SMTP_PASSWORD` | — | SMTP credentials; refused over an unencrypted connection and inside the URL. Never logged. |
 | `RUSTAPEX_MAIL_FROM` | — | Sender, `Name <address>`; required with `RUSTAPEX_SMTP_URL`. |
 | `RUSTAPEX_PUBLIC_URL` | — | The web app's public address, for the inbox link in emails (`https://apps.example.com`). |
+| `RUSTAPEX_OUTBOUND_ALLOWED_HOSTS` | empty | Hosts outbound requests such as webhooks may reach: comma-separated names, `*.example.com` patterns or IP addresses. Empty: any public HTTPS host ([ADR-0028](adr/0028-webhooks-and-outbound-http.md)). |
+| `RUSTAPEX_OUTBOUND_PRIVATE_HOSTS` | empty | Hosts that may resolve to private, loopback or link-local addresses and may use plain `http`. For development and tests only; leave empty in production. |
+| `RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS` | `10` | Seconds before an outbound request is abandoned (1–60). |
 | `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
@@ -68,6 +71,29 @@ RUSTAPEX_PUBLIC_URL=https://apps.your-domain.com
 - Users receive email only when their platform account has an address
   (`rustapex user create … --email`).
 - Every message is recorded in `notification_deliveries`, sent or skipped with the reason.
+
+### Webhooks
+
+Webhooks send workflow events to other systems (ADR-0028). An ADMIN registers them per
+application with the API or the CLI (a token with the `webhooks:manage` scope):
+
+```bash
+rustapex webhook create purchase-request --url https://erp.your-domain.com/rustapex \
+   --event workflow.approved --event workflow.rejected   # prints the signing secret once
+rustapex webhook ping purchase-request <id>              # test the endpoint
+rustapex webhook deliveries purchase-request <id>        # status, attempts, last error
+```
+
+- Each request is a JSON `POST` with the headers `webhook-id`, `webhook-timestamp` and
+  `webhook-signature` ([Standard Webhooks](https://www.standardwebhooks.com/)). Verify the
+  signature with the secret and reject old timestamps and repeated ids.
+- A response other than 2xx, a timeout or a connection error is retried with backoff, 8 attempts
+  in about 20 minutes. `rustapex webhook disable` stops deliveries; `rotate-secret` replaces the
+  secret at once.
+- Only public HTTPS hosts are reached. To restrict them further, set
+  `RUSTAPEX_OUTBOUND_ALLOWED_HOSTS` (for example `erp.your-domain.com,*.partner.example`).
+- A receiver on your internal network needs its host name in `RUSTAPEX_OUTBOUND_PRIVATE_HOSTS`.
+  This weakens the SSRF protection for that host; prefer exposing the receiver over HTTPS.
 
 ### Application datasources
 

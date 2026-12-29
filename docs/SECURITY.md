@@ -27,7 +27,8 @@ component definitions and dynamic execution are not designed safely. To report a
 | Secrets leakage | Datasources reference secret names only; tokens redacted in logs/`Debug`; `.env` never committed (CI check) | ✅ |
 | Data leakage | Datasource permissions + row access | ◐ objects the viewer lacks a role for are never sent; region data endpoints check the region; row-level access later |
 | File upload attack | MIME/content validation, size limits | ☐ (request body limited to 2 MiB) |
-| SSRF | URL allowlisting, network restrictions | ☐ with REST adapters |
+| SSRF | One guarded client for outbound requests: https only, optional host allowlist, non-public addresses refused as literals and after DNS (cloud metadata included), connection pinned to the checked address, no redirects, no proxies, timeouts ([ADR-0028](adr/0028-webhooks-and-outbound-http.md)) | ✅ tested (E11-003) |
+| Webhook forgery or leakage | Standard Webhooks HMAC-SHA256 signatures with a per-webhook secret shown once; payloads hold workflow facts only, never record data; registration needs `webhooks:manage` (ADMIN) and is audited without the secret | ✅ tested (E11-003) |
 | Audit manipulation | Append-only audit table (update/delete/truncate blocked by trigger) | ✅ tested |
 | Unnoticed attacks | Security events audited with IP, user agent and correlation id: `login`, `login_failed` (reason), `logout`, `access_denied` (every 401/403 under `/api/`, with the user), `session_revoked`; role and token changes; never passwords, tokens or CSRF values | ✅ tested (E07-011) |
 | Unaudited data change | Application data changes audited before commit; audit failure rolls the change back (ADR-0010) | ✅ tested |
@@ -48,6 +49,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | `apps:read` | list, view, export applications; list application roles | ✓ | ✓ | ✓ |
 | `apps:write` | create, save draft, publish, roll back, archive, validate; schema discovery; generate pages from a table | ✓ | ✓ | |
 | `roles:manage` | assign and remove application roles | ✓ | | |
+| `webhooks:manage` | register, change, test and delete outgoing webhooks; read their deliveries | ✓ | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
 the last active ADMIN cannot lose the role. On start, the bootstrap user becomes ADMIN when no
@@ -71,7 +73,7 @@ API and the Builder.
 ### Personal API tokens (CLI and CI, E07-010)
 
 - `Authorization: Bearer rpx_…` (64 hex characters after the prefix, 256 bits). Only SHA-256 is
-  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`; default
+  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`, `webhooks:manage`; default
   expiry 90 days, maximum 365; revocable; `last_used_at` recorded.
 - Effective permissions = token scopes ∩ the owner's current platform-role permissions. Disabled
   owners, revoked and expired tokens → `401`. A bad bearer token never falls back to the cookie.

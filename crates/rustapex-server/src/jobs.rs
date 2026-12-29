@@ -6,6 +6,8 @@
 //! - `jobs.prune`: deletes succeeded jobs older than `RUSTAPEX_JOBS_RETENTION_DAYS`, daily.
 //! - `mail.approval_request` (E11-005): emails the approvers of a new or escalated task;
 //!   enqueued by the workflow engine.
+//! - `webhook.event` and `webhook.deliver` (E11-003): fan a workflow event out to the
+//!   subscribed webhooks and send each signed delivery.
 
 use async_trait::async_trait;
 use rustapex_jobs::{Job, JobHandler, JobQueue, Schedule, Worker};
@@ -17,6 +19,7 @@ use time::OffsetDateTime;
 
 use crate::AppState;
 use crate::notifications::ApprovalMail;
+use crate::webhooks::{WebhookDeliver, WebhookEvent};
 
 /// Escalates overdue workflow tasks.
 pub const ESCALATE_OVERDUE: &str = "workflow.escalate_overdue";
@@ -114,6 +117,17 @@ pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
                 state: state.clone(),
                 mailer: options.mailer.clone(),
                 public_url: options.public_url.clone(),
+            }),
+        )
+        .handle(
+            rustapex_webhooks::EVENT_JOB,
+            Arc::new(WebhookEvent(state.webhooks().clone())),
+        )
+        .handle(
+            rustapex_webhooks::DELIVER_JOB,
+            Arc::new(WebhookDeliver {
+                store: state.webhooks().clone(),
+                client: state.outbound().clone(),
             }),
         )
         .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)));

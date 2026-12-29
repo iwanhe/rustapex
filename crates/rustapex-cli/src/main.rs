@@ -41,7 +41,7 @@ enum Command {
         name: Option<String>,
     },
     /// Run the HTTP server (platform API, runtime API, probes).
-    Server(ServerArgs),
+    Server(Box<ServerArgs>),
     /// Platform database operations.
     #[command(subcommand)]
     Db(DbCommand),
@@ -54,6 +54,9 @@ enum Command {
     /// Personal API tokens for the CLI and CI (direct database access).
     #[command(subcommand)]
     Token(TokenCommand),
+    /// Outgoing webhooks of an application (through the API; needs `webhooks:manage`).
+    #[command(subcommand)]
+    Webhook(WebhookCommand),
     /// Print the metadata JSON Schema (v1) for editor integration.
     Schema,
     /// Check that a running server is healthy and ready.
@@ -148,6 +151,89 @@ struct ServerArgs {
     /// Public address of the web app, for links in emails (https://apps.example.com).
     #[arg(long, env = "RUSTAPEX_PUBLIC_URL")]
     public_url: Option<String>,
+    /// Hosts outbound requests such as webhooks may reach (comma-separated host names,
+    /// `*.example.com` patterns or IP addresses). Empty: any public HTTPS host.
+    #[arg(long, env = "RUSTAPEX_OUTBOUND_ALLOWED_HOSTS", default_value = "")]
+    outbound_allowed_hosts: String,
+    /// Hosts that may resolve to private, loopback or link-local addresses and may use plain
+    /// http (comma-separated). For development and tests; leave empty in production.
+    #[arg(long, env = "RUSTAPEX_OUTBOUND_PRIVATE_HOSTS", default_value = "")]
+    outbound_private_hosts: String,
+    /// Seconds before an outbound request is abandoned (1–60).
+    #[arg(long, env = "RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS", default_value_t = 10)]
+    outbound_timeout_seconds: u64,
+}
+
+#[derive(Debug, Subcommand)]
+enum WebhookCommand {
+    /// List an application's webhooks.
+    List {
+        slug: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Register a webhook. Prints its signing secret once.
+    Create {
+        slug: String,
+        /// Where to send events (https).
+        #[arg(long)]
+        url: String,
+        /// Event to send (repeatable): workflow.submitted, workflow.approved,
+        /// workflow.rejected, workflow.returned, workflow.cancelled, workflow.escalated.
+        #[arg(long = "event", required = true)]
+        events: Vec<String>,
+        #[arg(long)]
+        description: Option<String>,
+        /// Register it disabled.
+        #[arg(long)]
+        disabled: bool,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Start sending events to a webhook again.
+    Enable {
+        slug: String,
+        id: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Stop sending events to a webhook; queued deliveries are skipped.
+    Disable {
+        slug: String,
+        id: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Delete a webhook and its deliveries.
+    Delete {
+        slug: String,
+        id: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Replace a webhook's signing secret. Prints the new secret once.
+    RotateSecret {
+        slug: String,
+        id: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Send a `ping` event to test the endpoint.
+    Ping {
+        slug: String,
+        id: String,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Show a webhook's latest deliveries.
+    Deliveries {
+        slug: String,
+        id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: i64,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -454,6 +540,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     args.mail_from.clone(),
                 )?,
                 public_url: public_url(args.public_url.clone())?,
+                outbound: outbound_policy(
+                    &args.outbound_allowed_hosts,
+                    &args.outbound_private_hosts,
+                    args.outbound_timeout_seconds,
+                )?,
                 jobs_retention: std::time::Duration::from_secs(
                     args.jobs_retention_days.saturating_mul(86_400),
                 ),
@@ -491,7 +582,155 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::App(cmd) => app(cmd).await,
         Command::User(cmd) => user(cmd).await,
         Command::Token(cmd) => token(cmd).await,
+        Command::Webhook(cmd) => webhook(cmd).await,
     }
+}
+
+fn webhooks_path(slug: &str) -> String {
+    format!("/api/v1/applications/{slug}/webhooks")
+}
+
+fn print_webhook(w: &Value) {
+    println!(
+        "{}  {:<8} {}  [{}]{}",
+        w["id"].as_str().unwrap_or("?"),
+        if w["enabled"].as_bool().unwrap_or(false) {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        w["url"].as_str().unwrap_or("?"),
+        w["events"]
+            .as_array()
+            .map(|e| e
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "))
+            .unwrap_or_default(),
+        w["description"]
+            .as_str()
+            .map(|d| format!("  {d}"))
+            .unwrap_or_default()
+    );
+}
+
+async fn set_enabled(
+    slug: &str,
+    id: &str,
+    remote: &RemoteArgs,
+    enabled: bool,
+) -> anyhow::Result<()> {
+    let client = Client::new(&remote.url, remote.token.as_deref())?;
+    let body = client
+        .patch_json(
+            &format!("{}/{id}", webhooks_path(slug)),
+            &serde_json::json!({ "enabled": enabled }),
+        )
+        .await?;
+    print_webhook(&body["webhook"]);
+    Ok(())
+}
+
+async fn webhook(cmd: WebhookCommand) -> anyhow::Result<ExitCode> {
+    match cmd {
+        WebhookCommand::List { slug, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client.get_json(&webhooks_path(&slug)).await?;
+            let hooks = body["webhooks"].as_array().cloned().unwrap_or_default();
+            if hooks.is_empty() {
+                println!("{slug} has no webhooks");
+            }
+            hooks.iter().for_each(print_webhook);
+        }
+        WebhookCommand::Create {
+            slug,
+            url,
+            events,
+            description,
+            disabled,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .post_json(
+                    &webhooks_path(&slug),
+                    Some(&serde_json::json!({
+                        "url": url,
+                        "events": events,
+                        "description": description,
+                        "enabled": !disabled,
+                    })),
+                )
+                .await?;
+            print_webhook(&body["webhook"]);
+            println!(
+                "signing secret (shown once): {}",
+                body["secret"].as_str().unwrap_or("?")
+            );
+        }
+        WebhookCommand::Enable { slug, id, remote } => {
+            set_enabled(&slug, &id, &remote, true).await?;
+        }
+        WebhookCommand::Disable { slug, id, remote } => {
+            set_enabled(&slug, &id, &remote, false).await?;
+        }
+        WebhookCommand::Delete { slug, id, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            client
+                .delete(&format!("{}/{id}", webhooks_path(&slug)))
+                .await?;
+            println!("✔ webhook {id} deleted");
+        }
+        WebhookCommand::RotateSecret { slug, id, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .post_json(
+                    &format!("{}/{id}/rotate-secret", webhooks_path(&slug)),
+                    None,
+                )
+                .await?;
+            println!(
+                "new signing secret (shown once): {}",
+                body["secret"].as_str().unwrap_or("?")
+            );
+        }
+        WebhookCommand::Ping { slug, id, remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .post_json(&format!("{}/{id}/ping", webhooks_path(&slug)), None)
+                .await?;
+            println!(
+                "✔ ping queued as delivery {}; see `rustapex webhook deliveries {slug} {id}`",
+                body["delivery"]["id"].as_str().unwrap_or("?")
+            );
+        }
+        WebhookCommand::Deliveries {
+            slug,
+            id,
+            limit,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .get_json(&format!(
+                    "{}/{id}/deliveries?limit={limit}",
+                    webhooks_path(&slug)
+                ))
+                .await?;
+            for d in body["deliveries"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{}  {:<20} {:<9} attempts={} {}",
+                    d["created_at"].as_str().unwrap_or("?"),
+                    d["event_type"].as_str().unwrap_or("?"),
+                    d["status"].as_str().unwrap_or("?"),
+                    d["attempts"],
+                    d["last_error"].as_str().unwrap_or("")
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Parses `RUSTAPEX_BOOTSTRAP_API_TOKEN`; unset or empty means "not configured". The value is
@@ -1078,6 +1317,21 @@ fn mail_config(
     }))
 }
 
+/// Outbound request settings (E11-003): comma-separated host lists and a timeout of 1–60 s.
+fn outbound_policy(
+    allowed_hosts: &str,
+    private_hosts: &str,
+    timeout_seconds: u64,
+) -> anyhow::Result<rustapex_outbound::OutboundPolicy> {
+    if !(1..=60).contains(&timeout_seconds) {
+        anyhow::bail!("RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS must be between 1 and 60");
+    }
+    let list = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let policy = rustapex_outbound::OutboundPolicy::new(list(allowed_hosts), list(private_hosts))
+        .context("RUSTAPEX_OUTBOUND_ALLOWED_HOSTS / RUSTAPEX_OUTBOUND_PRIVATE_HOSTS")?;
+    Ok(policy.with_timeout(std::time::Duration::from_secs(timeout_seconds)))
+}
+
 /// The web app's public address: http(s), without a trailing slash.
 fn public_url(url: Option<String>) -> anyhow::Result<Option<String>> {
     match url.filter(|s| !s.trim().is_empty()) {
@@ -1091,6 +1345,20 @@ fn public_url(url: Option<String>) -> anyhow::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outbound_settings_are_checked() {
+        let p = super::outbound_policy("", "", 10).unwrap();
+        assert!(p.allowed_hosts().is_empty() && p.private_hosts().is_empty());
+        let p =
+            super::outbound_policy(" hooks.example.com, *.partner.test ", "receiver", 5).unwrap();
+        assert_eq!(p.allowed_hosts(), ["hooks.example.com", "*.partner.test"]);
+        assert_eq!(p.private_hosts(), ["receiver"]);
+        assert_eq!(p.timeout(), std::time::Duration::from_secs(5));
+        assert!(super::outbound_policy("https://x.test", "", 10).is_err());
+        assert!(super::outbound_policy("", "", 0).is_err());
+        assert!(super::outbound_policy("", "", 61).is_err());
+    }
+
     #[test]
     fn email_settings_need_a_sender_and_links_need_http() {
         let some = |v: &str| Some(v.to_owned());

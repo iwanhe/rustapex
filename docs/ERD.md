@@ -121,4 +121,6 @@ erDiagram
 | `workflow_instances` | ✅ E09-002 | id, application_id, version_id (pinned definition), workflow_id, business_key, status (running, approved, rejected, returned, cancelled), current_step, payload (subject row as submitted), started_by/at, ended_by/at — one running instance per record (partial unique index) |
 | `workflow_tasks` | ✅ E09-002 | id, instance_id, step_id, assignee_role, assignee_users, status (open, completed, cancelled), decision, decided_by, comment, created_at, completed_at — at most one open task per instance; due dates with E09-009 |
 | `workflow_events` | ✅ E09-002 | id, instance_id, task_id, action (submit, approve, reject, return, cancel), actor, comment, from_step, to_step, created_at — append-only (trigger) |
+| `webhooks` | ✅ E11-003 | id, application_id, url, description, events (text[]), secret (`whsec_…`, never returned after creation), enabled, created_by, created_at, updated_at |
+| `webhook_deliveries` | ✅ E11-003 | id, webhook_id, event_type, event_key (unique per webhook), payload, status (pending, delivered, failed, skipped), attempts, response_status, last_error, created_at, updated_at, delivered_at |
 | `deployments` | E10 | id, application_id, version_id, environment, deployed_by, deployed_at |

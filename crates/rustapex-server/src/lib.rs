@@ -24,6 +24,7 @@ mod routes;
 pub mod security;
 mod state;
 mod store;
+mod webhooks;
 mod workflows;
 
 use std::net::SocketAddr;
@@ -146,7 +147,15 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     let state = AppState::builder(pool)
         .security(config.security.clone())
         .metadata_cache_ttl(config.metadata_cache_ttl)
+        .outbound(config.outbound.clone())
         .build();
+    tracing::info!(
+        allowed_hosts = ?config.outbound.allowed_hosts(),
+        private_hosts = ?config.outbound.private_hosts(),
+        timeout_ms = config.outbound.timeout().as_millis() as u64,
+        "outbound requests: public HTTPS hosts{}",
+        if config.outbound.allowed_hosts().is_empty() { "" } else { " in the allowlist" }
+    );
     if !config.metadata_cache_ttl.is_zero() {
         state.spawn_metadata_listener();
     }

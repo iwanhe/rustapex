@@ -60,6 +60,11 @@ impl Client {
         Ok(self.send(req).await?.json().await?)
     }
 
+    pub async fn patch_json(&self, path: &str, body: &Value) -> anyhow::Result<Value> {
+        let req = self.request(Method::PATCH, path).json(body);
+        Ok(self.send(req).await?.json().await?)
+    }
+
     pub async fn put(&self, path: &str) -> anyhow::Result<()> {
         self.send(self.request(Method::PUT, path)).await?;
         Ok(())

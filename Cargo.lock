@@ -2063,6 +2063,7 @@ dependencies = [
  "rustapex-db-postgres",
  "rustapex-mail",
  "rustapex-metadata",
+ "rustapex-outbound",
  "rustapex-server",
  "serde_json",
  "tokio",
@@ -2176,6 +2177,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-outbound"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rustapex-server"
 version = "0.3.0"
 dependencies = [
@@ -2192,6 +2204,8 @@ dependencies = [
  "rustapex-jobs",
  "rustapex-mail",
  "rustapex-metadata",
+ "rustapex-outbound",
+ "rustapex-webhooks",
  "rustapex-workflow",
  "serde",
  "serde_json",
@@ -2207,6 +2221,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-webhooks"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "hmac",
+ "rustapex-auth",
+ "rustapex-core",
+ "rustapex-db-postgres",
+ "rustapex-jobs",
+ "rustapex-outbound",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustapex-workflow"
 version = "0.3.0"
 dependencies = [
@@ -2217,6 +2253,7 @@ dependencies = [
  "rustapex-db-postgres",
  "rustapex-jobs",
  "rustapex-metadata",
+ "rustapex-webhooks",
  "serde",
  "serde_json",
  "sqlx",

@@ -90,10 +90,18 @@ pub enum Permission {
     /// Assign and remove application roles.
     #[serde(rename = "roles:manage")]
     RolesManage,
+    /// Register, change and test outgoing webhooks, and read their deliveries (E11-003).
+    #[serde(rename = "webhooks:manage")]
+    WebhooksManage,
 }
 
 impl Permission {
-    pub const ALL: [Self; 3] = [Self::AppsRead, Self::AppsWrite, Self::RolesManage];
+    pub const ALL: [Self; 4] = [
+        Self::AppsRead,
+        Self::AppsWrite,
+        Self::RolesManage,
+        Self::WebhooksManage,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -101,6 +109,7 @@ impl Permission {
             Self::AppsRead => "apps:read",
             Self::AppsWrite => "apps:write",
             Self::RolesManage => "roles:manage",
+            Self::WebhooksManage => "webhooks:manage",
         }
     }
 }
