@@ -6,6 +6,7 @@ pub mod form;
 pub mod health;
 pub mod jobs;
 mod lov;
+mod report_settings;
 pub mod roles;
 pub mod runtime;
 pub mod tokens;

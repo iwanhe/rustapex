@@ -118,6 +118,7 @@ erDiagram
 | `application_roles` | ✅ E07-005 | id, application_id, name (unique per application), status (active, retired), created_at, updated_at — synchronised from the published metadata |
 | `user_application_roles` | ✅ E07-005 | user_id, application_role_id, granted_by, granted_at |
 | `user_attributes` | ✅ E07-012 | user_id, application_id, name, value (one row per value), granted_by, granted_at |
+| `report_settings` | ✅ E06-013 | user_id, application_id, region_id (key), settings (search, sort, filters, shown columns as JSON), updated_at |
 | `api_tokens` | ✅ E07-010 | id, user_id, name, token_hash (SHA-256, unique), scopes, created_by, expires_at, last_used_at, revoked_at |
 | `workflow_instances` | ✅ E09-002 | id, application_id, version_id (pinned definition), workflow_id, business_key, status (running, approved, rejected, returned, cancelled), current_step, payload (subject row as submitted), started_by/at, ended_by/at — one running instance per record (partial unique index) |
 | `workflow_tasks` | ✅ E09-002 | id, instance_id, step_id, assignee_role, assignee_users, status (open, completed, cancelled), decision, decided_by, comment, created_at, completed_at — at most one open task per instance; due dates with E09-009 |

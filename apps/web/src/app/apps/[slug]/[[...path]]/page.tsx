@@ -14,17 +14,24 @@ import {
   getPageState,
   getPageWorkflows,
   getRegionRows,
+  getReportSettings,
   getRuntimePage,
   getSession,
   getWorkflowHistory,
 } from "@/lib/api";
 import type { Page, Region } from "@/lib/metadata.generated";
 import type { PageWorkflow } from "@/lib/types";
-import { plainParams, reportQuery, type SearchParams } from "@/lib/report-view";
+import { paramPairs, queryOf, reportQuery, statesView, type ReportQuery, type SearchParams } from "@/lib/report-view";
 import { querySource, tableSource } from "@/lib/sources";
 import { historyView, type HistoryView } from "@/lib/workflow-history";
 
-import { searchLovAction, submitPageAction, workflowAction } from "./actions";
+import {
+  resetReportSettingsAction,
+  saveReportSettingsAction,
+  searchLovAction,
+  submitPageAction,
+  workflowAction,
+} from "./actions";
 
 /**
  * Runtime UI: renders any published application page from its metadata.
@@ -102,21 +109,53 @@ function reportRegions(regions: Region[] | undefined): Region[] {
   ]);
 }
 
+/**
+ * The state an interactive report opens with when the URL does not state its view: the
+ * signed-in user's saved settings (E06-013), if any.
+ */
+async function savedQuery(slug: string, region: Region, search: SearchParams): Promise<ReportQuery | undefined> {
+  if (region.type !== "interactive_report" || statesView(region.id, search)) return undefined;
+  const settings = await getReportSettings(slug, region.id).catch((error: unknown) => {
+    // Settings are a convenience: without them the report shows its defaults.
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
+    console.error("report settings failed", region.id, error);
+    return null;
+  });
+  return settings ? queryOf(settings) : undefined;
+}
+
 /** Loads each report's rows; a report that fails shows its own message, not the whole page. */
 async function loadReports(slug: string, page: Page, search: SearchParams): Promise<Record<string, ReportView>> {
-  const params = plainParams(search);
+  const params = paramPairs(search);
+  const failed = (error: unknown) => {
+    // Sign-in and access failures stop the page; anything else stays in the region.
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
+    if (!(error instanceof ApiError && error.status === 400)) console.error("report rows failed", error);
+    return error instanceof ApiError && error.status === 400 ? error.message : "The rows could not be loaded.";
+  };
   const views = await Promise.all(
     reportRegions(page.regions).map(async (region): Promise<[string, ReportView]> => {
+      const saved = await savedQuery(slug, region, search);
+      if (saved) {
+        try {
+          return [region.id, { query: saved, params, saved: true, rows: await getRegionRows(slug, region.id, saved) }];
+        } catch (error) {
+          // Settings saved for an older version of the application may no longer fit: show
+          // the defaults and say so.
+          if (!(error instanceof ApiError && error.status === 400)) return [region.id, { query: saved, params, error: failed(error) }];
+          const notice = "Your saved settings no longer fit this report, so it shows its defaults.";
+          try {
+            return [region.id, { query: {}, params, notice, rows: await getRegionRows(slug, region.id, {}) }];
+          } catch (again) {
+            return [region.id, { query: {}, params, notice, error: failed(again) }];
+          }
+        }
+      }
       const query = reportQuery(region.id, search);
       try {
         return [region.id, { query, params, rows: await getRegionRows(slug, region.id, query) }];
       } catch (error) {
-        // Sign-in and access failures stop the page; anything else stays in the region.
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) throw error;
-        const message =
-          error instanceof ApiError && error.status === 400 ? error.message : "The rows could not be loaded.";
-        if (!(error instanceof ApiError && error.status === 400)) console.error("report rows failed", region.id, error);
-        return [region.id, { query, params, error: message }];
+        return [region.id, { query, params, error: failed(error) }];
       }
     }),
   );
@@ -185,7 +224,19 @@ async function Runtime({
 
   return (
     <RuntimeChrome app={app} revision={current.revision} session={session} activePageId={current.page.id}>
-      <PageRenderer ctx={{ appSlug: app.slug, appName: app.name, pagePaths, page: current.page, form, reports, histories }} />
+      <PageRenderer
+        ctx={{
+          appSlug: app.slug,
+          appName: app.name,
+          pagePaths,
+          page: current.page,
+          form,
+          reports,
+          histories,
+          // Signed-in users keep their own settings of interactive reports (E06-013).
+          reportSettings: session ? { save: saveReportSettingsAction, reset: resetReportSettingsAction } : undefined,
+        }}
+      />
       {form?.key && workflows.length > 0 && (
         <WorkflowPanel
           slug={app.slug}

@@ -16,6 +16,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Interactive report features (E06-013, #50, ADR-0030):
+  - **Column filters.** The toolbar's *Filter* form adds filters (equals, contains, is at least, is
+    at most) on any source column; each shows as a chip that removes it. URL:
+    `{region}_f=column:op:value`, repeated, at most 10.
+  - **Column chooser.** *Columns* picks the shown columns (`{region}_col`, repeated). The rows
+    endpoint takes `columns=a,b`, a subset of the source's columns, and lists all of them as
+    `available`; the search looks only at the shown ones. At most 20 `filter` parameters.
+  - **Saved settings per user.** *Save report* keeps the search, sort, filters and shown columns
+    as the signed-in user's view; opening the page without view parameters shows it, *Reset*
+    deletes it. `GET/PUT/DELETE /api/v1/runtime/apps/{slug}/regions/{region}/settings`, interactive
+    reports only, the same access as the rows, CSRF for changes; a save runs the report once and
+    refuses what it refuses (migration `20261229000006_report_settings`). Settings that no longer
+    fit after a republish fall back to the defaults with a notice.
+  - **Browser test** `18-interactive-report`.
+
 - Row-level access policies (E07-012, #55, ADR-0029):
   - **Metadata schema 1.3.** `row_policies` limit the rows of a table by user attributes or user name;
     `bypass_roles` are not limited. `security.user_attributes` declares the attributes.

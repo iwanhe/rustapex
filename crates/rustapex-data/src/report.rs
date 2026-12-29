@@ -57,6 +57,11 @@ pub struct ReportRequest {
     /// Also return each row's primary key (for row links to a form page).
     #[serde(default)]
     pub include_keys: bool,
+    /// Columns to return (interactive reports, E06-013), a subset of the source's columns;
+    /// empty returns them all. They are returned in the source's order, and the search looks
+    /// only at them. Sorting and filtering may still use any of the source's columns.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 /// Longest search text a report accepts (characters).
@@ -64,7 +69,10 @@ pub const MAX_SEARCH_LEN: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReportPage {
+    /// Returned columns, in the source's order.
     pub columns: Vec<String>,
+    /// Every column the report can return, sort and filter by, in the source's order.
+    pub available: Vec<String>,
     pub rows: Vec<Vec<Value>>,
     pub page: u32,
     pub page_size: u32,
@@ -293,12 +301,13 @@ impl ReportAccess {
             .unwrap_or(self.page_size)
             .clamp(1, MAX_PAGE_SIZE);
 
+        let shown = self.shown(&req.columns)?;
         let mut params = query_params;
-        let where_sql = self.where_clause(&req.filters, req.search.as_deref(), &mut params)?;
+        let where_sql =
+            self.where_clause(&shown, &req.filters, req.search.as_deref(), &mut params)?;
         let order_sql = self.order_clause(&req.sort)?;
         let key_column = self.key_column.as_deref().filter(|_| req.include_keys);
-        let select = self
-            .columns
+        let select = shown
             .iter()
             .map(|c| self.allowed[c].quoted.as_str())
             .chain(key_column)
@@ -349,7 +358,8 @@ impl ReportAccess {
         };
 
         Ok(ReportPage {
-            columns: self.columns.clone(),
+            columns: shown,
+            available: self.columns.clone(),
             rows,
             page,
             page_size,
@@ -357,6 +367,29 @@ impl ReportAccess {
             total,
             keys,
         })
+    }
+
+    /// The columns a request returns: the requested subset in the source's order, or all.
+    fn shown(&self, requested: &[String]) -> Result<Vec<String>, DataError> {
+        if requested.is_empty() {
+            return Ok(self.columns.clone());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for name in requested {
+            self.col(name)?;
+            if !seen.insert(name.as_str()) {
+                return Err(DataError::InvalidValue {
+                    column: "columns".to_owned(),
+                    message: format!("column `{name}` is listed twice"),
+                });
+            }
+        }
+        Ok(self
+            .columns
+            .iter()
+            .filter(|c| seen.contains(c.as_str()))
+            .cloned()
+            .collect())
     }
 
     fn col(&self, name: &str) -> Result<&Col, DataError> {
@@ -367,6 +400,7 @@ impl ReportAccess {
 
     fn where_clause(
         &self,
+        shown: &[String],
         filters: &[Filter],
         search: Option<&str>,
         params: &mut Vec<Value>,
@@ -381,8 +415,7 @@ impl ReportAccess {
             }
             params.push(Value::Text(format!("%{}%", escape_like(search))));
             let p = self.dialect.placeholder(params.len());
-            let any: Vec<String> = self
-                .columns
+            let any: Vec<String> = shown
                 .iter()
                 .map(|c| format!("{}::text ilike {p} escape '\\'", self.allowed[c].quoted))
                 .collect();

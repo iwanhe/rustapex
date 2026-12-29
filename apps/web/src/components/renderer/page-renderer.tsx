@@ -3,7 +3,21 @@ import { Fragment, type ReactNode } from "react";
 
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
-import { ariaSort, cellText, nextSort, reportHref, type ReportQuery } from "@/lib/report-view";
+import {
+  FILTER_LABELS,
+  FILTER_OPS,
+  MAX_FILTERS,
+  ariaSort,
+  cellText,
+  nextSort,
+  otherPairs,
+  queryPairs,
+  reportHref,
+  resetHref,
+  settingsOf,
+  type ParamPairs,
+  type ReportQuery,
+} from "@/lib/report-view";
 import { declaredColumns } from "@/lib/sources";
 import type { ReportRows } from "@/lib/types";
 import type { HistoryView } from "@/lib/workflow-history";
@@ -12,6 +26,7 @@ import { namedValues } from "@/lib/dynamic-actions";
 
 import { EditableForm, type FormBinding } from "./form-region";
 import { ActionRegion, PageActions } from "./page-actions";
+import { ReportSettingsControls, type ReportSettingsActions } from "./report-settings";
 import { WorkflowHistoryRegion } from "./workflow-history-region";
 
 export { runtimeHref };
@@ -35,6 +50,8 @@ export interface RenderContext {
   form?: FormBinding;
   /** Rows of the page's report regions, by region id (E06-009). */
   reports?: Record<string, ReportView>;
+  /** Saving interactive report settings (E06-013): the runtime, for signed-in users only. */
+  reportSettings?: ReportSettingsActions;
   /** The open record's approval trail, by workflow history region id (E09-007). */
   histories?: Record<string, HistoryView>;
   /** Page Designer only (E08-005); the runtime never sets it. */
@@ -64,7 +81,11 @@ export interface DesignerHooks {
 export interface ReportView {
   query: ReportQuery;
   /** The page's search parameters, kept by the report's links. */
-  params: Record<string, string>;
+  params: ParamPairs;
+  /** The query is the user's saved settings (E06-013). */
+  saved?: boolean;
+  /** Why the report shows something other than what was asked for. */
+  notice?: string;
   rows?: ReportRows;
   /** Why the rows could not be loaded. */
   error?: string;
@@ -300,9 +321,11 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   const data = view?.rows;
   const columns = data?.columns ?? declaredColumns(region);
   const base = pageHref(ctx, ctx.page.path);
-  const params = view?.params ?? {};
+  const params = view?.params ?? [];
   const query = view?.query ?? {};
-  const href = (change: ReportQuery) => reportHref(base, params, region.id, change);
+  const interactive = region.type === "interactive_report";
+  // Interactive report links always state the view, so they show it and not saved settings.
+  const href = (change: ReportQuery) => reportHref(base, params, region.id, query, change, interactive);
   const name = region.title ?? humanize(region.id);
   const linkPath = region.row_link ? ctx.pagePaths[region.row_link.page] : undefined;
   const linkLabel = region.row_link?.label ?? "Edit";
@@ -369,11 +392,7 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
     <Panel region={region}>
       {view && (
         <form method="get" action={base} role="search" className="mb-3 flex flex-wrap items-center gap-2">
-          {Object.entries(params)
-            .filter(([k]) => k !== `${region.id}_q` && k !== `${region.id}_page`)
-            .map(([k, v]) => (
-              <input key={k} type="hidden" name={k} value={v} />
-            ))}
+          <HiddenPairs pairs={[...otherPairs(params, region.id), ...queryPairs(region.id, { ...query, q: undefined, page: undefined })]} />
           <input
             type="search"
             name={`${region.id}_q`}
@@ -392,6 +411,17 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
             </Link>
           )}
         </form>
+      )}
+      {view && interactive && (
+        <InteractiveToolbar
+          region={region}
+          ctx={ctx}
+          view={view}
+          base={base}
+          name={name}
+          available={data?.available ?? declaredColumns(region)}
+          href={href}
+        />
       )}
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
@@ -454,6 +484,139 @@ function ReportRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
       )}
       <Buttons region={region} ctx={ctx} />
     </Panel>
+  );
+}
+
+/** Hidden inputs that carry URL pairs through a GET form. */
+function HiddenPairs({ pairs }: { pairs: ParamPairs }) {
+  return pairs.map(([name, value], i) => <input key={`${name}-${i}`} type="hidden" name={name} value={value} />);
+}
+
+const toolbarButton = "rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50";
+const toolbarField = "rounded-md border border-slate-300 px-2 py-1.5 text-sm";
+
+/**
+ * Column filters, column selection and saved settings of an interactive report (E06-013).
+ * Filters and columns are GET forms over the page URL, so they work without script and the
+ * view can be shared as a link; saving needs a signed-in user.
+ */
+function InteractiveToolbar({
+  region,
+  ctx,
+  view,
+  base,
+  name,
+  available,
+  href,
+}: {
+  region: Region;
+  ctx: RenderContext;
+  view: ReportView;
+  base: string;
+  name: string;
+  available: string[];
+  href: (change: ReportQuery) => string;
+}) {
+  const { query, params } = view;
+  const filters = query.filters ?? [];
+  const shown = new Set(query.columns ?? available);
+  const others = otherPairs(params, region.id);
+  return (
+    <div className="mb-3 space-y-2">
+      {view.notice && (
+        <p role="status" className="text-sm text-amber-800">
+          {view.notice}
+        </p>
+      )}
+      {view.saved && <p className="text-sm text-slate-600">Showing your saved report.</p>}
+      {filters.length > 0 && (
+        <ul aria-label={`${name} filters`} className="flex flex-wrap gap-2">
+          {filters.map((f, i) => {
+            const text = `${humanize(f.column)} ${FILTER_LABELS[f.op]} ${f.value}`;
+            return (
+              <li key={`${f.column}-${f.op}-${f.value}`} className="flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-800">
+                <span>{text}</span>
+                <Link
+                  href={href({ filters: filters.filter((_, j) => j !== i) })}
+                  aria-label={`Remove filter ${text}`}
+                  className="text-slate-500 hover:text-slate-900"
+                >
+                  <span aria-hidden="true">×</span>
+                </Link>
+              </li>
+            );
+          })}
+          {filters.length > 1 && (
+            <li>
+              <Link href={href({ filters: undefined })} className="text-sm text-slate-600 underline-offset-2 hover:underline">
+                Clear filters
+              </Link>
+            </li>
+          )}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-start gap-2">
+        {filters.length < MAX_FILTERS && available.length > 0 && (
+          <details className="rounded-md border border-slate-200 px-3 py-1.5 text-sm">
+            <summary className="cursor-pointer text-slate-700">Filter</summary>
+            <form method="get" action={base} aria-label={`Filter ${name}`} className="mt-2 flex flex-wrap items-center gap-2">
+              <HiddenPairs pairs={[...others, ...queryPairs(region.id, { ...query, page: undefined })]} />
+              <select name={`${region.id}_fc`} aria-label="Column" className={toolbarField}>
+                {available.map((c) => (
+                  <option key={c} value={c}>
+                    {humanize(c)}
+                  </option>
+                ))}
+              </select>
+              <select name={`${region.id}_fo`} aria-label="Operator" className={toolbarField}>
+                {FILTER_OPS.map((op) => (
+                  <option key={op} value={op}>
+                    {FILTER_LABELS[op]}
+                  </option>
+                ))}
+              </select>
+              <input name={`${region.id}_fv`} aria-label="Value" required maxLength={200} className={toolbarField} />
+              <button type="submit" className={toolbarButton}>
+                Add filter
+              </button>
+            </form>
+          </details>
+        )}
+        {available.length > 1 && (
+          <details className="rounded-md border border-slate-200 px-3 py-1.5 text-sm">
+            <summary className="cursor-pointer text-slate-700">Columns</summary>
+            <form method="get" action={base} aria-label={`Columns of ${name}`} className="mt-2 space-y-1">
+              <HiddenPairs
+                pairs={[
+                  ...others,
+                  ...queryPairs(region.id, { ...query, columns: undefined, page: undefined }),
+                  [`${region.id}_v`, "1"],
+                ]}
+              />
+              {available.map((c) => (
+                <label key={c} className="flex items-center gap-2">
+                  <input type="checkbox" name={`${region.id}_col`} value={c} defaultChecked={shown.has(c)} />
+                  {humanize(c)}
+                </label>
+              ))}
+              <button type="submit" className={toolbarButton}>
+                Show columns
+              </button>
+            </form>
+          </details>
+        )}
+        {ctx.reportSettings && (
+          <ReportSettingsControls
+            slug={ctx.appSlug}
+            regionId={region.id}
+            name={name}
+            settings={settingsOf(query)}
+            resetTo={resetHref(base, params, region.id)}
+            actions={ctx.reportSettings}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 

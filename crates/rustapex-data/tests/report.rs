@@ -407,3 +407,72 @@ async fn row_keys_are_returned_only_on_request(pool: PgPool) {
     assert!(keyed.rows.iter().all(|r| r.len() == 6));
     assert_eq!(text(&keyed.rows[0][0]), "PR-00001");
 }
+
+#[sqlx::test(migrations = false)]
+async fn returns_only_the_chosen_columns_and_searches_them(pool: PgPool) {
+    let (db, report) = setup(pool).await;
+    // Chosen out of order: returned in the source's order, with every column still available.
+    let req = ReportRequest {
+        columns: vec!["status".into(), "request_number".into()],
+        filters: vec![Filter {
+            // A filter may use a column that is not shown.
+            column: "department".into(),
+            op: FilterOp::Eq,
+            value: "IT".into(),
+        }],
+        include_total: true,
+        ..Default::default()
+    };
+    let p = report.fetch(&db, &req).await.unwrap();
+    assert_eq!(p.columns, ["request_number", "status"]);
+    assert_eq!(
+        p.available,
+        [
+            "request_number",
+            "request_date",
+            "department",
+            "description",
+            "amount",
+            "status"
+        ]
+    );
+    assert!(p.rows.iter().all(|r| r.len() == 2));
+    assert_eq!(p.total, Some(2500));
+
+    // The search looks only at the shown columns: "Item 1" is in `description`, now hidden.
+    let hidden = ReportRequest {
+        columns: vec!["request_number".into()],
+        search: Some("Item 1".into()),
+        include_total: true,
+        ..Default::default()
+    };
+    assert_eq!(report.fetch(&db, &hidden).await.unwrap().total, Some(0));
+    let shown = ReportRequest {
+        columns: vec!["description".into()],
+        ..hidden
+    };
+    assert!(report.fetch(&db, &shown).await.unwrap().total > Some(0));
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_unknown_or_repeated_chosen_columns(pool: PgPool) {
+    let (db, report) = setup(pool).await;
+    for column in ["secret_note", "id", "pg_sleep(5)", "amount; drop table x"] {
+        let req = ReportRequest {
+            columns: vec!["amount".into(), column.into()],
+            ..Default::default()
+        };
+        assert!(
+            matches!(report.fetch(&db, &req).await, Err(DataError::NotAllowed(_))),
+            "{column}"
+        );
+    }
+    let twice = ReportRequest {
+        columns: vec!["amount".into(), "amount".into()],
+        ..Default::default()
+    };
+    assert!(matches!(
+        report.fetch(&db, &twice).await,
+        Err(DataError::InvalidValue { .. })
+    ));
+}
