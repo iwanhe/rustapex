@@ -16,7 +16,7 @@ DEMO_PASSWORD='choose-a-long-password' npx playwright test
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DEMO_PASSWORD` | (required) | password of the demo users `andi`, `rina`, `fajar` |
+| `DEMO_PASSWORD` | (required) | password of the demo users `andi`, `rina`, `fajar`, `nadia` |
 | `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | (required for `05-builder` to `08-generator-undo-diff`) | password of the bootstrap administrator, from `.env` |
 | `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` | `admin` | its user name |
 | `E2E_BASE_URL` | `http://localhost:3000` | the web app (keep `localhost`: the session cookie is `Secure`) |
@@ -42,3 +42,4 @@ screenshots as the `playwright-report` artifact.
 | `13-approval-history` | `andi` submits, cancels and submits again with comments, `rina` approves with a comment; the form's *Approval History* lists all four entries with actor, comment, rounds, steps and a timestamp |
 | `14-delegation` | `rina` delegates her tasks to `fajar` from the Inbox (an overlapping second delegation is refused), `andi` submits, `fajar` sees the task *On behalf of rina* with its due date and approves it, the history shows *Approved by fajar on behalf of rina*, `rina` revokes |
 | `15-email-notification` | `andi` submits a request; within seconds Mailpit holds a plain-text approval request to `rina@example.test` with the key, step, requester, due date and inbox link, and nothing to `andi` (needs the stack's Mailpit; `MAILPIT_URL`, default `http://127.0.0.1:8025`) |
+| `16-audit-viewer` | `nadia` (AUDITOR) opens the Builder's audit trail, filters her own sign-ins, opens an entry's details and exports the filtered rows as CSV, which is itself audited; `rina` (application roles only) gets *forbidden* on the page and the export |

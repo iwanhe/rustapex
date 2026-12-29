@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { UserMenu } from "./user-menu";
+import { AuditLink, UserMenu } from "./user-menu";
 
 export const metadata = { title: "Builder" };
 
@@ -15,6 +15,9 @@ export default function BuilderLayout({ children }: LayoutProps<"/builder">) {
             RustAPEX Builder
           </Link>
           <div className="flex items-center gap-4">
+            <Suspense fallback={null}>
+              <AuditLink />
+            </Suspense>
             <Suspense fallback={null}>
               <UserMenu />
             </Suspense>

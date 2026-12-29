@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Audit viewer (E07-013, #56):
+  - **Builder page *Audit trail*** (`/builder/audit`, linked in the header for ADMIN and
+    AUDITOR): the trail newest first, filtered by application, user, action (with suggestions),
+    object type and date, 50 entries per page; each entry's old and new values, request id and
+    user id as text.
+  - **API.** `GET /api/v1/audit` (filters `application`, `actor`, `action`, `object_type`,
+    `from`, `to`; cursor `before`; `limit` up to 200) and `GET /api/v1/audit/export` (CSV, at
+    most 10,000 rows, `x-rustapex-truncated`). Dates are whole UTC days, `to` included.
+  - **Permission `audit:read`** for ADMIN and AUDITOR (also a token scope); DEVELOPER and
+    application users get `403`.
+  - **Safety.** CSV cells that a spreadsheet would run as formulas get a `'` prefix; every
+    export is audited as `audit_exported` with its filters and row count.
+  - **Indexes** on the actor and action columns (migration `20261229000004_audit_viewer`).
+  - **Demo.** `setup.sh` adds `nadia`, an AUDITOR. Browser test `16-audit-viewer`.
+
 - Webhooks and outbound HTTP with SSRF protection (E11-003, #59, ADR-0028):
   - **New crate `rustapex-outbound`.** Every request to a user-chosen address goes through it:
     https only, no credentials in URLs, optional host allowlist, non-public addresses refused

@@ -1,4 +1,5 @@
 pub mod applications;
+pub mod audit;
 pub mod auth;
 pub mod form;
 pub mod health;

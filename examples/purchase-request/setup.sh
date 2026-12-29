@@ -31,13 +31,17 @@ dc run --rm -T seed app import /opt/rustapex/examples/purchase-request/app.yaml 
 
 echo "→ demo users"
 existing=$(cli user list | awk '{print $1}')
-for user in andi rina fajar; do
+for user in andi rina fajar nadia; do
    if grep -qx "$user" <<<"$existing"; then
       echo "  $user exists"
    else
       printf '%s\n' "$DEMO_PASSWORD" | cli user create "$user" --email "$user@example.test" --password-stdin
    fi
 done
+
+echo "→ platform roles"
+# nadia audits: she reads the audit trail in the Builder and has no application role.
+cli user grant nadia AUDITOR
 
 echo "→ application roles"
 # The bootstrap token cannot manage roles; mint a one-day token of the admin user instead.
@@ -55,4 +59,4 @@ assign APPROVER rina
 assign FINANCE fajar
 
 echo "✔ Purchase Request is ready: http://localhost:${RUSTAPEX_WEB_PORT:-3000}/apps/purchase-request"
-echo "  sign in as andi (requester), rina (approver) or fajar (finance) with DEMO_PASSWORD"
+echo "  sign in as andi (requester), rina (approver), fajar (finance) or nadia (auditor) with DEMO_PASSWORD"

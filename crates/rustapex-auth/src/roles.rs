@@ -56,7 +56,7 @@ impl PlatformRole {
         match self {
             Self::Admin => &Permission::ALL,
             Self::Developer => &[Permission::AppsRead, Permission::AppsWrite],
-            Self::Auditor => &[Permission::AppsRead],
+            Self::Auditor => &[Permission::AppsRead, Permission::AuditRead],
         }
     }
 }
@@ -93,14 +93,18 @@ pub enum Permission {
     /// Register, change and test outgoing webhooks, and read their deliveries (E11-003).
     #[serde(rename = "webhooks:manage")]
     WebhooksManage,
+    /// Browse and export the audit trail (E07-013).
+    #[serde(rename = "audit:read")]
+    AuditRead,
 }
 
 impl Permission {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
         Self::WebhooksManage,
+        Self::AuditRead,
     ];
 
     #[must_use]
@@ -110,6 +114,7 @@ impl Permission {
             Self::AppsWrite => "apps:write",
             Self::RolesManage => "roles:manage",
             Self::WebhooksManage => "webhooks:manage",
+            Self::AuditRead => "audit:read",
         }
     }
 }
@@ -596,11 +601,15 @@ mod tests {
     fn role_permissions() {
         assert_eq!(
             permissions_of(&[PlatformRole::Auditor]),
-            BTreeSet::from([Permission::AppsRead])
+            BTreeSet::from([Permission::AppsRead, Permission::AuditRead])
         );
         assert_eq!(
             permissions_of(&[PlatformRole::Developer, PlatformRole::Auditor]),
-            BTreeSet::from([Permission::AppsRead, Permission::AppsWrite])
+            BTreeSet::from([
+                Permission::AppsRead,
+                Permission::AppsWrite,
+                Permission::AuditRead
+            ])
         );
         assert_eq!(
             permissions_of(&[PlatformRole::Admin]),

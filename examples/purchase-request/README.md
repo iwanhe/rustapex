@@ -30,8 +30,9 @@ DEMO_PASSWORD='choose-a-long-password' examples/purchase-request/setup.sh
 ```
 
 `setup.sh` creates the tables and 40 sample requests, imports and publishes the application,
-creates the users `andi`, `rina` and `fajar` with `DEMO_PASSWORD` (at least 12 characters, and it
-must not contain a user name) and `@example.test` addresses, and assigns their roles. It is safe
+creates the users `andi`, `rina`, `fajar` and `nadia` with `DEMO_PASSWORD` (at least 12 characters,
+and it must not contain a user name) and `@example.test` addresses, and assigns their roles: `nadia`
+is an AUDITOR (platform role) with no application role. It is safe
 to run again. Emails land in the stack's Mailpit: <http://127.0.0.1:8025>.
 
 Open <http://localhost:3000/apps/purchase-request>.
@@ -61,7 +62,10 @@ Open <http://localhost:3000/apps/purchase-request>.
    (<http://127.0.0.1:8025>) shows a plain-text approval request to `rina@example.test`. Sign in
    as **rina**, open **Inbox** and approve it. Above Rp 50,000,000, **fajar** gets the finance
    review next, by email and in his inbox. The request's form shows its approval history.
-7. Sign out: the old session cookie no longer works.
+7. Sign in as **nadia** at <http://localhost:3000/builder/audit>: the audit trail shows the
+   sign-ins, saves and approval decisions above. Filter by user, action, application or date and
+   press **Export CSV**. rina cannot open it.
+8. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).

@@ -306,8 +306,8 @@ enum TokenCommand {
         /// A name that says where the token is used (e.g. `ci-deploy`).
         #[arg(long)]
         name: String,
-        /// Scopes (repeatable): apps:read, apps:write, roles:manage. Default: everything the
-        /// user's platform roles allow.
+        /// Scopes (repeatable): apps:read, apps:write, roles:manage, webhooks:manage,
+        /// audit:read. Default: everything the user's platform roles allow.
         #[arg(long = "scope")]
         scopes: Vec<String>,
         /// Days until the token expires (1–365).
