@@ -6,7 +6,9 @@
 //! DELETE /api/v1/auth/tokens/{id}   revoke an own token (session or token)
 //! ```
 //!
-//! Scopes default to everything the user's platform roles allow and may not exceed it.
+//! Scopes default to everything the user may do: what their platform roles allow, plus `data:api`
+//! (the application REST API, which every user may call within their application roles). They
+//! may not exceed it.
 //! Tokens expire after 90 days unless `expires_in_days` (1–365) says otherwise. A token
 //! cannot create tokens: creation needs an interactive session (and its CSRF token).
 
@@ -69,12 +71,8 @@ async fn create(
             "API tokens can only be created from a signed-in session".to_owned(),
         ));
     }
+    // Every user may hold `data:api` (the REST API); the other scopes come from platform roles.
     let allowed = me.permissions();
-    if allowed.is_empty() {
-        return Err(ApiError::Forbidden(
-            "API tokens need a platform role (ADMIN, DEVELOPER or AUDITOR)".to_owned(),
-        ));
-    }
     let scopes: Vec<Permission> = match body.scopes {
         None => allowed.iter().copied().collect(),
         Some(names) => names

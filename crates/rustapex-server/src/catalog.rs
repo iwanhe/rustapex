@@ -12,7 +12,8 @@
 //!
 //! Workflow subjects (schema 1.2, ADR-0024) are checked the same way: table, primary key,
 //! status column, column assignees and route condition columns. Row policies (schema 1.3,
-//! ADR-0029) too: their table and columns, and every query as a limited viewer runs it.
+//! ADR-0029) too: their table and columns, and every query as a limited viewer runs it. So are
+//! REST resources (schema 1.4, ADR-0031): their table and every column they name.
 
 use std::collections::BTreeMap;
 
@@ -148,6 +149,34 @@ pub async fn verify(
             subject.schema.as_deref(),
             &subject.table,
             format!("{base}/subject/table"),
+            cols,
+        );
+    }
+
+    // REST resources (E11-001): the table, key, listed, read-only and order columns.
+    for r in def.rest_api.iter().flat_map(|a| &a.resources) {
+        let base = format!("/rest_api/resources[{}]", r.name);
+        let src = &r.source;
+        let mut cols: Vec<(String, String)> = src
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (format!("{base}/source/columns/{i}"), c.clone()))
+            .collect();
+        if let Some(pk) = &src.primary_key {
+            cols.push((format!("{base}/source/primary_key"), pk.clone()));
+        }
+        for (i, o) in src.order_by.iter().enumerate() {
+            cols.push((
+                format!("{base}/source/order_by/{i}/column"),
+                o.column.clone(),
+            ));
+        }
+        add(
+            &src.datasource,
+            src.schema.as_deref(),
+            &src.table,
+            format!("{base}/source/table"),
             cols,
         );
     }

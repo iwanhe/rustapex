@@ -19,6 +19,7 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Approval workflow: submit, inbox, approve / reject / return, finance review above Rp 50,000,000, history, due date, delegation (Phase 3) | `workflows`, region `approval_history`, `/inbox` |
 | Row policies: a requester sees and changes only their own department's requests, in every report, form, list, query and workflow action (Phase 3) | `row_policies`, `security.user_attributes` |
 | Approval request emails, caught by the stack's Mailpit (Phase 3) | job `mail.approval_request` |
+| REST API with an OpenAPI document, under the same roles and row policies; the status stays the workflow's (Phase 3) | `rest_api`, `/api/v1/rest/purchase-request` |
 
 ## Run it
 

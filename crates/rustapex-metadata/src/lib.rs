@@ -31,12 +31,13 @@ use sha2::{Digest, Sha256};
 pub use model::ApplicationDefinition;
 
 /// The latest metadata schema version; [`upgrade`] produces it.
-pub const SCHEMA_VERSION: &str = "1.3";
+pub const SCHEMA_VERSION: &str = "1.4";
 
 /// Every schema version this crate accepts. 1.1 only adds query sources, 1.2 only adds
-/// workflows and 1.3 only adds row policies and user attributes, so every older document is also valid in a newer version and upgrading changes
-/// nothing but `schema_version`.
-pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3"];
+/// workflows, 1.3 only adds row policies and user attributes and 1.4 only adds the REST API, so
+/// every older document is also valid in a newer version and upgrading changes nothing but
+/// `schema_version`.
+pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3", "1.4"];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
@@ -229,6 +230,8 @@ fn canonicalize(definition: ApplicationDefinition) -> Result<ValidatedDefinition
     })
 }
 
+#[cfg(test)]
+mod rest_api_tests;
 #[cfg(test)]
 mod row_policy_tests;
 #[cfg(test)]

@@ -40,7 +40,7 @@ cargo run -q -p rustapex-cli -- user sign-out budi         # forced sign-out
 cargo run -q -p rustapex-cli -- user grant budi DEVELOPER   # platform roles: ADMIN, DEVELOPER, AUDITOR
 cargo run -q -p rustapex-cli -- user revoke budi DEVELOPER
 
-# Personal API tokens (secret printed once; scopes apps:read, apps:write, roles:manage, webhooks:manage, audit:read)
+# Personal API tokens (secret printed once; scopes apps:read, apps:write, roles:manage, webhooks:manage, audit:read, data:api)
 cargo run -q -p rustapex-cli -- token create budi --name laptop --scope apps:read --scope apps:write
 cargo run -q -p rustapex-cli -- token list budi
 cargo run -q -p rustapex-cli -- token revoke <token-id>
@@ -103,6 +103,9 @@ curl -s localhost:8080/api/v1/runtime/apps/hello | jq
 # report rows (anonymous for public apps; signed-in apps need the session cookie): page, page_size, sort (-col = desc), filter=col:op:value, q, columns=a,b, total
 curl -s 'localhost:8080/api/v1/runtime/apps/reports/regions/requests/rows?sort=-amount&filter=department:eq:IT&total=true' | jq
 curl -s 'localhost:8080/api/v1/runtime/apps/hello/page?path=/about' | jq
+# application REST API (E11-001): a token with the data:api scope; the OpenAPI document describes the rest
+curl -s -H "Authorization: Bearer $DATA_TOKEN" localhost:8080/api/v1/rest/purchase-request/openapi.json | jq .paths
+curl -s -H "Authorization: Bearer $DATA_TOKEN" 'localhost:8080/api/v1/rest/purchase-request/purchase_requests?sort=-amount&total=true' | jq
 ```
 
 Error responses always look like:

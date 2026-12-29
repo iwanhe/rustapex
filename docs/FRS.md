@@ -176,7 +176,10 @@ transitive, no overlap, never for one's own request; [ADR-0025](adr/0025-workflo
 ## 10. REST APIs (FR-API)
 
 Generated CRUD API, custom APIs, OpenAPI, authentication, authorization; rate limiting, webhooks and
-versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐. Background jobs ✅
+versioning (P1). **Status:** platform and runtime APIs ✅; generated CRUD API with OpenAPI ✅
+(E11-001, ADR-0031: resources declared in metadata schema 1.4, bearer token with `data:api` or
+session, application roles and row policies, audited writes, OpenAPI 3.1 per application at
+`/api/v1/rest/{app}/openapi.json`); custom APIs ☐. Background jobs ✅
 (E11-004, ADR-0026). A PostgreSQL queue claimed with `skip locked` under a lease runs each job
 exactly once across replicas while workers are up. It retries with exponential backoff and ends
 failing jobs as `dead` (audited). Schedules enqueue one job per slot. The `job_events` trail is
@@ -223,7 +226,7 @@ DEVELOPER and application users get `403`.
 | NFR-010 | Observability | Logs, metrics, tracing | ◐ structured logs, request IDs |
 | NFR-011 | Testability | Unit, integration, E2E | ◐ unit + integration + compose smoke |
 | NFR-012 | Accessibility | WCAG 2.1 AA | ◐ semantic markup |
-| NFR-013 | API documentation | OpenAPI | ☐ |
+| NFR-013 | API documentation | OpenAPI | ◐ OpenAPI 3.1 per application REST API (E11-001); platform API not yet |
 | NFR-014 | Metadata portability | YAML/JSON | ✅ |
 | NFR-015 | Upgradeability | Versioned metadata migrations | ◐ `schema_version` |
 

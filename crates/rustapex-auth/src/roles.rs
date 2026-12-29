@@ -96,16 +96,24 @@ pub enum Permission {
     /// Browse and export the audit trail (E07-013).
     #[serde(rename = "audit:read")]
     AuditRead,
+    /// Call an application's REST API (E11-001, ADR-0031). Every user holds it, platform role or
+    /// not: the application's roles and row policies decide what each call may reach.
+    #[serde(rename = "data:api")]
+    DataApi,
 }
 
 impl Permission {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
         Self::WebhooksManage,
         Self::AuditRead,
+        Self::DataApi,
     ];
+
+    /// Permissions every user holds, whatever their platform roles.
+    pub const BASELINE: [Self; 1] = [Self::DataApi];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -115,6 +123,7 @@ impl Permission {
             Self::RolesManage => "roles:manage",
             Self::WebhooksManage => "webhooks:manage",
             Self::AuditRead => "audit:read",
+            Self::DataApi => "data:api",
         }
     }
 }

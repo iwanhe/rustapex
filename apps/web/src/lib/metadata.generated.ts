@@ -184,13 +184,13 @@ export type OrderBy = {
 export type BindName = string;
 
 /**
- * Metadata schema v1.3 (1.0, 1.1 and 1.2 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.4 (1.0 to 1.3 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -210,6 +210,7 @@ export interface RustAPEXApplicationDefinition {
    * Row-level access policies (schema 1.3). A policy limits which rows of a table a viewer can read, create, change, delete or submit, in every region, form, list of values, query and workflow action of the application. Enforced on the server.
    */
   row_policies?: RowPolicy[];
+  rest_api?: RestApi;
 }
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -815,12 +816,75 @@ export interface RowCondition {
   username?: true;
 }
 /**
+ * REST API of the application (schema 1.4, E11-001). Nothing is exposed unless it is listed here; every call needs a signed-in user or a personal API token, and the application roles named here.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "rest_api".
+ */
+export interface RestApi {
+  /**
+   * @minItems 1
+   */
+  resources: [RestResource, ...RestResource[]];
+}
+/**
+ * Generated CRUD endpoints over one table: `/api/v1/rest/{app}/{name}` and `/api/v1/rest/{app}/{name}/{key}`. Row policies apply as in the runtime.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "rest_resource".
+ */
+export interface RestResource {
+  name: Identifier;
+  description?: PlainText;
+  source: TableSource;
+  /**
+   * @minItems 1
+   */
+  operations: ["list" | "get" | "create" | "update" | "delete", ...("list" | "get" | "create" | "update" | "delete")[]];
+  /**
+   * Listed columns that create and update may not set (the primary key never can).
+   */
+  read_only_columns?: ColumnName[];
+  authorization: Authorization1;
+  write_authorization?: Authorization2;
+}
+/**
+ * Declarative table source.
+ */
+export interface TableSource {
+  datasource: Identifier;
+  schema?: ColumnName;
+  table: ColumnName;
+  primary_key?: ColumnName;
+  columns?: ColumnName[];
+  order_by?: OrderBy;
+  page_size?: number;
+}
+/**
+ * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
+ */
+export interface Authorization1 {
+  /**
+   * @minItems 1
+   */
+  roles: [RoleName, ...RoleName[]];
+}
+/**
+ * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
+ */
+export interface Authorization2 {
+  /**
+   * @minItems 1
+   */
+  roles: [RoleName, ...RoleName[]];
+}
+/**
  * Declarative table source.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
  * via the `definition` "table_source".
  */
-export interface TableSource {
+export interface TableSource1 {
   datasource: Identifier;
   schema?: ColumnName;
   table: ColumnName;

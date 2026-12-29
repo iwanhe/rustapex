@@ -8,14 +8,16 @@
 # a query among them, are kept per user (ADR-0022). Schema 1.2 adds the approval workflow at the
 # end of this file (E09-001, ADR-0023): department approval, then finance review above
 # Rp 50,000,000. Schema 1.3 adds row policies (E07-012, ADR-0029): a requester sees and changes
-# only the requests of their own department; approvers and finance see all of them.
+# only the requests of their own department; approvers and finance see all of them. Schema 1.4
+# adds the REST API (E11-001, ADR-0031): purchase requests and departments over
+# `/api/v1/rest/purchase-request`, with an OpenAPI document; the status stays the workflow's.
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.3"
+schema_version: "1.4"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.7.0
+  version: 1.8.0
   home_page: request_list
   settings:
     theme: default
@@ -323,3 +325,38 @@ workflows:
         name: Rejected
         status: REJECTED
         outcome: rejected
+
+# REST API (schema 1.4, E11-001): the same roles and row policies as the pages. Requesters
+# create and change requests; the status changes only through the approval workflow.
+rest_api:
+  resources:
+    - name: purchase_requests
+      description: Purchase requests
+      source:
+        datasource: primary
+        table: purchase_requests
+        primary_key: id
+        columns: [id, request_number, request_date, department, description, amount, status, created_at]
+        order_by:
+          - column: request_date
+            direction: desc
+          - column: request_number
+            direction: desc
+      operations: [list, get, create, update]
+      read_only_columns: [request_number, status, created_at]
+      authorization:
+        roles: [APP_USER, APPROVER, FINANCE]
+      write_authorization:
+        roles: [APP_USER]
+    - name: departments
+      description: Departments
+      source:
+        datasource: primary
+        table: departments
+        primary_key: code
+        columns: [code, name]
+        order_by:
+          - column: name
+      operations: [list, get]
+      authorization:
+        roles: [APP_USER, APPROVER, FINANCE]
