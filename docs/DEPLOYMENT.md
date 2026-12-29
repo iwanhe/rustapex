@@ -33,6 +33,8 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_LOG_FORMAT` | `pretty` (`json` in the image) | Log format. |
 | `RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME` / `RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD` | unset | Initial user created on first start when no users exist. Password from a secret, never logged. Empty values count as unset; a password without a username is a startup error. At every start, if no active user holds ADMIN, the bootstrap user (if it exists and is active) is granted ADMIN; this is also the upgrade path from the interim admin token. |
 | `RUSTAPEX_BOOTSTRAP_API_TOKEN` | unset | Personal API token (`rpx_` + 64 hex) registered for the bootstrap user with scopes `apps:read`, `apps:write` and no expiry, for automation such as the Compose `seed` job. Stored as SHA-256 only; never logged. Revoke it with `rustapex token revoke` and unset it once no longer needed. |
+| `RUSTAPEX_ENVIRONMENT` | `development` | Name of the environment this server serves (`qa`, `production` …), recorded on every deployment and shown by `rustapex app environment`. |
+| `RUSTAPEX_DEPLOY_APPROVAL` | `none` | `required`: deployments and rollbacks wait for another user's approval, and applications cannot be created, saved, generated, published or archived directly (409 `protected_environment`). Use it in production. |
 | `RUSTAPEX_TRUSTED_PROXIES` | empty | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is believed (the web app, load balancers). Without it, every user behind a proxy shares one address for rate limits and audit. Compose sets the Docker network range. |
 | `RUSTAPEX_ALLOWED_ORIGINS` | empty | Extra browser origins allowed to send state-changing requests directly to the server (same-host is always allowed). |
 | `RUSTAPEX_RATE_LIMIT_PER_SECOND` / `RUSTAPEX_RATE_LIMIT_BURST` | `50` / `100` | Global per-client-IP request limit (`429` + `Retry-After`); `0` disables. Per instance. |
@@ -150,11 +152,43 @@ and the actual value is supplied by the environment (env var, Docker/Kubernetes 
 Development → QA → UAT → Production
 ```
 
-Metadata flows through Git: export (`rustapex app export`) → pull request → CI validation
-(`rustapex app validate`, `rustapex app migrate --check`) → a deployment package per version →
-deploy per environment (`rustapex app deploy`) → rollback with `rustapex app rollback --revision n`.
-Each environment has its own RustAPEX server and platform database; the same package goes to
-each. Environment promotion with an approval gate for production is E10-007 (Session 22).
+Each environment has its own RustAPEX server and platform database (and its own application
+databases); `RUSTAPEX_ENVIRONMENT` names it. The same package travels through them: it is built
+once from Git, deployed to development or QA, and **promoted**: `rustapex app promote <slug>
+--from <QA server>` fetches the package that produced what is live on QA and deploys exactly that
+package to the server in `RUSTAPEX_URL`, recording where it came from ([ADR-0034](adr/0034-environments-and-approved-deployments.md)).
+
+A server started with `RUSTAPEX_DEPLOY_APPROVAL=required` (production) never changes an
+application on one person's word:
+
+- `rustapex app deploy` / `promote` and `rustapex app rollback` create a **pending** deployment
+  (202) that runs nothing; at most one waits per application;
+- another user with `deployments:approve` (ADMIN) runs `rustapex app approve <id> [--comment …]`,
+  which runs it; the requester cannot approve their own, even as ADMIN;
+- `rustapex app reject <id>` rejects it (an approver) or withdraws it (the requester);
+- creating, saving, generating, publishing and archiving through the Builder or the API are
+  refused with 409 `protected_environment`; role assignment, user attributes and webhooks stay
+  available.
+
+Every request and decision is audited (`deploy_requested`, `deploy_approved`, `deploy_rejected`,
+`deploy`, `deploy_failed`) and listed by `rustapex app deployments [slug] [--status pending]`.
+Rollback restores metadata only (expand/contract migrations, ADR-0033).
+
+### Deploying from Git (E10-009)
+
+`.github/workflows/rustapex-app.yml` is a reusable GitHub Actions workflow for application
+repositories. Every call validates the metadata, checks it is at the latest schema version
+(`rustapex app migrate --check`) and builds the package (artifact `rustapex-package`); with
+`deploy: true` it deploys it to `url`, or with `promote-from-url` promotes the package live there.
+`environment` applies a GitHub Environment's protection rules first, a second gate next to the
+server's approval. `rustapex init` writes a workflow that calls it (build on every push, QA on
+`main`, production on request), and [`examples/git-deploy`](../examples/git-deploy) is a complete
+sample. CI runs that sample from Git to a development server and through an approved promotion
+and rollback on a production server (`tests/deploy/git-deploy.sh`).
+
+Tokens, one per server: `rustapex token create <user> --name ci-deploy --scope apps:read --scope
+apps:write --scope apps:deploy` (with Compose: `docker compose exec server rustapex token create …`).
+Approvers use their own token with `deployments:approve`.
 
 ### Deployment packages (E10-006, [ADR-0033](adr/0033-deployment-packages.md))
 

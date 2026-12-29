@@ -1,51 +1,50 @@
-name: RustAPEX metadata
+# Validates and packages {{name}} on every push and pull request, deploys main to QA, and
+# promotes the package live in QA to production on request (E10-009). See
+# https://github.com/iwanhe/rustapex/blob/main/docs/DEPLOYMENT.md#environments-and-promotion
+#
+# Repository settings: variables RUSTAPEX_QA_URL and RUSTAPEX_PROD_URL; secrets
+# RUSTAPEX_QA_TOKEN and RUSTAPEX_PROD_TOKEN (personal API tokens with apps:read, apps:write
+# and apps:deploy on each server); GitHub Environments `qa` and `production`.
+# Pin `@main` and `rustapex-ref` to a released tag (v0.5.0 or later) that fits your servers.
+
+name: RustAPEX
 
 on:
   push:
   pull_request:
   workflow_dispatch:
     inputs:
-      deploy:
-        description: Import and publish app.yaml to RUSTAPEX_URL
+      promote:
+        description: Promote the package live in QA to production
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-env:
-  # Pin a released version (`--tag vX.Y.Z`) or a commit (`--rev …`) once one fits your server.
-  RUSTAPEX_CLI_INSTALL: cargo install --locked --git https://github.com/iwanhe/rustapex rustapex-cli
-
 jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/rustapex
-          key: rustapex-cli-${{ runner.os }}-{{version}}
-      - name: Install the rustapex CLI
-        run: command -v rustapex || $RUSTAPEX_CLI_INSTALL
-      - name: Validate metadata
-        run: rustapex app validate app.yaml
+  build:
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
 
-  deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy
-    needs: validate
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/rustapex
-          key: rustapex-cli-${{ runner.os }}-{{version}}
-      - name: Install the rustapex CLI
-        run: command -v rustapex || $RUSTAPEX_CLI_INSTALL
-      - name: Import and publish
-        env:
-          RUSTAPEX_URL: ${{ vars.RUSTAPEX_URL }}
-          RUSTAPEX_TOKEN: ${{ secrets.RUSTAPEX_TOKEN }}
-        run: rustapex app import app.yaml --publish
+  qa:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.RUSTAPEX_QA_URL != ''
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+    with:
+      deploy: true
+      environment: qa
+      url: ${{ vars.RUSTAPEX_QA_URL }}
+    secrets:
+      token: ${{ secrets.RUSTAPEX_QA_TOKEN }}
+
+  production:
+    if: github.event_name == 'workflow_dispatch' && inputs.promote
+    uses: iwanhe/rustapex/.github/workflows/rustapex-app.yml@main
+    with:
+      deploy: true
+      environment: production
+      url: ${{ vars.RUSTAPEX_PROD_URL }}
+      promote-from-url: ${{ vars.RUSTAPEX_QA_URL }}
+    secrets:
+      token: ${{ secrets.RUSTAPEX_PROD_TOKEN }}
+      from-token: ${{ secrets.RUSTAPEX_QA_TOKEN }}

@@ -192,7 +192,112 @@ pub async fn deploy(client: &Client, file: &Path) -> anyhow::Result<ExitCode> {
         Package::from_json(&text).with_context(|| format!("{} is not usable", file.display()))?;
     let body = serde_json::to_value(&package)?;
     let res = client.post_json("/api/v1/deployments", Some(&body)).await?;
+    print_deployment(&res["deployment"]);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Fetches the package live for `slug` on `source` and deploys it to `target`.
+pub async fn promote(source: &Client, target: &Client, slug: &str) -> anyhow::Result<ExitCode> {
+    let env = source.get_json("/api/v1/environment").await?;
+    let from_env = env["name"].as_str().unwrap_or("unknown").to_owned();
+    let app = source
+        .get_json(&format!("/api/v1/applications/{}", encode(slug)))
+        .await?;
+    let Some(live) = app["application"]["published_revision"].as_i64() else {
+        bail!("`{slug}` has no live revision in {from_env}");
+    };
+    // The newest successful package deployment whose result is what is live there now.
+    let list = source
+        .get_json(&format!(
+            "/api/v1/deployments?application={}&status=succeeded&kind=package&limit=500",
+            encode(slug)
+        ))
+        .await?;
+    let deployments = list["deployments"].as_array().cloned().unwrap_or_default();
+    let Some(origin) = deployments
+        .iter()
+        .find(|d| d["revision"].as_i64() == Some(live))
+    else {
+        bail!(
+            "r{live} of `{slug}` in {from_env} did not come from a deployment package; \
+             deploy a package there first"
+        );
+    };
+    let id = origin["id"].as_str().unwrap_or_default().to_owned();
+    let package = source
+        .get_json(&format!("/api/v1/deployments/{id}/package"))
+        .await?;
+    // Never trust what came over the wire: verify it here as well.
+    let (verified, _) = Package::from_json(&package.to_string())
+        .with_context(|| format!("the package of deployment {id} in {from_env}"))?;
+    if Some(verified.digest.as_str()) != origin["package_digest"].as_str() {
+        bail!("the package of deployment {id} in {from_env} does not match its recorded digest");
+    }
+    println!(
+        "  promoting {} {} from {from_env} (deployment {id}, {})",
+        verified.application.slug, verified.application.version, verified.digest
+    );
+    let body = serde_json::json!({
+        "package": package,
+        "promoted_from": { "environment": from_env, "deployment": id },
+    });
+    let res = target.post_json("/api/v1/deployments", Some(&body)).await?;
+    print_deployment(&res["deployment"]);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Approves or rejects a pending deployment.
+pub async fn decide(
+    client: &Client,
+    id: &str,
+    what: &str,
+    comment: Option<String>,
+) -> anyhow::Result<ExitCode> {
+    let id = uuid::Uuid::parse_str(id.trim()).context("deployment id")?;
+    let body = comment.map(|c| serde_json::json!({ "comment": c }));
+    let res = client
+        .post_json(&format!("/api/v1/deployments/{id}/{what}"), body.as_ref())
+        .await?;
     let d = &res["deployment"];
+    if d["status"] == "rejected" {
+        println!(
+            "✔ rejected deployment {id} of {}",
+            d["slug"].as_str().unwrap_or("?")
+        );
+    } else {
+        print_deployment(d);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Prints a deployment that waits for approval.
+pub fn print_pending(d: &serde_json::Value) {
+    let what = if d["kind"] == "rollback" {
+        format!(
+            "rollback of {} to r{}",
+            d["slug"].as_str().unwrap_or("?"),
+            d["target_revision"]
+        )
+    } else {
+        format!(
+            "deployment of {} {}",
+            d["slug"].as_str().unwrap_or("?"),
+            d["version"].as_str().unwrap_or("?")
+        )
+    };
+    let id = d["id"].as_str().unwrap_or("?");
+    println!(
+        "⏳ {what} waits for approval in {} (deployment {id})",
+        d["environment"].as_str().unwrap_or("?")
+    );
+    println!("   another user approves it with: rustapex app approve {id}");
+}
+
+fn print_deployment(d: &serde_json::Value) {
+    if d["status"] == "pending" {
+        print_pending(d);
+        return;
+    }
     let scripts = d["scripts"].as_array().cloned().unwrap_or_default();
     let applied: Vec<&serde_json::Value> = scripts
         .iter()
@@ -207,26 +312,41 @@ pub async fn deploy(client: &Client, file: &Path) -> anyhow::Result<ExitCode> {
         );
     }
     let live = if d["published"].as_bool().unwrap_or(false) {
-        format!("published r{}", d["revision"])
+        format!("r{} is live", d["revision"])
     } else {
         format!("r{} was already live", d["revision"])
     };
+    let what = if d["kind"] == "rollback" {
+        format!("rolled back {}", d["slug"].as_str().unwrap_or("?"))
+    } else {
+        format!(
+            "deployed {} {}: {} script(s) applied, {} already applied",
+            d["slug"].as_str().unwrap_or("?"),
+            d["version"].as_str().unwrap_or("?"),
+            applied.len(),
+            scripts.len() - applied.len()
+        )
+    };
     println!(
-        "✔ deployed {} {}: {} script(s) applied, {} already applied; {live} (deployment {})",
-        package.application.slug,
-        package.application.version,
-        applied.len(),
-        scripts.len() - applied.len(),
+        "✔ {what}; {live} in {} (deployment {})",
+        d["environment"].as_str().unwrap_or("?"),
         d["id"].as_str().unwrap_or("?")
     );
-    Ok(ExitCode::SUCCESS)
 }
 
 /// Lists deployments, newest first.
-pub async fn list(client: &Client, slug: Option<&str>, limit: u32) -> anyhow::Result<ExitCode> {
+pub async fn list(
+    client: &Client,
+    slug: Option<&str>,
+    status: Option<&str>,
+    limit: u32,
+) -> anyhow::Result<ExitCode> {
     let mut path = format!("/api/v1/deployments?limit={limit}");
     if let Some(slug) = slug {
         path.push_str(&format!("&application={}", encode(slug)));
+    }
+    if let Some(status) = status {
+        path.push_str(&format!("&status={}", encode(status)));
     }
     let body = client.get_json(&path).await?;
     let rows = body["deployments"].as_array().cloned().unwrap_or_default();
@@ -237,16 +357,26 @@ pub async fn list(client: &Client, slug: Option<&str>, limit: u32) -> anyhow::Re
         let applied = d["scripts"].as_array().map_or(0, |s| {
             s.iter().filter(|s| s["outcome"] == "applied").count()
         });
+        let what = if d["kind"] == "rollback" {
+            format!("rollback to r{}", d["target_revision"])
+        } else {
+            format!("{applied} script(s) applied")
+        };
+        let decided = d["decided_by"]
+            .as_str()
+            .map(|u| format!(", decided by {u}"))
+            .unwrap_or_default();
         println!(
-            "{}  {:<24} {:<12} {:<9} {:<5} {} script(s) applied  by {}{}",
+            "{}  {}  {:<12} {:<20} {:<10} {:<9} {:<5} {what}  by {}{decided}{}",
             d["started_at"].as_str().unwrap_or("?"),
+            d["id"].as_str().unwrap_or("?"),
+            d["environment"].as_str().unwrap_or("?"),
             d["slug"].as_str().unwrap_or("?"),
             d["version"].as_str().unwrap_or("?"),
             d["status"].as_str().unwrap_or("?"),
             d["revision"]
                 .as_i64()
                 .map_or_else(|| "-".to_owned(), |r| format!("r{r}")),
-            applied,
             d["deployed_by"].as_str().unwrap_or("?"),
             d["error"]
                 .as_str()

@@ -34,10 +34,38 @@ All notable changes to this project are documented here. The format follows
     deployments` list them; audit actions `deploy` and `deploy_failed`.
   - **Rollback** restores metadata only; write migrations expand/contract.
 
+- Environments, promotion and approval (E10-007, #67, ADR-0034):
+  - **Environment.** `RUSTAPEX_ENVIRONMENT` names the server's environment (recorded on every
+    deployment); `RUSTAPEX_DEPLOY_APPROVAL=required` makes it a protected environment.
+    `GET /api/v1/environment`, `rustapex app environment`.
+  - **Approval.** In a protected environment a deployment or rollback is stored as `pending` (202)
+    and runs only when another user with the new permission `deployments:approve` (ADMIN) approves
+    it (`POST /api/v1/deployments/{id}/approve`, `rustapex app approve <id> [--comment]`); nobody
+    approves their own request. `reject` rejects or withdraws. One pending deployment per
+    application. Creating, saving, generating, publishing and archiving applications directly are
+    refused with 409 `protected_environment`; `rustapex app rollback` becomes a pending rollback.
+  - **Promotion.** Deployments keep their package (`GET /api/v1/deployments/{id}/package`);
+    `rustapex app promote <slug> --from <server>` deploys here exactly the package live there,
+    verified again, and records `promoted_from`.
+  - **History.** Migration `20261229000009_deployment_approval`: environment, kind, package,
+    target revision, origin, requester and decision on `application_deployments`;
+    `GET /api/v1/deployments/{id}`, filters `status` and `kind`, `rustapex app deployments --status`.
+
+- Deploying from Git (E10-009, #68, ADR-0034):
+  - **Reusable workflow** `.github/workflows/rustapex-app.yml`: validate, `migrate --check`,
+    package (artifact), then deploy or promote, optionally in a GitHub Environment.
+  - **`rustapex init`** writes a workflow that calls it (build on every push, QA on `main`,
+    production on request) and `migrations/README.md`.
+  - **Sample** `examples/git-deploy` (Release Notes). CI deploys it from Git to a development
+    server, promotes it to an approval-protected production server, ships a second version and
+    rolls back (`tests/deploy/git-deploy.sh`) — the Phase 4 acceptance criteria.
+
 ### Security
 
 - New permission and token scope `apps:deploy` (ADMIN only): deploying runs SQL against application
   databases. Tokens created before this release do not have it; create a new token for CI.
+- New permission and token scope `deployments:approve` (ADMIN only), and protected environments
+  (`RUSTAPEX_DEPLOY_APPROVAL=required`) where no single user changes an application.
 
 ## [0.4.0] — 2026-12-29 — Enterprise Essentials (Phase 3)
 

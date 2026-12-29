@@ -11,6 +11,7 @@ use rustapex_workflow::WorkflowEngine;
 use sqlx::PgPool;
 
 use crate::datasources::{DatasourceRegistry, EnvSecrets, SecretResolver};
+use crate::environment::EnvironmentConfig;
 use crate::metadata_cache::{self, MetadataCache};
 use crate::security::{LoginThrottle, RateLimiter, SecurityConfig};
 use crate::workflows::RegistrySubjects;
@@ -38,6 +39,7 @@ struct Inner {
     jobs: JobQueue,
     webhooks: WebhookStore,
     outbound: OutboundClient,
+    environment: EnvironmentConfig,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -49,6 +51,7 @@ pub struct AppStateBuilder {
     security: SecurityConfig,
     metadata_cache_ttl: std::time::Duration,
     outbound: OutboundPolicy,
+    environment: EnvironmentConfig,
 }
 
 impl AppStateBuilder {
@@ -56,6 +59,13 @@ impl AppStateBuilder {
     #[must_use]
     pub fn outbound(mut self, policy: OutboundPolicy) -> Self {
         self.outbound = policy;
+        self
+    }
+
+    /// The environment this server serves and whether deployments need approval (E10-007).
+    #[must_use]
+    pub fn environment(mut self, environment: EnvironmentConfig) -> Self {
+        self.environment = environment;
         self
     }
 
@@ -113,6 +123,7 @@ impl AppStateBuilder {
                 login_throttle: LoginThrottle::new(self.security.login_throttle),
                 rate_limiter: RateLimiter::new(self.security.rate_limit),
                 security: self.security,
+                environment: self.environment,
             }),
         }
     }
@@ -128,6 +139,7 @@ impl AppState {
             security: SecurityConfig::default(),
             metadata_cache_ttl: metadata_cache::DEFAULT_TTL,
             outbound: OutboundPolicy::default(),
+            environment: EnvironmentConfig::default(),
         }
     }
 
@@ -182,6 +194,12 @@ impl AppState {
     #[must_use]
     pub fn outbound(&self) -> &OutboundClient {
         &self.inner.outbound
+    }
+
+    /// The environment this server serves (E10-007).
+    #[must_use]
+    pub fn environment_config(&self) -> &EnvironmentConfig {
+        &self.inner.environment
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

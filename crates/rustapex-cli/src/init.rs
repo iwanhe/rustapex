@@ -1,7 +1,8 @@
 //! `rustapex init <dir>` (E10-001): a starting point for a metadata repository.
 //!
-//! Writes `app.yaml`, `.env.example`, `compose.yaml`, `README.md`, `.gitignore` and a CI
-//! workflow. Never overwrites: when any of these files already exists, nothing is written.
+//! Writes `app.yaml`, `.env.example`, `compose.yaml`, `README.md`, `.gitignore`,
+//! `migrations/README.md` and a workflow that packages, deploys and promotes the application
+//! (E10-009). Never overwrites: when any of these files already exists, nothing is written.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,10 @@ const FILES: &[(&str, &str)] = &[
     (
         ".github/workflows/rustapex.yml",
         include_str!("../templates/init/workflow.yml"),
+    ),
+    (
+        "migrations/README.md",
+        include_str!("../templates/init/migrations.md"),
     ),
 ];
 
@@ -218,9 +223,11 @@ mod tests {
         assert!(compose.contains("name: sales-orders"));
         let workflow = std::fs::read_to_string(dir.join(".github/workflows/rustapex.yml")).unwrap();
         assert!(
-            workflow.contains("${{ secrets.RUSTAPEX_TOKEN }}"),
+            workflow.contains("${{ secrets.RUSTAPEX_QA_TOKEN }}"),
             "GitHub expressions kept"
         );
+        assert!(workflow.contains("rustapex-app.yml@main"));
+        assert!(workflow.contains("# Validates and packages Sales Orders"));
         assert!(
             std::fs::read_to_string(dir.join(".gitignore"))
                 .unwrap()

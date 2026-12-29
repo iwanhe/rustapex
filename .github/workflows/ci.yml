@@ -279,6 +279,41 @@ jobs:
           active=$(docker compose -f deploy/compose/compose.yaml --env-file .env exec -T postgres \
             psql -U rustapex -d rustapex -tAc "select count(*) from api_tokens where name = 'purchase-request-setup' and revoked_at is null")
           test "$active" = 0 || { echo "::error::setup token left active"; exit 1; }
+      - name: Deploy from Git, promote with approval, roll back (Phase 4 acceptance)
+        run: |
+          set -euo pipefail
+          set -a; source .env; set +a
+          compose="docker compose -f $GITHUB_WORKSPACE/deploy/compose/compose.yaml --env-file $GITHUB_WORKSPACE/.env"
+          net=rustapex_default
+          image=rustapex/runtime:dev
+          tok() { grep -o -m1 'rpx_[0-9a-f]\{64\}'; }
+          # A second server and database play production, which requires approval.
+          prod_db="postgres://rustapex:$POSTGRES_PASSWORD@postgres:5432/rustapex_prod"
+          $compose exec -T postgres psql -U rustapex -d rustapex -qc 'create database rustapex_prod'
+          docker run -d --name rustapex-prod --network "$net" \
+            -e DATABASE_URL="$prod_db" -e RUSTAPEX_DB_PRIMARY="$prod_db" \
+            -e RUSTAPEX_ENVIRONMENT=production -e RUSTAPEX_DEPLOY_APPROVAL=required \
+            -e RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e RUSTAPEX_BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 16)" \
+            "$image" server --migrate
+          for _ in $(seq 60); do
+            docker exec rustapex-prod rustapex doctor --url http://127.0.0.1:8080 --health-only >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker exec rustapex-prod rustapex doctor --url http://127.0.0.1:8080 --health-only
+          DEV_TOKEN=$($compose exec -T server rustapex token create "$RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME" \
+            --name ci-deploy --scope apps:read --scope apps:write --scope apps:deploy | tok)
+          PROD_TOKEN=$(docker exec rustapex-prod rustapex token create admin --name ci-deploy | tok)
+          openssl rand -hex 16 | docker exec -i rustapex-prod rustapex user create release-manager --password-stdin
+          docker exec rustapex-prod rustapex user grant release-manager ADMIN
+          APPROVER_TOKEN=$(docker exec rustapex-prod rustapex token create release-manager --name ci-approve \
+            --scope apps:read --scope apps:write --scope deployments:approve | tok)
+          WORK=$(mktemp -d)
+          export DEV_TOKEN PROD_TOKEN APPROVER_TOKEN WORK
+          export RX="docker run --rm --network $net -v $WORK:/work -w /work -e RUSTAPEX_URL -e RUSTAPEX_TOKEN -e RUSTAPEX_FROM_URL -e RUSTAPEX_FROM_TOKEN $image"
+          export PROD_SQL="$compose exec -T postgres psql -U rustapex -d rustapex_prod -tAc"
+          export DEV_URL=http://server:8080 PROD_URL=http://rustapex-prod:8080
+          tests/deploy/git-deploy.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -303,7 +338,11 @@ jobs:
           if-no-files-found: ignore
       - name: Logs
         if: always()
-        run: docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color
+        run: |
+          docker compose -f deploy/compose/compose.yaml --env-file .env logs --no-color
+          docker logs rustapex-prod || true
       - name: Tear down
         if: always()
-        run: docker compose -f deploy/compose/compose.yaml --env-file .env down -v
+        run: |
+          docker rm -f rustapex-prod || true
+          docker compose -f deploy/compose/compose.yaml --env-file .env down -v

@@ -152,6 +152,14 @@ struct ServerArgs {
     /// Public address of the web app, for links in emails (https://apps.example.com).
     #[arg(long, env = "RUSTAPEX_PUBLIC_URL")]
     public_url: Option<String>,
+    /// Name of the environment this server serves (development, qa, uat, production …),
+    /// recorded on every deployment.
+    #[arg(long, env = "RUSTAPEX_ENVIRONMENT", default_value = "development")]
+    environment: String,
+    /// `required`: deployments and rollbacks wait for another user's approval, and metadata
+    /// changes only through them (use it in production). `none`: deployments run at once.
+    #[arg(long, env = "RUSTAPEX_DEPLOY_APPROVAL", value_enum, default_value_t = DeployApprovalArg::None)]
+    deploy_approval: DeployApprovalArg,
     /// Hosts outbound requests such as webhooks may reach (comma-separated host names,
     /// `*.example.com` patterns or IP addresses). Empty: any public HTTPS host.
     #[arg(long, env = "RUSTAPEX_OUTBOUND_ALLOWED_HOSTS", default_value = "")]
@@ -343,6 +351,12 @@ enum LogFormatArg {
     Json,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum DeployApprovalArg {
+    None,
+    Required,
+}
+
 #[derive(Debug, Subcommand)]
 enum DbCommand {
     /// Apply pending platform migrations.
@@ -479,8 +493,46 @@ enum AppCommand {
     Deployments {
         /// Only this application.
         slug: Option<String>,
+        /// Only deployments in this state: pending, rejected, succeeded, failed.
+        #[arg(long)]
+        status: Option<String>,
         #[arg(long, default_value_t = 20)]
         limit: u32,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Deploy to this server the package that is live for an application on another server
+    /// (e.g. QA → production), exactly as it was deployed there (E10-007).
+    Promote {
+        slug: String,
+        /// Server the package comes from.
+        #[arg(long, env = "RUSTAPEX_FROM_URL")]
+        from: String,
+        /// Personal API token (`apps:read`) on the server the package comes from.
+        #[arg(long, env = "RUSTAPEX_FROM_TOKEN", hide_env_values = true)]
+        from_token: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Approve a pending deployment or rollback and run it (needs `deployments:approve`;
+    /// nobody approves their own request).
+    Approve {
+        deployment: String,
+        #[arg(long)]
+        comment: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Reject a pending deployment or rollback, or withdraw your own.
+    Reject {
+        deployment: String,
+        #[arg(long)]
+        comment: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Show the server's environment and whether deployments need approval.
+    Environment {
         #[command(flatten)]
         remote: RemoteArgs,
     },
@@ -606,6 +658,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 jobs_retention: std::time::Duration::from_secs(
                     args.jobs_retention_days.saturating_mul(86_400),
                 ),
+                environment: rustapex_server::EnvironmentConfig::new(
+                    &args.environment,
+                    args.deploy_approval == DeployApprovalArg::Required,
+                )
+                .map_err(anyhow::Error::msg)
+                .context("RUSTAPEX_ENVIRONMENT")?,
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -1147,11 +1205,49 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
         }
         AppCommand::Deployments {
             slug,
+            status,
             limit,
             remote,
         } => {
             let client = Client::new(&remote.url, remote.token.as_deref())?;
-            package::list(&client, slug.as_deref(), limit).await
+            package::list(&client, slug.as_deref(), status.as_deref(), limit).await
+        }
+        AppCommand::Promote {
+            slug,
+            from,
+            from_token,
+            remote,
+        } => {
+            let source = Client::new(&from, from_token.as_deref())?;
+            let target = Client::new(&remote.url, remote.token.as_deref())?;
+            package::promote(&source, &target, &slug).await
+        }
+        AppCommand::Approve {
+            deployment,
+            comment,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            package::decide(&client, &deployment, "approve", comment).await
+        }
+        AppCommand::Reject {
+            deployment,
+            comment,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            package::decide(&client, &deployment, "reject", comment).await
+        }
+        AppCommand::Environment { remote } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let env = client.get_json("/api/v1/environment").await?;
+            println!(
+                "{} (deploy approval: {}, RustAPEX {})",
+                env["name"].as_str().unwrap_or("?"),
+                env["deploy_approval"].as_str().unwrap_or("?"),
+                env["version"].as_str().unwrap_or("?")
+            );
+            Ok(ExitCode::SUCCESS)
         }
         AppCommand::List { remote } => {
             let client = Client::new(&remote.url, remote.token.as_deref())?;
@@ -1268,7 +1364,11 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
                     Some(&body),
                 )
                 .await?;
-            println!("✔ {slug} now serves r{}", res["version"]["revision"]);
+            if res["deployment"].is_object() {
+                package::print_pending(&res["deployment"]);
+            } else {
+                println!("✔ {slug} now serves r{}", res["version"]["revision"]);
+            }
             Ok(ExitCode::SUCCESS)
         }
         AppCommand::Generate {

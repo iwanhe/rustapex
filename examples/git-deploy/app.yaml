@@ -1,0 +1,38 @@
+# Sample project deployed from Git (E10-009): the metadata here, the data model in migrations/,
+# reference rows in seed/. `.github/workflows/rustapex.yml` validates and packages it on every
+# push, deploys it to QA from main and promotes the QA package to production on request.
+schema_version: "1.4"
+application:
+  id: app_release_notes
+  name: Release Notes
+  slug: release-notes
+  version: 1.0.0
+  description: Release notes per product, deployed from Git
+  home_page: notes
+  security:
+    authentication: true
+    roles: [EDITOR, READER]
+datasources:
+  primary:
+    type: postgres
+    connection_secret: RUSTAPEX_DB_PRIMARY
+pages:
+  - id: notes
+    page_number: 1
+    name: Release Notes
+    path: /notes
+    type: report
+    authorization:
+      roles: [EDITOR, READER]
+    regions:
+      - id: note_report
+        type: report
+        title: Release Notes
+        source:
+          datasource: primary
+          table: release_notes
+          primary_key: id
+          columns: [product, version, title, released_on]
+          order_by:
+            - column: released_on
+              direction: desc
