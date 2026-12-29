@@ -844,7 +844,9 @@ async fn token(cmd: TokenCommand) -> anyhow::Result<ExitCode> {
                 bail!("--expires-days must be between 1 and 365");
             }
             let user = find(username).await?;
-            let granted = permissions_of(&RoleStore::new(pool).platform_roles(user.id).await?);
+            let mut granted = permissions_of(&RoleStore::new(pool).platform_roles(user.id).await?);
+            // Every user may call application REST APIs (`data:api`, ADR-0031).
+            granted.extend(Permission::BASELINE);
             let scopes: Vec<Permission> = if scopes.is_empty() {
                 granted.iter().copied().collect()
             } else {

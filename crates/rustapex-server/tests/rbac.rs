@@ -903,7 +903,11 @@ async fn tokens_are_created_from_a_session_and_shown_once(pool: PgPool) {
     let body = created.json();
     let secret = body["token"].as_str().unwrap().to_owned();
     assert!(secret.starts_with("rpx_") && secret.len() == 68);
-    assert_eq!(body["info"]["scopes"], json!(["apps:read", "apps:write"]));
+    // Everything the roles allow, plus `data:api` (application REST APIs), which every user has.
+    assert_eq!(
+        body["info"]["scopes"],
+        json!(["apps:read", "apps:write", "data:api"])
+    );
     assert!(body["info"]["expires_at"].is_string(), "90 days by default");
     let token_id = body["info"]["id"].as_str().unwrap().to_owned();
 
@@ -936,10 +940,31 @@ async fn tokens_are_created_from_a_session_and_shown_once(pool: PgPool) {
     assert_eq!(listed.status, StatusCode::OK);
     assert!(listed.text.contains("ci-deploy") && !listed.text.contains(&secret));
 
-    // Users without a platform role cannot create tokens; nobody sees others' tokens.
+    // Users without a platform role get `data:api` only; nobody sees others' tokens.
     let joko = app.login("joko").await;
     let r = app
+        .session(
+            Method::POST,
+            tokens,
+            &joko,
+            true,
+            json!({ "name": "x", "scopes": ["apps:read"] }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app
         .session(Method::POST, tokens, &joko, true, json!({ "name": "x" }))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text);
+    assert_eq!(r.json()["info"]["scopes"], json!(["data:api"]));
+    let joko_token = r.json()["token"].as_str().unwrap().to_owned();
+    let r = app
+        .bearer(
+            Method::GET,
+            "/api/v1/applications",
+            Some(&joko_token),
+            Value::Null,
+        )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let r = app
@@ -977,8 +1002,12 @@ async fn tokens_are_created_from_a_session_and_shown_once(pool: PgPool) {
     );
 
     let created = audit(&pool, "api_token_create").await;
-    assert_eq!(created.len(), 1);
-    assert_eq!((created[0].1.as_str(), created[0].2), ("indra", true));
+    assert_eq!(created.len(), 2, "indra's and joko's");
+    assert!(
+        created
+            .iter()
+            .any(|c| (c.1.as_str(), c.2) == ("indra", true))
+    );
     assert_eq!(audit(&pool, "api_token_revoke").await.len(), 1);
     let leaked: i64 = sqlx::query_scalar(
         "select count(*) from audit_logs where coalesce(old_data::text, '') || coalesce(new_data::text, '') like '%' || $1 || '%'",

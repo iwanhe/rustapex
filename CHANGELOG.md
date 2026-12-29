@@ -16,6 +16,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Generated REST API with OpenAPI (E11-001, #57, ADR-0031):
+  - **Metadata schema 1.4.** `rest_api.resources` declares tables as resources: `primary_key`
+    and `columns` (required), `operations` (`list`, `get`, `create`, `update`, `delete`),
+    `read_only_columns`, `authorization` (required) and `write_authorization`. Publish checks the
+    tables, columns and roles. New Builder applications start at 1.4.
+  - **Endpoints.** `GET/POST /api/v1/rest/{app}/{resource}` and
+    `GET/PATCH/DELETE /api/v1/rest/{app}/{resource}/{key}`. Lists take the report parameters
+    (`page`, `page_size`, `sort`, `filter`, `q`, `columns`, `total`). Create answers `201` with
+    `Location`; an operation the resource does not offer answers `405`.
+  - **Authorization.** A personal API token with the new scope `data:api`, or a session (CSRF for
+    changes); never anonymous, even in public applications. Then the resource's application roles,
+    row policies on every list, read and write, and audit for every change and denial.
+  - **Writable columns.** Listed columns minus the key, read-only and database-generated ones; any
+    other key in a body is refused with `400`.
+  - **OpenAPI 3.1** per application at `GET /api/v1/rest/{app}/openapi.json`, built with
+    `utoipa` from the metadata and the catalogue; tests validate it against the OpenAPI 3.1 JSON
+    Schema.
+  - **Tokens.** Every user may hold `data:api` (migration `20261229000007_data_api_scope`): an
+    application user without a platform role can now create a token, with that scope only. New
+    tokens of other users get it by default next to their platform scopes.
+  - **Demo 1.8.0** (schema 1.4): `purchase_requests` (list, get, create, update; `status` read-only)
+    and `departments` (list, get). Browser test `19-rest-api`.
+
 - Interactive report features (E06-013, #50, ADR-0030):
   - **Column filters.** The toolbar's *Filter* form adds filters (equals, contains, is at least, is
     at most) on any source column; each shows as a chip that removes it. URL:

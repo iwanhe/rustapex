@@ -52,7 +52,8 @@ impl Principal {
     /// token's scopes when they use an API token.
     #[must_use]
     pub fn permissions(&self) -> BTreeSet<Permission> {
-        let granted = permissions_of(&self.platform_roles);
+        let mut granted = permissions_of(&self.platform_roles);
+        granted.extend(Permission::BASELINE);
         match &self.credential {
             Credential::Session => granted,
             Credential::ApiToken { scopes, .. } => {

@@ -64,6 +64,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
         .nest("/api/v1/audit", routes::audit::router(state.clone()))
         .nest("/api/v1/runtime", routes::runtime::router())
+        .nest("/api/v1/rest", routes::rest::router())
         .nest("/api/v1/auth", routes::auth::router())
         .fallback(routes::not_found)
         .layer(middleware::from_fn_with_state(

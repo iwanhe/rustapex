@@ -22,6 +22,68 @@ pub struct ApplicationDefinition {
     /// Row-level access policies (schema 1.3, E07-012).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_policies: Vec<RowPolicy>,
+    /// REST API (schema 1.4, E11-001).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_api: Option<RestApi>,
+}
+
+/// The application's REST API (E11-001, ADR-0031).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestApi {
+    pub resources: Vec<RestResource>,
+}
+
+/// Generated CRUD endpoints over one table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestResource {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub source: TableSource,
+    pub operations: Vec<RestOperation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_only_columns: Vec<String>,
+    pub authorization: Authorization,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_authorization: Option<Authorization>,
+}
+
+impl RestResource {
+    #[must_use]
+    pub fn allows(&self, op: RestOperation) -> bool {
+        self.operations.contains(&op)
+    }
+
+    /// Columns create and update may set: the listed ones, minus the key and read-only ones.
+    pub fn writable_columns(&self) -> impl Iterator<Item = &str> {
+        self.source
+            .columns
+            .iter()
+            .filter(|c| {
+                Some(*c) != self.source.primary_key.as_ref() && !self.read_only_columns.contains(c)
+            })
+            .map(String::as_str)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestOperation {
+    List,
+    Get,
+    Create,
+    Update,
+    Delete,
+}
+
+impl RestOperation {
+    /// Whether the operation changes data (and so needs `write_authorization` too).
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        matches!(self, Self::Create | Self::Update | Self::Delete)
+    }
 }
 
 /// Limits which rows of one table a viewer can read or write (E07-012, ADR-0029).

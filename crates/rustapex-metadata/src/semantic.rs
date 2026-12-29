@@ -22,6 +22,7 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     v.pages();
     v.workflows();
     v.row_policies();
+    v.rest_api();
     v.issues
 }
 
@@ -133,6 +134,25 @@ impl Checker<'_> {
                         let p = format!("{rbase}/buttons[{}]/authorization", button.name);
                         collect_unknown(&auth.roles, declared, &p, &mut missing);
                     }
+                }
+            }
+        }
+        if let Some(api) = &self.def.rest_api {
+            for r in &api.resources {
+                let base = format!("/rest_api/resources[{}]", r.name);
+                collect_unknown(
+                    &r.authorization.roles,
+                    declared,
+                    &format!("{base}/authorization"),
+                    &mut missing,
+                );
+                if let Some(w) = &r.write_authorization {
+                    collect_unknown(
+                        &w.roles,
+                        declared,
+                        &format!("{base}/write_authorization"),
+                        &mut missing,
+                    );
                 }
             }
         }
@@ -1113,6 +1133,73 @@ impl Checker<'_> {
                 self.push(base.clone(), format!("duplicate workflow id `{}`", wf.id));
             }
             self.workflow(wf, &base, &declared);
+        }
+    }
+
+    /// The REST API (schema 1.4, E11-001, ADR-0031): unique resource names, a known datasource,
+    /// an explicit key and column list, and read-only columns among the listed ones.
+    fn rest_api(&mut self) {
+        let Some(api) = &self.def.rest_api else {
+            return;
+        };
+        if matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3"
+        ) {
+            self.push("/rest_api", "the REST API needs `schema_version: \"1.4\"`");
+        }
+        let mut names = HashSet::new();
+        for r in &api.resources {
+            let base = format!("/rest_api/resources[{}]", r.name);
+            if !names.insert(r.name.as_str()) {
+                self.push(base.clone(), format!("duplicate resource `{}`", r.name));
+            }
+            let src = &r.source;
+            if !self.def.datasources.contains_key(&src.datasource) {
+                self.push(
+                    format!("{base}/source/datasource"),
+                    format!("unknown datasource `{}`", src.datasource),
+                );
+            }
+            if src.columns.is_empty() {
+                self.push(
+                    format!("{base}/source/columns"),
+                    "list the columns the API exposes",
+                );
+            }
+            match &src.primary_key {
+                None => self.push(
+                    format!("{base}/source/primary_key"),
+                    "a REST resource needs `source.primary_key`",
+                ),
+                Some(pk) if !src.columns.is_empty() && !src.columns.contains(pk) => self.push(
+                    format!("{base}/source/primary_key"),
+                    format!("primary key `{pk}` must be one of `source.columns`"),
+                ),
+                Some(_) => {}
+            }
+            for (i, o) in src.order_by.iter().enumerate() {
+                if !src.columns.contains(&o.column) {
+                    self.push(
+                        format!("{base}/source/order_by/{i}/column"),
+                        format!("column `{}` is not in `source.columns`", o.column),
+                    );
+                }
+            }
+            for c in &r.read_only_columns {
+                if !src.columns.contains(c) {
+                    self.push(
+                        format!("{base}/read_only_columns"),
+                        format!("column `{c}` is not in `source.columns`"),
+                    );
+                }
+            }
+            if r.write_authorization.is_some() && !r.operations.iter().any(|o| o.writes()) {
+                self.push(
+                    format!("{base}/write_authorization"),
+                    "the resource has no create, update or delete operation",
+                );
+            }
         }
     }
 

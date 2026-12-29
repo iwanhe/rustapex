@@ -52,6 +52,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | `roles:manage` | assign and remove application roles; set user attributes (row policies) | ✓ | | |
 | `webhooks:manage` | register, change, test and delete outgoing webhooks; read their deliveries | ✓ | | |
 | `audit:read` | browse and export the audit trail (Builder *Audit trail*, `GET /api/v1/audit[/export]`) | ✓ | | ✓ |
+| `data:api` | call application REST APIs (`/api/v1/rest`), within the application's roles and row policies | every user, with or without a platform role | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
 the last active ADMIN cannot lose the role. On start, the bootstrap user becomes ADMIN when no
@@ -75,7 +76,8 @@ API and the Builder.
 ### Personal API tokens (CLI and CI, E07-010)
 
 - `Authorization: Bearer rpx_…` (64 hex characters after the prefix, 256 bits). Only SHA-256 is
-  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`, `webhooks:manage`, `audit:read`; default
+  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`, `webhooks:manage`, `audit:read`,
+  `data:api` (every user may hold it; application users get only this one); default
   expiry 90 days, maximum 365; revocable; `last_used_at` recorded.
 - Effective permissions = token scopes ∩ the owner's current platform-role permissions. Disabled
   owners, revoked and expired tokens → `401`. A bad bearer token never falls back to the cookie.

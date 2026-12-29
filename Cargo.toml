@@ -58,6 +58,8 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["trace", "request-id", "set-header", "limit", "util"] }
 tracing = "0.1"
 url = "2"
+# OpenAPI documents of application REST APIs (E11-001), built with its builder types.
+utoipa = { version = "5", features = ["preserve_order", "preserve_path_order"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 

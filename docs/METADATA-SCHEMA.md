@@ -37,12 +37,13 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.3"          # required, quoted; "1.0" to "1.2" are still accepted
+schema_version: "1.4"          # required, quoted; "1.0" to "1.3" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
 workflows: [ … ]               # optional, schema 1.2
 row_policies: [ … ]            # optional, schema 1.3
+rest_api: { resources: [ … ] } # optional, schema 1.4
 ```
 
 ### `application`
@@ -477,6 +478,39 @@ row_policies:
 
 Policies are never sent to the browser by the runtime API.
 
+### REST API (schema 1.4)
+
+`rest_api.resources` publishes tables as REST resources ([ADR-0031](adr/0031-generated-rest-api.md)).
+Nothing else is reachable through the API:
+
+```yaml
+rest_api:
+  resources:
+    - name: purchase_requests            # /api/v1/rest/{app}/purchase_requests[/{key}]
+      description: Purchase requests
+      source:
+        datasource: primary
+        table: purchase_requests
+        primary_key: id                  # required, and one of `columns`
+        columns: [id, request_number, department, description, amount, status]   # required
+        order_by: [{ column: request_number, direction: desc }]
+      operations: [list, get, create, update]      # also: delete
+      read_only_columns: [request_number, status]  # never set by create or update
+      authorization: { roles: [APP_USER, APPROVER] }   # required: who may call
+      write_authorization: { roles: [APP_USER] }       # optional: who may also change
+```
+
+- Callers send a personal API token with the `data:api` scope or use a signed-in session (with its
+  CSRF token for changes). Anonymous calls get `401`, even in public applications.
+- Row policies apply to every list, read and write.
+- Writable columns are the listed ones minus the key, `read_only_columns` and columns the database
+  generates. Create requires the ones the database cannot fill.
+- `GET /api/v1/rest/{app}/openapi.json` describes the API (OpenAPI 3.1).
+- Lists take `page`, `page_size`, `sort`, repeated `filter=column:op:value`, `q`, `columns` and
+  `total`, like report rows.
+- Publish refuses unknown datasources, tables, columns and roles, a missing key or column list, a
+  key or order column outside `columns`, and `write_authorization` without a write operation.
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
@@ -537,5 +571,5 @@ migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query s
 `schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
 valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
 regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and `security.user_attributes`
-in the same way. New applications from the Builder start at 1.3. TypeScript types for the web app are
+in the same way, and schema **1.4** adds `rest_api`. New applications from the Builder start at 1.4. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.
