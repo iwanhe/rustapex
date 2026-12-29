@@ -2,6 +2,7 @@ pub mod applications;
 pub mod auth;
 pub mod form;
 pub mod health;
+pub mod jobs;
 mod lov;
 pub mod roles;
 pub mod runtime;

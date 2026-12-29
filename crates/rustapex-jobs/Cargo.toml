@@ -1,0 +1,27 @@
+[package]
+name = "rustapex-jobs"
+description = "RustAPEX background jobs: a PostgreSQL queue with leases, retries, schedules and a job trail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rustapex-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rustapex-db-postgres.workspace = true
+
+[lints]
+workspace = true

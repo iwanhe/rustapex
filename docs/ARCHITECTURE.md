@@ -17,6 +17,7 @@
 │  Axum · Tokio · tower-http (request id, security headers, limits)│
 │  ├─ Probes        /health  /ready                                │
 │  ├─ Platform API  /api/v1/applications   /api/v1/metadata        │
+│  ├─ Jobs API      /api/v1/jobs (read-only; workers in-process)   │
 │  └─ Runtime API   /api/v1/runtime/apps/{slug}[/page?path=]       │
 │                   …/page/state  …/page/submit  (ADR-0013)        │
 │                   …/page/lov  …/regions/{id}/rows  …/access      │
@@ -51,13 +52,14 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
 | `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
 | `rustapex-workflow` | Workflow engine (E09-002): instances, tasks and the append-only event trail in the platform database; submit, approve, reject, return and cancel as locked, idempotent transactions; route conditions on the submitted row; status written to the subject row through a `SubjectResolver` | ✅ |
+| `rustapex-jobs` | Background jobs (E11-004, ADR-0026): PostgreSQL queue claimed with `for update skip locked` under a lease, fenced completion, exponential backoff and dead jobs, slot schedules deduplicated across replicas, `job_events` trail, workers with handler timeouts | ✅ |
 | `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time
 and no value): `runtime`, `renderer`, `components`, `db-oracle`, `security`, `auth`,
-`session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `jobs`, `storage`, `plugin`,
+`session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `storage`, `plugin`,
 `observability`, `schema`. Today the JSON Schema lives in `/schema` and is embedded by
 `rustapex-metadata`; audit writes live in the platform store.
 

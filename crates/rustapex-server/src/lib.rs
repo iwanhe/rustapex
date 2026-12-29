@@ -15,6 +15,7 @@ mod config;
 mod data_audit;
 mod datasources;
 mod error;
+pub mod jobs;
 mod metadata_cache;
 mod page_state;
 mod queries;
@@ -57,6 +58,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/metadata",
             routes::applications::validate_router(state.clone()),
         )
+        .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/auth", routes::auth::router())
         .fallback(routes::not_found)
@@ -147,10 +149,16 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
     if !config.metadata_cache_ttl.is_zero() {
         state.spawn_metadata_listener();
     }
-    if config.workflow_sweep_interval.is_zero() {
-        tracing::info!("workflow escalation sweep disabled on this replica");
+    if config.job_workers == 0 {
+        tracing::info!("background jobs disabled on this replica");
     } else {
-        state.spawn_workflow_sweep(config.workflow_sweep_interval);
+        let worker = jobs::worker(
+            &state,
+            config.workflow_sweep_interval,
+            config.jobs_retention,
+        );
+        tracing::info!(workers = config.job_workers, kinds = ?worker.kinds(), "background jobs started");
+        drop(worker.spawn(config.job_workers));
     }
     tracing::info!(
         ttl_ms = config.metadata_cache_ttl.as_millis() as u64,

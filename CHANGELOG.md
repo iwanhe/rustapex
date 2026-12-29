@@ -8,6 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Background jobs (E11-004, #60, ADR-0026):
+  - **New crate `rustapex-jobs`.** A PostgreSQL queue (migration `20261229000001_background_jobs`).
+  - **Claiming.** Workers claim due jobs with `for update skip locked` under a lease, so each
+    job runs once across replicas. `complete` / `fail` are fenced by the claim's attempt,
+    so a worker that lost its lease cannot record a result.
+  - **Retries.** Failures retry with exponential backoff (10 s doubling, at most 1 h) up to
+    `max_attempts`. After that the job is `dead`, kept, and audited as `job_dead`. Jobs of a
+    worker that stopped are given back after their lease.
+  - **Schedules.** Every replica ticks the schedules; a dedupe key keeps one job per slot.
+  - **Trail.** `job_events` records enqueued, started, succeeded, retry, expired and dead.
+    Read it with `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` (any platform role).
+  - **Server jobs.** The server runs `RUSTAPEX_JOB_WORKERS` workers (default 2; `0` for a
+    web-only replica). Workflow escalation is now the scheduled job
+    `workflow.escalate_overdue`, replacing the per-replica timer. A daily `jobs.prune` deletes
+    succeeded jobs after `RUSTAPEX_JOBS_RETENTION_DAYS` (default 30).
+
 - Delegation and SLA (E09-009, #48, ADR-0025):
   - **Step service level.** An approval step's `sla: { due_in: 2d | 48h, escalate_to?: { role } |
     { users } }` (schema 1.2) gives each task a due date.

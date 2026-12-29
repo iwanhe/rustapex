@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-/// Most overdue tasks one sweep handles; the next sweep continues.
-const SWEEP_BATCH: usize = 500;
-
 use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
 use rustapex_db_postgres::PostgresAdapter;
+use rustapex_jobs::JobQueue;
 use rustapex_workflow::WorkflowEngine;
 use sqlx::PgPool;
 
@@ -32,6 +30,7 @@ struct Inner {
     login_throttle: LoginThrottle,
     rate_limiter: RateLimiter,
     workflows: WorkflowEngine,
+    jobs: JobQueue,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -79,6 +78,7 @@ impl AppStateBuilder {
         AppState {
             inner: Arc::new(Inner {
                 db: PostgresAdapter::new(self.pool.clone()),
+                jobs: JobQueue::new(self.pool.clone()),
                 workflows: WorkflowEngine::new(
                     self.pool.clone(),
                     Arc::new(RegistrySubjects(Arc::clone(&datasources))),
@@ -138,31 +138,10 @@ impl AppState {
         metadata_cache::spawn_listener(self.pool().clone(), self.inner.metadata.clone())
     }
 
-    /// Escalates overdue workflow tasks every `interval` (E09-009): marks them and, where the
-    /// step says so, reassigns them. Safe on every replica at once (`skip locked`). [`crate::serve`]
-    /// starts it unless the interval is zero.
-    pub fn spawn_workflow_sweep(
-        &self,
-        interval: std::time::Duration,
-    ) -> tokio::task::JoinHandle<()> {
-        let engine = self.inner.workflows.clone();
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                ticker.tick().await;
-                match engine
-                    .escalate_overdue(time::OffsetDateTime::now_utc(), SWEEP_BATCH)
-                    .await
-                {
-                    Ok(done) if !done.is_empty() => {
-                        tracing::info!(escalated = done.len(), "escalated overdue workflow tasks");
-                    }
-                    Ok(_) => {}
-                    Err(e) => tracing::warn!(error = %e, "workflow escalation sweep failed"),
-                }
-            }
-        })
+    /// The background job queue (E11-004).
+    #[must_use]
+    pub fn jobs(&self) -> &JobQueue {
+        &self.inner.jobs
     }
 
     /// The workflow engine (E09-002); the inbox and actions (E09-003, E09-004) call it.

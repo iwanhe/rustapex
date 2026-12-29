@@ -2059,6 +2059,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-jobs"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "rustapex-core",
+ "rustapex-db-postgres",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rustapex-metadata"
 version = "0.3.0"
 dependencies = [
@@ -2090,6 +2107,7 @@ dependencies = [
  "rustapex-data",
  "rustapex-db",
  "rustapex-db-postgres",
+ "rustapex-jobs",
  "rustapex-metadata",
  "rustapex-workflow",
  "serde",
