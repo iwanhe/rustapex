@@ -1,13 +1,21 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./support";
+import { demoPassword, submitSignIn } from "./support";
 
 const AUDIT = "/builder/audit";
 
+/** Signs in to the Builder's audit page; its header shows the user with their platform roles. */
+async function signInToAudit(page: Page, username: string): Promise<void> {
+  await page.goto(`/login?${new URLSearchParams({ next: AUDIT }).toString()}`);
+  await submitSignIn(page, username, demoPassword(), AUDIT);
+  await expect(page).toHaveURL(AUDIT);
+  await expect(page.getByTestId("signed-in-user")).toContainText(username);
+}
+
 test("an auditor filters the audit trail and exports it as CSV (E07-013)", async ({ page }) => {
-  await signIn(page, "nadia", AUDIT);
+  await signInToAudit(page, "nadia");
   await expect(page.getByRole("heading", { name: "Audit trail" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Audit trail" })).toBeVisible();
   await expect(page.getByTestId("audit-table")).toBeVisible();
@@ -43,7 +51,7 @@ test("an auditor filters the audit trail and exports it as CSV (E07-013)", async
 });
 
 test("an application user cannot read the audit trail (E07-013)", async ({ page }) => {
-  await signIn(page, "rina", AUDIT);
+  await signInToAudit(page, "rina");
   await expect(page.getByRole("alert").filter({ hasText: "permission" })).toBeVisible();
   await expect(page.getByTestId("audit-table")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Audit trail" })).toHaveCount(0);

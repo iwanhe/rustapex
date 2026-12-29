@@ -6,7 +6,7 @@ export const FORM = `${APP}/requests/edit`;
 /** The server API (for direct calls that bypass the web app). */
 export const API = process.env.E2E_API_URL ?? "http://127.0.0.1:8080/api/v1";
 
-/** Password of the demo users andi, rina and fajar (the one given to setup.sh). */
+/** Password of the demo users andi, rina, fajar and nadia (the one given to setup.sh). */
 export function demoPassword(): string {
   const password = process.env.DEMO_PASSWORD;
   if (!password) throw new Error("Set DEMO_PASSWORD to the password given to setup.sh");
