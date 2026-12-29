@@ -23,7 +23,9 @@ silently.
    task escalates **once**: several replicas can sweep together without handling a task twice.
    Until the job queue exists every replica runs the sweep on a timer
    (`RUSTAPEX_WORKFLOW_SWEEP_SECONDS`, default 60, `0` disables it); #60 will move the call
-   into a scheduled job without changing the engine.
+   into a scheduled job without changing the engine. *Update (E11-004, ADR-0026): the sweep is
+   now the scheduled job `workflow.escalate_overdue`, enqueued once per slot and run by the
+   job workers.*
 3. **Escalation reassigns.** With `escalate_to` the original assignee loses the task; without
    it the task is only marked overdue and stays where it is. The inbox shows `overdue` from
    `due_at` even before the sweep runs.

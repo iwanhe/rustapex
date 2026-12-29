@@ -879,3 +879,44 @@ async fn inbox_entries_carry_the_due_date(pool: PgPool) {
         .unwrap();
     assert_eq!(demo.inbox(&rina).await[0]["overdue"], true);
 }
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn overdue_tasks_are_escalated_by_the_background_job(pool: PgPool) {
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    let key = demo.request(1_000_000).await;
+    demo.submit(&agus, &key).await;
+    sqlx::query("update workflow_tasks set due_at = now() - interval '1 hour'")
+        .execute(&demo.pool)
+        .await
+        .unwrap();
+    assert_eq!(demo.inbox(&rina).await[0]["escalated"], false);
+
+    // The job the server schedules every sweep interval, run by its worker (E11-004).
+    let state = rustapex_server::AppState::new(demo.pool.clone());
+    let worker = rustapex_server::jobs::worker(
+        &state,
+        std::time::Duration::from_secs(60),
+        std::time::Duration::from_secs(86_400),
+    );
+    state
+        .jobs()
+        .enqueue(rustapex_jobs::NewJob::new(
+            rustapex_server::jobs::ESCALATE_OVERDUE,
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let ran = worker.run_once().await.unwrap();
+    assert!(
+        matches!(ran, rustapex_jobs::Ran::Succeeded(ref j) if j.kind == "workflow.escalate_overdue"),
+        "{ran:?}"
+    );
+    // The example's step has no escalate_to: the task is marked, still rina's.
+    let t = &demo.inbox(&rina).await[0];
+    assert_eq!(
+        (t["overdue"].clone(), t["escalated"].clone()),
+        (json!(true), json!(true))
+    );
+}

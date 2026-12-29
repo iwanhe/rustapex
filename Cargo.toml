@@ -18,6 +18,7 @@ rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.3.0" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.3.0" }
 rustapex-data = { path = "crates/rustapex-data", version = "0.3.0" }
 rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.3.0" }
+rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.3.0" }
 rustapex-server = { path = "crates/rustapex-server", version = "0.3.0" }
 rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.3.0" }
 

@@ -17,6 +17,7 @@ rustapex-core.workspace = true
 rustapex-data.workspace = true
 rustapex-db.workspace = true
 rustapex-db-postgres.workspace = true
+rustapex-jobs.workspace = true
 rustapex-metadata.workspace = true
 rustapex-workflow.workspace = true
 serde.workspace = true

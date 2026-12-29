@@ -172,7 +172,11 @@ transitive, no overlap, never for one's own request; [ADR-0025](adr/0025-workflo
 ## 10. REST APIs (FR-API)
 
 Generated CRUD API, custom APIs, OpenAPI, authentication, authorization; rate limiting, webhooks and
-versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐.
+versioning (P1). **Status:** platform and runtime APIs ✅; application APIs ☐. Background jobs ✅
+(E11-004, ADR-0026). A PostgreSQL queue claimed with `skip locked` under a lease runs each job
+exactly once across replicas while workers are up. It retries with exponential backoff and ends
+failing jobs as `dead` (audited). Schedules enqueue one job per slot. The `job_events` trail is
+readable at `GET /api/v1/jobs`. Workflow escalation runs as a scheduled job.
 
 ## 11. Audit
 
@@ -181,7 +185,8 @@ deployment, metadata modification. Data: user, timestamp, application, page, act
 ID, old values, new values, IP address, correlation ID. **Status:** metadata modification,
 publish, rollback and archive audited with actor, IP and request ID in an append-only table ✅;
 workflow submit, approve, reject, return and cancel audited with actor, comment and record key ✅
-(E09-004).
+(E09-004); every background job transition in `job_events` and dead jobs in `audit_logs` ✅
+(E11-004).
 
 ## Non-functional requirements
 

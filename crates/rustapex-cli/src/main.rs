@@ -122,10 +122,16 @@ struct ServerArgs {
     /// PostgreSQL notifications; this is the bound when a notification is lost.
     #[arg(long, env = "RUSTAPEX_METADATA_CACHE_TTL_MS", default_value_t = 5000)]
     metadata_cache_ttl_ms: u64,
-    /// Seconds between sweeps for overdue workflow tasks to escalate (0 disables the sweep on
-    /// this replica). Several replicas may sweep; each task is escalated once.
+    /// Seconds between scheduled runs of the job that escalates overdue workflow tasks (0:
+    /// this replica schedules none). Every replica may schedule; each slot is one job.
     #[arg(long, env = "RUSTAPEX_WORKFLOW_SWEEP_SECONDS", default_value_t = 60)]
     workflow_sweep_seconds: u64,
+    /// Background job workers on this replica (0: run no jobs here).
+    #[arg(long, env = "RUSTAPEX_JOB_WORKERS", default_value_t = 2)]
+    job_workers: usize,
+    /// Days to keep succeeded jobs before the daily prune deletes them (dead jobs are kept).
+    #[arg(long, env = "RUSTAPEX_JOBS_RETENTION_DAYS", default_value_t = 30)]
+    jobs_retention_days: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -423,6 +429,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 metadata_cache_ttl: std::time::Duration::from_millis(args.metadata_cache_ttl_ms),
                 workflow_sweep_interval: std::time::Duration::from_secs(
                     args.workflow_sweep_seconds,
+                ),
+                job_workers: args.job_workers,
+                jobs_retention: std::time::Duration::from_secs(
+                    args.jobs_retention_days.saturating_mul(86_400),
                 ),
             })
             .await?;
