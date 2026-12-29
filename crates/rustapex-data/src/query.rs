@@ -19,6 +19,10 @@ use rustapex_metadata::model::{
 use serde::Serialize;
 
 use crate::DataError;
+use crate::rows::RowRule;
+
+/// Bind variables of row policies are named with this prefix; a statement may not use them.
+const ROW_BIND_PREFIX: &str = "APP_ROW_POLICY_";
 
 /// Where the value of one positional parameter comes from.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -47,19 +51,28 @@ pub struct RenderedQuery {
     pub params: Vec<ParamSource>,
 }
 
-/// Renders a query source of a region on `page` for an adapter speaking `dialect`.
+/// Renders a query source of a region on `page` for an adapter speaking `dialect`. Every
+/// reference to a table that `rules` limit reads only the rows they admit (E07-012); the
+/// viewer's values become constant parameters, so the SQL text is the same for every viewer the
+/// rules apply to.
 pub fn render_query(
     dialect: Dialect,
     page: &Page,
     query: &Query,
+    rules: &[RowRule],
 ) -> Result<RenderedQuery, DataError> {
     match query {
-        Query::Sql(sql) => render_sql(dialect, page, sql),
-        Query::QueryBuilder(builder) => render_builder(dialect, page, builder),
+        Query::Sql(sql) => render_sql(dialect, page, sql, rules),
+        Query::QueryBuilder(builder) => render_builder(dialect, page, builder, rules),
     }
 }
 
-fn render_sql(dialect: Dialect, page: &Page, query: &SqlQuery) -> Result<RenderedQuery, DataError> {
+fn render_sql(
+    dialect: Dialect,
+    page: &Page,
+    query: &SqlQuery,
+    rules: &[RowRule],
+) -> Result<RenderedQuery, DataError> {
     let compatible = match (query.dialect, dialect) {
         (SqlDialect::Postgres, Dialect::Postgres) => true,
     };
@@ -69,14 +82,43 @@ fn render_sql(dialect: Dialect, page: &Page, query: &SqlQuery) -> Result<Rendere
             query.dialect
         )));
     }
-    let checked = rustapex_metadata::sql::check(query.dialect, &query.statement)
+    let mut row_values: Vec<Value> = Vec::new();
+    let restrictions = rules
+        .iter()
+        .map(|r| {
+            r.restriction(dialect, |c| {
+                row_values.push(c.param());
+                format!(":{ROW_BIND_PREFIX}{}", row_values.len())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let checked = rustapex_metadata::sql::restrict(query.dialect, &query.statement, &restrictions)
         .map_err(DataError::Unsupported)?;
+    // `binds` are the names the author wrote.
+    if let Some(name) = checked
+        .binds
+        .iter()
+        .find(|b| b.starts_with(ROW_BIND_PREFIX))
+    {
+        return Err(DataError::Unsupported(format!(
+            "bind variable `:{name}` is reserved for row policies"
+        )));
+    }
     let named = NamedQuery::parse(&checked.normalized)?;
     // One parameter per distinct bind name (APEX semantics, ADR-0022).
     let params = named
         .names()
         .iter()
-        .map(|bind| item_param(page, bind))
+        .map(|bind| {
+            match bind
+                .strip_prefix(ROW_BIND_PREFIX)
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| row_values.get(n.checked_sub(1)?))
+            {
+                Some(values) => Ok(ParamSource::Constant(values.clone())),
+                None => item_param(page, bind),
+            }
+        })
         .collect::<Result<_, _>>()?;
     Ok(RenderedQuery {
         sql: named.render_by_name(dialect),
@@ -88,6 +130,7 @@ fn render_builder(
     dialect: Dialect,
     page: &Page,
     builder: &QueryBuilder,
+    rules: &[RowRule],
 ) -> Result<RenderedQuery, DataError> {
     let select = builder
         .select
@@ -101,6 +144,19 @@ fn render_builder(
     for (i, filter) in builder.filters.iter().enumerate() {
         sql.push_str(if i == 0 { " where " } else { " and " });
         sql.push_str(&condition(dialect, page, filter, &mut params)?);
+    }
+    let limits = rules
+        .iter()
+        .filter(|r| r.limits(builder.source.schema.as_deref(), &builder.source.table))
+        .flat_map(|r| &r.conditions);
+    for c in limits {
+        sql.push_str(if params.is_empty() && builder.filters.is_empty() {
+            " where "
+        } else {
+            " and "
+        });
+        params.push(ParamSource::Constant(c.param()));
+        sql.push_str(&c.sql(dialect, None, &dialect.placeholder(params.len()))?);
     }
     Ok(RenderedQuery { sql, params })
 }

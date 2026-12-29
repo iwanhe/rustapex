@@ -83,7 +83,7 @@ async fn publish_version(pool: &PgPool, app: Uuid, revision: i32, doc: &Json) ->
         "insert into application_versions
             (id, application_id, revision, version, schema_version, status, definition, checksum,
              created_by, published_at)
-         values ($1, $2, $3, '1.6.0', '1.2', 'published', $4, repeat('0', 64), 'test', now())",
+         values ($1, $2, $3, '1.7.0', '1.3', 'published', $4, repeat('0', 64), 'test', now())",
     )
     .bind(id)
     .bind(app)

@@ -6,7 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- The check of SQL sources refuses `TABLE name` and functions that read tables or run SQL named in a
+  string (`table_to_xml`, `schema_to_xml`, `database_to_xml`, `ts_stat`, `ts_rewrite`, `crosstab`,
+  `connectby`, `xpath_table`). With them a published query could read system catalogues such as
+  `pg_shadow`, as far as the datasource user may. **A published application that uses one of these
+  stops running that query**; rewrite it as a plain `SELECT`.
+
 ### Added
+
+- Row-level access policies (E07-012, #55, ADR-0029):
+  - **Metadata schema 1.3.** `row_policies` limit the rows of a table by user attributes or user name;
+    `bypass_roles` are not limited. `security.user_attributes` declares the attributes.
+  - **Everywhere.** Reports, forms, table lists, SQL and query-builder sources (references to a
+    protected table are rewritten) and workflow actions. Records outside a viewer's rows are not
+    found; a create or update that would leave them is rolled back with `403`.
+  - **User attributes.** `GET /api/v1/applications/{slug}/attributes`, `PUT/DELETE
+    …/attributes/{name}/users/{username}` (`roles:manage`), `rustapex app attributes|set-attribute`,
+    audited as `user_attribute_set` (migration `20261229000005_user_attributes`).
+  - **Demo 1.7.0.** `andi` (IT) and the new user `hana` (HR) see their own department; `rina` and
+    `fajar` see all. Browser test `17-row-policies`.
+  - The Builder's version comparison lists changed row policies.
 
 - Audit viewer (E07-013, #56):
   - **Builder page *Audit trail*** (`/builder/audit`, linked in the header for ADMIN and

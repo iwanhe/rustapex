@@ -3,7 +3,8 @@ import { expect, test } from "@playwright/test";
 import { REPORT, rowCounter, search, signIn } from "./support";
 
 test.beforeEach(async ({ page }) => {
-  await signIn(page, "andi");
+  // An approver: she sees every department (row policies limit requesters to their own).
+  await signIn(page, "rina");
 });
 
 test("the report pages through the 40 demo requests", async ({ page }) => {

@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rustapex_data::{AppValue, ParamSource, RenderedQuery, bind_values, render_query};
+use rustapex_data::{AppValue, ParamSource, RenderedQuery, RowRule, bind_values, render_query};
 use rustapex_db::{DatabaseAdapter, QueryDescription, Value};
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{Page, Query};
@@ -41,20 +41,22 @@ pub enum PlanError {
     Describe(#[from] CatalogError),
 }
 
-/// Renders `query` (of a region or item on `page`) and describes it on `datasource`.
+/// Renders `query` (of a region or item on `page`), limited to the rows `rules` admit, and
+/// describes it on `datasource`.
 pub async fn plan(
     registry: &DatasourceRegistry,
     def: &ApplicationDefinition,
     page: &Page,
     datasource: &str,
     query: &Query,
+    rules: &[RowRule],
 ) -> Result<PlannedQuery, PlanError> {
     let ds = def
         .datasources
         .get(datasource)
         .ok_or_else(|| PlanError::UnknownDatasource(datasource.to_owned()))?;
     let db = registry.adapter(ds).map_err(CatalogError::from)?;
-    let rendered = render_query(db.dialect(), page, query).map_err(PlanError::Render)?;
+    let rendered = render_query(db.dialect(), page, query, rules).map_err(PlanError::Render)?;
     let described = registry.describe_query(ds, &rendered.sql).await?;
     Ok(PlannedQuery {
         rendered,

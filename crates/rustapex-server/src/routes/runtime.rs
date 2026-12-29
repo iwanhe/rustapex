@@ -35,7 +35,7 @@
 //! `403 forbidden` to signed-in ones; both are audited as `access_denied`. Objects that do not
 //! exist answer 404. Role names in metadata are not secret, so 403 is not disguised as 404.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -167,6 +167,7 @@ async fn region_rows(
             page,
             &source.datasource,
             &source.query,
+            &viewer.row_rules(def, &source.datasource),
         )
         .await?;
         let values = super::form::page_values(&state, &viewer, &record, page).await?;
@@ -198,7 +199,12 @@ async fn region_rows(
                 ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
             })?;
         let adapter = state.datasources().adapter(ds)?;
-        let report = rustapex_data::ReportAccess::new(adapter.dialect(), source, &table)?;
+        let report = rustapex_data::ReportAccess::new(
+            adapter.dialect(),
+            source,
+            &table,
+            &viewer.row_rules(def, &source.datasource),
+        )?;
         report.fetch(adapter.as_ref(), &request).await?
     };
     let rows: Vec<Vec<Value>> = result
@@ -296,6 +302,8 @@ pub(super) fn open_page<'a>(
 pub(super) struct Viewer {
     pub signed_in: bool,
     pub roles: HashSet<String>,
+    /// Their attributes in the application (E07-012); read only when it has row policies.
+    pub attributes: BTreeMap<String, Vec<String>>,
     /// Set for signed-in viewers.
     pub identity: Option<Identity>,
 }
@@ -311,6 +319,21 @@ pub(super) struct Identity {
 }
 
 impl Viewer {
+    /// The rows of `datasource`'s tables this viewer may read and write (E07-012).
+    pub(super) fn row_rules(
+        &self,
+        def: &ApplicationDefinition,
+        datasource: &str,
+    ) -> Vec<rustapex_data::RowRule> {
+        crate::row_access::rules(
+            def,
+            datasource,
+            &self.roles,
+            &self.attributes,
+            self.identity.as_ref().map(|i| i.username.as_str()),
+        )
+    }
+
     pub(super) fn may(&self, authorization: Option<&Authorization>) -> bool {
         allows(&self.roles, authorization)
     }
@@ -361,6 +384,15 @@ pub(super) async fn load(
         .application_roles(user.id, app.application_id)
         .await
         .map_err(super::auth::auth_error)?;
+    let attributes = if app.record.definition.row_policies.is_empty() {
+        BTreeMap::new()
+    } else {
+        state
+            .attributes()
+            .of_user(user.id, app.application_id)
+            .await
+            .map_err(super::auth::auth_error)?
+    };
     let identity = Identity {
         user_id: user.id,
         username: user.username,
@@ -373,6 +405,7 @@ pub(super) async fn load(
         Viewer {
             signed_in: true,
             roles,
+            attributes,
             identity: Some(identity),
         },
     ))

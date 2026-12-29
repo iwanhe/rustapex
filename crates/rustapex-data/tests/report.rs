@@ -46,7 +46,7 @@ async fn setup(pool: PgPool) -> (PostgresAdapter, ReportAccess) {
         })
         .await
         .unwrap();
-    let report = ReportAccess::new(db.dialect(), &source(), &meta).unwrap();
+    let report = ReportAccess::new(db.dialect(), &source(), &meta, &[]).unwrap();
     (db, report)
 }
 

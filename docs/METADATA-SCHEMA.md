@@ -24,7 +24,8 @@ Workspace
 └── Application ─── Application Version (draft | published | superseded)
     ├── Navigation
     ├── Datasources
-    ├── Security (roles)
+    ├── Security (roles, user attributes)
+    ├── Row Policy (schema 1.3) ── Condition
     ├── Workflow (schema 1.2) ── Step ── Route
     └── Page
         ├── Region (component) ─┬─ Item
@@ -36,11 +37,12 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.2"          # required, quoted; "1.0" and "1.1" are still accepted
+schema_version: "1.3"          # required, quoted; "1.0" to "1.2" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
 workflows: [ … ]               # optional, schema 1.2
+row_policies: [ … ]            # optional, schema 1.3
 ```
 
 ### `application`
@@ -54,7 +56,7 @@ workflows: [ … ]               # optional, schema 1.2
 | `description` | text | Optional. |
 | `home_page` | page id | Defaults to the first page. |
 | `settings` | `{theme, timezone, locale}` | e.g. `Asia/Jakarta`, `id-ID`. `timezone` must be an IANA name exactly as the tz database spells it (`Asia/Jakarta`, `UTC`; not `WIB`, `+07:00` or `asia/jakarta`). |
-| `security` | `{authentication, roles[]}` | `authentication` defaults to **true**. Roles are `UPPER_SNAKE`. |
+| `security` | `{authentication, roles[], user_attributes[]}` | `authentication` defaults to **true**. Roles are `UPPER_SNAKE`. `user_attributes` (schema 1.3) names what administrators set per user for row policies. |
 | `navigation` | `{type, items[]}` | `side_menu` \| `top_menu` \| `none`; items `{label, page, icon?}`. |
 
 ### `datasources`
@@ -433,6 +435,41 @@ without a form region on the workflow's subject table, `workflow` on any other r
 documents older than 1.2. The record key comes from the server-side page state, as for the form;
 the viewer needs the page, its form region and the history region's own `authorization`.
 
+### Row policies (schema 1.3)
+
+A row policy limits which rows of a table a viewer can read, create, change, delete, submit or
+cancel ([ADR-0029](adr/0029-row-policies.md)). It holds in every report, form, list of values, SQL
+or query-builder source and workflow action of the application, without mentioning it there:
+
+```yaml
+application:
+  security:
+    roles: [APP_USER, APPROVER]
+    user_attributes: [department]        # values: rustapex app set-attribute <app> <user> department IT
+
+row_policies:
+  - id: own_department_requests
+    datasource: primary
+    table: purchase_requests
+    bypass_roles: [APPROVER]             # these roles are not limited by this policy
+    conditions:                          # all must hold
+      - column: department
+        attribute: department            # equals one of the user's values
+      # - column: created_by
+      #   username: true                 # or: equals the signed-in user's name
+```
+
+- A user without a value sees no rows. A null column matches nobody. Several policies on one table
+  all apply.
+- `schema` is optional; without it every table of that name is protected.
+- Values are compared as text.
+- **Views and database functions are separate objects**: give a view its own policy.
+- Publish refuses unknown datasources, tables, columns, roles and attributes, a condition with none
+  or both of `attribute` and `username`, and SQL sources that are not valid once limited, such as a
+  `WITH` query named like a protected table.
+
+Policies are never sent to the browser by the runtime API.
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
@@ -492,5 +529,6 @@ query sources and query lists of values, every 1.0 document is a valid 1.1 docum
 migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query sources and query lists require
 `schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
 valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
-regions require `schema_version: "1.2"`. New applications from the Builder start at 1.2. TypeScript types for the web app are
+regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and `security.user_attributes`
+in the same way. New applications from the Builder start at 1.3. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

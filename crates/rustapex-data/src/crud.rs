@@ -8,6 +8,7 @@ use rustapex_db::{
 };
 use rustapex_metadata::model::{Item, ItemType, Region};
 
+use crate::rows::{RowFilter, RowRule};
 use crate::{AuditSink, DataChange, DataError, DataOperation};
 
 /// A record as item name → value. The primary key is included under its column name.
@@ -43,14 +44,19 @@ pub struct FormAccess {
     /// item name → column that a submitted value may change.
     writable: BTreeMap<String, Col>,
     options: TransactionOptions,
+    /// Rows the viewer may access (E07-012).
+    rows: RowFilter,
 }
 
 impl FormAccess {
-    /// Plans CRUD for `region` (which must have a table `source`) over `table`.
+    /// Plans CRUD for `region` (which must have a table `source`) over `table`,
+    /// limited to the rows `rules` admit: others are not found, and a change that would put a
+    /// record outside them is refused.
     pub fn new(
         dialect: Dialect,
         region: &Region,
         table: &TableMetadata,
+        rules: &[RowRule],
     ) -> Result<Self, DataError> {
         let source = region.table_source().ok_or_else(|| {
             DataError::Unsupported(format!("region `{}` has no table source", region.id))
@@ -122,6 +128,7 @@ impl FormAccess {
             options: TransactionOptions {
                 statement_timeout: Some(std::time::Duration::from_secs(30)),
             },
+            rows: RowFilter::new(rules, table)?,
         })
     }
 
@@ -164,15 +171,17 @@ impl FormAccess {
     }
 
     pub async fn fetch(&self, db: &dyn DatabaseAdapter, pk: &Value) -> Result<Record, DataError> {
+        let mut params = vec![pk.clone()];
         let sql = format!(
-            "select {} from {} where {} = {}",
+            "select {} from {} where {} = {}{}",
             self.select_list(),
             self.table_sql,
             self.pk.quoted,
-            self.dialect.placeholder(1)
+            self.dialect.placeholder(1),
+            self.rows.and(self.dialect, &mut params)?
         );
         let result = db
-            .query(QueryRequest::new(sql, vec![pk.clone()]).with_max_rows(1))
+            .query(QueryRequest::new(sql, params).with_max_rows(1))
             .await?;
         self.single(result)
     }
@@ -205,6 +214,7 @@ impl FormAccess {
         };
         let mut tx = db.begin(self.options).await?;
         let new = self.single(tx.query(QueryRequest::new(sql, params)).await?)?;
+        let tx = self.still_accessible(tx, &new).await?;
         self.audit_and_commit(tx, audit, DataOperation::Create, &new, None, Some(&new))
             .await?;
         Ok(new)
@@ -244,6 +254,7 @@ impl FormAccess {
             self.select_list()
         );
         let new = self.single(tx.query(QueryRequest::new(sql, params)).await?)?;
+        let tx = self.still_accessible(tx, &new).await?;
         self.audit_and_commit(
             tx,
             audit,
@@ -312,14 +323,38 @@ impl FormAccess {
         tx: &mut dyn DatabaseTransaction,
         pk: &Value,
     ) -> Result<Record, DataError> {
+        let mut params = vec![pk.clone()];
         let sql = format!(
-            "select {} from {} where {} = {} for update",
+            "select {} from {} where {} = {}{} for update",
             self.select_list(),
             self.table_sql,
             self.pk.quoted,
-            self.dialect.placeholder(1)
+            self.dialect.placeholder(1),
+            self.rows.and(self.dialect, &mut params)?
         );
-        self.single(tx.query(QueryRequest::new(sql, vec![pk.clone()])).await?)
+        self.single(tx.query(QueryRequest::new(sql, params)).await?)
+    }
+
+    /// Rolls back and refuses when the record as just written is outside the viewer's rows:
+    /// nobody creates a record for, or moves one to, rows they cannot access. Reads the stored
+    /// row, so columns the form does not have and values set by defaults or triggers count.
+    async fn still_accessible(
+        &self,
+        mut tx: Box<dyn DatabaseTransaction>,
+        record: &Record,
+    ) -> Result<Box<dyn DatabaseTransaction>, DataError> {
+        if self.rows.is_empty() {
+            return Ok(tx);
+        }
+        let key = record.get(&self.pk.name).cloned().unwrap_or(Value::Null);
+        match self.lock(tx.as_mut(), &key).await {
+            Ok(_) => Ok(tx),
+            Err(DataError::NotFound) => {
+                tx.rollback().await?;
+                Err(DataError::RowDenied)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// The readable items whose stored value differs from what the caller read, or `None`

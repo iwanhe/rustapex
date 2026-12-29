@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
+use rustapex_auth::{
+    ApiTokenStore, AttributeStore, RoleStore, SessionConfig, SessionStore, UserStore,
+};
 use rustapex_db_postgres::PostgresAdapter;
 use rustapex_jobs::JobQueue;
 use rustapex_outbound::{OutboundClient, OutboundPolicy};
@@ -26,6 +28,7 @@ struct Inner {
     metadata: Arc<MetadataCache>,
     users: UserStore,
     roles: RoleStore,
+    attributes: AttributeStore,
     tokens: ApiTokenStore,
     sessions: SessionStore,
     security: SecurityConfig,
@@ -104,6 +107,7 @@ impl AppStateBuilder {
                 metadata: Arc::new(MetadataCache::new(self.metadata_cache_ttl)),
                 users: UserStore::new(self.pool.clone()),
                 roles: RoleStore::new(self.pool.clone()),
+                attributes: AttributeStore::new(self.pool.clone()),
                 tokens: ApiTokenStore::new(self.pool.clone()),
                 sessions: SessionStore::new(self.pool, self.session_config),
                 login_throttle: LoginThrottle::new(self.security.login_throttle),
@@ -190,6 +194,10 @@ impl AppState {
 
     pub(crate) fn roles(&self) -> &RoleStore {
         &self.inner.roles
+    }
+
+    pub(crate) fn attributes(&self) -> &AttributeStore {
+        &self.inner.attributes
     }
 
     pub(crate) fn tokens(&self) -> &ApiTokenStore {

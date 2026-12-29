@@ -6,6 +6,7 @@ use rustapex_db::{DatabaseAdapter, DescribedColumn, Dialect, QueryRequest, Table
 use rustapex_metadata::model::{OrderBy, QuerySource, SortDirection, TableSource};
 use serde::{Deserialize, Serialize};
 
+use crate::rows::{RowFilter, RowRule};
 use crate::{DEFAULT_PAGE_SIZE, DataError, MAX_PAGE_SIZE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,13 +101,17 @@ pub struct ReportAccess {
     /// Quoted single-column primary key, returned as the row key for row links.
     key_column: Option<String>,
     page_size: u32,
+    /// Rows the viewer may access (E07-012). A query source is limited when it is rendered.
+    rows: RowFilter,
 }
 
 impl ReportAccess {
+    /// Report plan for a table source, limited to the rows `rules` admit.
     pub fn new(
         dialect: Dialect,
         source: &TableSource,
         table: &TableMetadata,
+        rules: &[RowRule],
     ) -> Result<Self, DataError> {
         let columns: Vec<String> = if source.columns.is_empty() {
             table.columns.iter().map(|c| c.name.clone()).collect()
@@ -160,6 +165,7 @@ impl ReportAccess {
         Ok(Self {
             dialect,
             from_sql: dialect.quote_qualified(Some(&table.schema), &table.name)?,
+            rows: RowFilter::new(rules, table)?,
             query_params: 0,
             default_sort: default_sort(&source.order_by),
             columns,
@@ -244,6 +250,7 @@ impl ReportAccess {
         Ok(Self {
             dialect,
             from_sql: format!("({rendered_sql}) as q"),
+            rows: RowFilter::default(),
             query_params: param_count,
             default_sort: default_sort(&source.order_by),
             columns: names,
@@ -364,7 +371,7 @@ impl ReportAccess {
         search: Option<&str>,
         params: &mut Vec<Value>,
     ) -> Result<String, DataError> {
-        let mut parts = Vec::new();
+        let mut parts = self.rows.parts(self.dialect, params)?;
         if let Some(search) = search.map(str::trim).filter(|s| !s.is_empty()) {
             if search.chars().count() > MAX_SEARCH_LEN {
                 return Err(DataError::InvalidValue {

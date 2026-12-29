@@ -8,7 +8,12 @@
 //! - no `SELECT … INTO` (creates a table in PostgreSQL) and no row locks (`FOR UPDATE`);
 //! - no positional placeholders (`$1`); values only through `:NAME` bind variables;
 //! - no system catalogues (`pg_*`, `information_schema`) and no functions with side effects
-//!   or access beyond the query (`pg_*`, `lo_*`, `dblink*`, `set_config`, `nextval`, …).
+//!   or access beyond the query (`pg_*`, `lo_*`, `dblink*`, `set_config`, `nextval`, …), among
+//!   them functions that run SQL or read tables named in a string (`query_to_xml`,
+//!   `table_to_xml`, `ts_stat`, `crosstab`, …);
+//! - no `TABLE name` command (write `SELECT * FROM name`).
+//!
+//! [`restrict`] rewrites a checked statement for row policies (E07-012, ADR-0029).
 //!
 //! The statement is metadata written by the application developer — never user input — and is
 //! the allowlist: only statements stored in a published version can run. The checks here are
@@ -18,8 +23,8 @@
 use std::ops::ControlFlow;
 
 use sqlparser::ast::{
-    Expr, ObjectName, Query, Select, SetExpr, Statement, TableFactor, Value, ValueWithSpan, Visit,
-    Visitor,
+    Expr, Ident, ObjectName, Query, Select, SetExpr, Statement, TableAlias, TableFactor, Value,
+    ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
@@ -42,12 +47,24 @@ const DENIED_FUNCTIONS: &[&str] = &[
     "query_to_xml_and_xmlschema",
     "cursor_to_xml",
     "cursor_to_xmlschema",
+    "ts_stat",
+    "ts_rewrite",
+    "connectby",
+    "xpath_table",
     "txid_current",
     "lock_timeout",
 ];
 
 /// Function / relation name prefixes that are never allowed.
-const DENIED_PREFIXES: &[&str] = &["pg_", "lo_", "dblink"];
+const DENIED_PREFIXES: &[&str] = &[
+    "pg_",
+    "lo_",
+    "dblink",
+    "crosstab",
+    "table_to_xml",
+    "schema_to_xml",
+    "database_to_xml",
+];
 
 /// A statement that passed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +77,158 @@ pub struct CheckedSql {
 
 /// Parses and validates a SQL source statement.
 pub fn check(dialect: SqlDialect, statement: &str) -> Result<CheckedSql, String> {
-    let statements = match dialect {
+    let query = parse_checked(dialect, statement)?;
+    Ok(CheckedSql {
+        normalized: query.0.to_string(),
+        binds: query.1,
+    })
+}
+
+/// Rows of one table a statement may read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restriction {
+    /// `None`: every table of this name.
+    pub schema: Option<String>,
+    pub table: String,
+    /// SQL conditions over [`ROW_SOURCE`]`.<column>`; all must hold.
+    pub predicates: Vec<String>,
+}
+
+/// Alias of the protected table inside a rewritten reference.
+pub const ROW_SOURCE: &str = "row_source";
+
+/// Checks `statement` and replaces every reference to a restricted table, at any depth, by
+/// `(select * from <table> as row_source where <predicates>) as <alias or table>`. A reference
+/// without a schema is restricted whatever schema the restriction names, so the rewrite never
+/// lets a row through because a name was written differently. Common table expressions may not
+/// take a restricted table's name, which would make references ambiguous.
+pub fn restrict(
+    dialect: SqlDialect,
+    statement: &str,
+    restrictions: &[Restriction],
+) -> Result<CheckedSql, String> {
+    let (mut query, binds) = parse_checked(dialect, statement)?;
+    if !restrictions.is_empty()
+        && let ControlFlow::Break(reason) = VisitMut::visit(
+            &mut query,
+            &mut Restrictor {
+                dialect,
+                restrictions,
+            },
+        )
+    {
+        return Err(reason);
+    }
+    Ok(CheckedSql {
+        normalized: query.to_string(),
+        binds,
+    })
+}
+
+struct Restrictor<'a> {
+    dialect: SqlDialect,
+    restrictions: &'a [Restriction],
+}
+
+/// An identifier as PostgreSQL stores it: unquoted names in lowercase, at most 63 bytes.
+fn folded(ident: &Ident) -> String {
+    let mut name = if ident.quote_style.is_some() {
+        ident.value.clone()
+    } else {
+        ident.value.to_ascii_lowercase()
+    };
+    let mut end = name.len().min(63);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.truncate(end);
+    name
+}
+
+impl VisitorMut for Restrictor<'_> {
+    type Break = String;
+
+    fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<String> {
+        for cte in query.with.iter().flat_map(|w| &w.cte_tables) {
+            let name = folded(&cte.alias.name);
+            if self.restrictions.iter().any(|r| r.table == name) {
+                return ControlFlow::Break(format!(
+                    "`WITH {name}` hides the table `{name}`, which has a row policy; use another name"
+                ));
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    // After its children, so the new subquery is not visited (and rewritten) again.
+    fn post_visit_table_factor(&mut self, factor: &mut TableFactor) -> ControlFlow<String> {
+        let TableFactor::Table {
+            name, args: None, ..
+        } = &*factor
+        else {
+            return ControlFlow::Continue(());
+        };
+        let parts: Vec<&Ident> = name.0.iter().filter_map(|p| p.as_ident()).collect();
+        let Some((table, qualifiers)) = parts.split_last() else {
+            return ControlFlow::Continue(());
+        };
+        let table = (*table).clone();
+        let schema = qualifiers.last().map(|q| folded(q));
+        let predicates: Vec<&str> = self
+            .restrictions
+            .iter()
+            .filter(|r| {
+                r.table == folded(&table)
+                    && match (&r.schema, &schema) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
+                    }
+            })
+            .flat_map(|r| r.predicates.iter().map(String::as_str))
+            .collect();
+        if predicates.is_empty() {
+            return ControlFlow::Continue(());
+        }
+        let mut inner = factor.clone();
+        let mut outer = None;
+        if let TableFactor::Table { alias, .. } = &mut inner {
+            outer = alias.replace(alias_named(Ident::new(ROW_SOURCE)));
+        }
+        let sql = format!(
+            "SELECT * FROM {inner} WHERE {}",
+            predicates
+                .iter()
+                .map(|p| format!("({p})"))
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        );
+        match parse(self.dialect, &sql) {
+            Ok(subquery) => {
+                *factor = TableFactor::Derived {
+                    lateral: false,
+                    subquery: Box::new(subquery),
+                    alias: Some(outer.unwrap_or_else(|| alias_named(table))),
+                    sample: None,
+                };
+                ControlFlow::Continue(())
+            }
+            Err(e) => ControlFlow::Break(format!("the row policy cannot be applied: {e}")),
+        }
+    }
+}
+
+fn alias_named(name: Ident) -> TableAlias {
+    TableAlias {
+        explicit: true,
+        name,
+        columns: Vec::new(),
+        at: None,
+    }
+}
+
+/// Parses exactly one query.
+fn parse(dialect: SqlDialect, statement: &str) -> Result<Query, String> {
+    let mut statements = match dialect {
         SqlDialect::Postgres => Parser::new(&PostgreSqlDialect {})
             .with_recursion_limit(RECURSION_LIMIT)
             .try_with_sql(statement)
@@ -68,26 +236,38 @@ pub fn check(dialect: SqlDialect, statement: &str) -> Result<CheckedSql, String>
     }
     .map_err(|e| format!("SQL does not parse: {e}"))?;
 
-    let query = match statements.as_slice() {
-        [] => return Err("SQL source is empty".to_owned()),
-        [Statement::Query(q)] => q,
-        [_] => return Err("only a SELECT query is allowed (no DDL or DML)".to_owned()),
-        _ => {
-            return Err(format!(
-                "exactly one statement is allowed, found {}",
-                statements.len()
-            ));
-        }
-    };
+    if statements.len() > 1 {
+        return Err(format!(
+            "exactly one statement is allowed, found {}",
+            statements.len()
+        ));
+    }
+    match statements.pop() {
+        None => Err("SQL source is empty".to_owned()),
+        Some(Statement::Query(q)) => Ok(*q),
+        Some(_) => Err("only a SELECT query is allowed (no DDL or DML)".to_owned()),
+    }
+}
 
+/// The parsed statement and its bind names, once it passed every check.
+fn parse_checked(dialect: SqlDialect, statement: &str) -> Result<(Query, Vec<String>), String> {
+    let query = parse(dialect, statement)?;
     let mut checker = Checker::default();
     if let ControlFlow::Break(reason) = query.visit(&mut checker) {
         return Err(reason);
     }
-    Ok(CheckedSql {
-        normalized: query.to_string(),
-        binds: checker.binds,
-    })
+    Ok((query, checker.binds))
+}
+
+/// Whether a query body uses the `TABLE name` command, whose name the visitor does not report.
+fn has_table_command(body: &SetExpr) -> bool {
+    match body {
+        SetExpr::Table(_) => true,
+        SetExpr::SetOperation { left, right, .. } => {
+            has_table_command(left) || has_table_command(right)
+        }
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -122,6 +302,11 @@ impl Visitor for Checker {
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<String> {
         if !query.locks.is_empty() {
             return ControlFlow::Break("row locks (FOR UPDATE / FOR SHARE) are not allowed".into());
+        }
+        if has_table_command(&query.body) {
+            return ControlFlow::Break(
+                "`TABLE name` is not allowed; write `SELECT * FROM name`".into(),
+            );
         }
         if matches!(
             query.body.as_ref(),
@@ -281,9 +466,111 @@ mod tests {
             "select * from dblink('host=x', 'select 1') as t(a int)",
             "select (select pg_sleep(1)) from t",
             "select * from t where exists (select 1 from pg_user)",
+            // Names in a `TABLE` command or in a string are system access too.
+            "select * from (table pg_shadow) x",
+            "with x as (table pg_shadow) select * from x",
+            "select 1 union all table pg_shadow",
+            "select 1 where 1 in (table pg_shadow)",
+            "select table_to_xml('pg_shadow', true, true, '')",
+            "select schema_to_xml('pg_catalog', true, true, '')",
+            "select * from ts_stat('select 1')",
+            "select * from crosstab('select 1') as c(a int)",
         ] {
             assert!(err(sql).contains("not allowed"), "{sql}");
         }
+    }
+
+    fn restricted(sql: &str) -> Result<String, String> {
+        restrict(
+            SqlDialect::Postgres,
+            sql,
+            &[Restriction {
+                schema: Some("public".to_owned()),
+                table: "req".to_owned(),
+                predicates: vec!["row_source.\"dept\" = :D".to_owned()],
+            }],
+        )
+        .map(|c| c.normalized)
+    }
+
+    #[test]
+    fn every_reference_to_a_restricted_table_is_rewritten() {
+        let sub = |from: &str| format!("(SELECT * FROM {from} WHERE (row_source.\"dept\" = :D))");
+        let plain = sub("req AS row_source");
+        for (sql, want) in [
+            ("select * from req", format!("SELECT * FROM {plain} AS req")),
+            (
+                "select r.id from Req r join t on t.id = r.id",
+                format!(
+                    "SELECT r.id FROM {} r JOIN t ON t.id = r.id",
+                    sub("Req AS row_source")
+                ),
+            ),
+            (
+                "select * from \"req\"",
+                format!("SELECT * FROM {} AS \"req\"", sub("\"req\" AS row_source")),
+            ),
+            (
+                "select * from public.req as r(a, b)",
+                format!(
+                    "SELECT * FROM {} AS r (a, b)",
+                    sub("public.req AS row_source")
+                ),
+            ),
+            (
+                "select * from only req",
+                format!("SELECT * FROM {} AS req", sub("ONLY req AS row_source")),
+            ),
+        ] {
+            assert_eq!(restricted(sql).unwrap(), want, "{sql}");
+        }
+        // Subqueries, CTE bodies, set operations, lateral joins and nested joins.
+        for (sql, times) in [
+            ("select (select count(*) from req) from t", 1),
+            ("with x as (select * from req) select * from x, req", 2),
+            ("select id from req union select id from req r2", 2),
+            (
+                "select 1 from t where exists (select 1 from req where req.id = t.id)",
+                1,
+            ),
+            (
+                "select * from t, lateral (select * from req where req.id = t.id) l",
+                1,
+            ),
+            ("select * from (t join req on true)", 1),
+            ("select id from t order by (select max(id) from req)", 1),
+            (
+                "select id from t group by id having id in (select id from req)",
+                1,
+            ),
+            ("select id from t limit (select count(*) from req)", 1),
+            (
+                "select sum(id) filter (where id in (select id from req)) from t",
+                1,
+            ),
+        ] {
+            let out = restricted(sql).unwrap();
+            assert_eq!(out.matches("AS row_source").count(), times, "{out}");
+        }
+        // Other tables, other schemas and quoted names that differ stay as they are.
+        for sql in [
+            "SELECT * FROM t",
+            "SELECT * FROM hr.req",
+            "SELECT * FROM \"REQ\"",
+        ] {
+            assert_eq!(restricted(sql).unwrap(), sql);
+        }
+    }
+
+    #[test]
+    fn a_cte_may_not_hide_a_restricted_table() {
+        assert!(
+            restricted("with req as (select 1 as id) select * from req")
+                .unwrap_err()
+                .contains("row policy")
+        );
+        assert!(restricted("select * from (table req) x").is_err());
+        assert!(restricted("select table_to_xml('req', true, true, '')").is_err());
     }
 
     #[test]

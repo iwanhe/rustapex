@@ -31,7 +31,7 @@ dc run --rm -T seed app import /opt/rustapex/examples/purchase-request/app.yaml 
 
 echo "→ demo users"
 existing=$(cli user list | awk '{print $1}')
-for user in andi rina fajar nadia; do
+for user in andi hana rina fajar nadia; do
    if grep -qx "$user" <<<"$existing"; then
       echo "  $user exists"
    else
@@ -55,8 +55,15 @@ revoke() { cli token revoke "$token_id" >/dev/null; }
 trap revoke EXIT
 assign() { dc run --rm -T -e RUSTAPEX_TOKEN="$token" seed app assign purchase-request "$1" "$2"; }
 assign APP_USER andi
+assign APP_USER hana
 assign APPROVER rina
 assign FINANCE fajar
 
+echo "→ departments (row policies)"
+# andi and hana see and change only the requests of their own department.
+department() { dc run --rm -T -e RUSTAPEX_TOKEN="$token" seed app set-attribute purchase-request "$1" department "$2"; }
+department andi IT
+department hana HR
+
 echo "✔ Purchase Request is ready: http://localhost:${RUSTAPEX_WEB_PORT:-3000}/apps/purchase-request"
-echo "  sign in as andi (requester), rina (approver), fajar (finance) or nadia (auditor) with DEMO_PASSWORD"
+echo "  sign in as andi (requester, IT), hana (requester, HR), rina (approver), fajar (finance) or nadia (auditor) with DEMO_PASSWORD"

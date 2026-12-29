@@ -21,6 +21,7 @@ mod notifications;
 mod page_state;
 mod queries;
 mod routes;
+mod row_access;
 pub mod security;
 mod state;
 mod store;

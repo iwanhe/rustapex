@@ -561,7 +561,7 @@ pub async fn sync_application_roles(
     Ok(sync)
 }
 
-async fn user_by_name(
+pub(crate) async fn user_by_name(
     tx: &mut Transaction<'_, Postgres>,
     username: &str,
 ) -> Result<(Uuid, String), AuthError> {

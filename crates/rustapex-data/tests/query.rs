@@ -60,7 +60,7 @@ fn query_sources_render_to_golden_postgres_sql() {
     let mut failures = Vec::new();
     for case_path in &cases {
         let case = load(case_path);
-        let rendered = render_query(Dialect::Postgres, &case.page, &case.query)
+        let rendered = render_query(Dialect::Postgres, &case.page, &case.query, &[])
             .unwrap_or_else(|e| panic!("{}: {e}", case_path.display()));
         let actual = describe(&rendered);
         let expected_path = case_path.with_extension("sql");
@@ -82,7 +82,7 @@ fn query_sources_render_to_golden_postgres_sql() {
 #[test]
 fn rendered_sql_never_contains_constant_values() {
     let case = load(&golden_dir().join("builder_injection_shaped_value.json"));
-    let rendered = render_query(Dialect::Postgres, &case.page, &case.query).unwrap();
+    let rendered = render_query(Dialect::Postgres, &case.page, &case.query, &[]).unwrap();
     assert!(!rendered.sql.contains("drop table"), "{}", rendered.sql);
     assert_eq!(
         rendered.params,
@@ -102,7 +102,7 @@ fn every_placeholder_has_exactly_one_parameter() {
             continue;
         }
         let case = load(&case_path);
-        let rendered = render_query(Dialect::Postgres, &case.page, &case.query).unwrap();
+        let rendered = render_query(Dialect::Postgres, &case.page, &case.query, &[]).unwrap();
         for n in 1..=rendered.params.len() {
             assert!(
                 rendered.sql.contains(&format!("${n}")),
@@ -136,7 +136,7 @@ fn invalid_sql_is_refused_at_render_time_too() {
     ] {
         assert!(
             matches!(
-                render_query(Dialect::Postgres, &page(), &sql(statement)),
+                render_query(Dialect::Postgres, &page(), &sql(statement), &[]),
                 Err(DataError::Unsupported(_))
             ),
             "{statement}"
@@ -150,6 +150,7 @@ fn binds_must_name_items_on_the_page() {
         Dialect::Postgres,
         &page(),
         &sql("select * from t where a = :P11_DEPARTMENT"),
+        &[],
     )
     .unwrap_err();
     assert!(err.to_string().contains(":P11_DEPARTMENT"), "{err}");
@@ -159,7 +160,7 @@ fn binds_must_name_items_on_the_page() {
         "filters": [ { "column": "a", "operator": "equals", "bind": "P10_UNKNOWN" } ]
     }))
     .unwrap();
-    assert!(render_query(Dialect::Postgres, &page(), &builder).is_err());
+    assert!(render_query(Dialect::Postgres, &page(), &builder, &[]).is_err());
 }
 
 /// The rendered statements run on a real PostgreSQL with typed parameters.
@@ -201,7 +202,7 @@ async fn rendered_queries_run_on_postgres(pool: sqlx::PgPool) {
         "sql_literals_and_casts",
     ] {
         let case = load(&golden_dir().join(format!("{case}.json")));
-        let rendered = render_query(Dialect::Postgres, &case.page, &case.query).unwrap();
+        let rendered = render_query(Dialect::Postgres, &case.page, &case.query, &[]).unwrap();
         let params = rendered
             .params
             .iter()

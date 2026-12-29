@@ -5,6 +5,7 @@
 //! themselves in `Debug`, password hashes are never part of [`User`], and only the SHA-256 of a
 //! session token is stored.
 
+pub mod attributes;
 mod audit;
 pub mod password;
 pub mod roles;
@@ -12,6 +13,7 @@ pub mod sessions;
 pub mod tokens;
 pub mod users;
 
+pub use attributes::{AttributeStore, UserAttribute};
 pub use audit::AuditActor;
 pub use password::{Password, PolicyError};
 pub use roles::{
@@ -31,6 +33,9 @@ pub enum AuthError {
         "username must be 1–100 characters: lowercase letters, digits and . _ @ -, starting with a letter or digit"
     )]
     InvalidUsername,
+    /// A user attribute value that cannot be stored (E07-012).
+    #[error("{0}")]
+    InvalidAttribute(String),
     #[error("this username is already taken")]
     UsernameTaken,
     #[error("this email address is already in use")]

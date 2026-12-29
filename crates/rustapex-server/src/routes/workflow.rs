@@ -319,6 +319,9 @@ async fn submit(
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
     let actor = actor(&state, app.application_id, &viewer, context).await?;
+    if let Some(wf) = def.workflow(&workflow_id) {
+        require_record(&state, def, &viewer, wf, &body.key).await?;
+    }
     let outcome = state
         .workflows()
         .submit(
@@ -344,6 +347,9 @@ async fn cancel(
     let def = &app.record.definition;
     require_workflows(def, &slug)?;
     let actor = actor(&state, app.application_id, &viewer, context).await?;
+    if let Some(wf) = def.workflow(&workflow_id) {
+        require_record(&state, def, &viewer, wf, &body.key).await?;
+    }
     let outcome = cancel_record(
         &state,
         app.application_id,
@@ -354,6 +360,48 @@ async fn cancel(
     )
     .await?;
     Ok(Json(outcome_body(def, &outcome)))
+}
+
+/// 404 unless the viewer may access the record of `workflow` (row policies, E07-012): nobody
+/// submits, cancels or follows the approval of a record they cannot see. Deciding a task is
+/// different: the workflow gives an approver the record, whatever their rows.
+async fn require_record(
+    state: &AppState,
+    def: &ApplicationDefinition,
+    viewer: &Viewer,
+    workflow: &Workflow,
+    key: &str,
+) -> ApiResult<()> {
+    let subject = &workflow.subject;
+    let rules = viewer.row_rules(def, &subject.datasource);
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let ds = def.datasources.get(&subject.datasource).ok_or_else(|| {
+        ApiError::NotFound(format!("datasource `{}` not found", subject.datasource))
+    })?;
+    let table = state
+        .datasources()
+        .describe(ds, subject.schema.as_deref(), &subject.table)
+        .await
+        .map_err(|e| {
+            tracing::warn!(workflow = %workflow.id, error = %e, "subject catalogue lookup failed");
+            ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
+        })?;
+    let db = state.datasources().adapter(ds)?;
+    if rustapex_data::row_accessible(
+        db.as_ref(),
+        &table,
+        &subject.primary_key,
+        key.trim(),
+        &rules,
+    )
+    .await?
+    {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound("record not found".to_owned()))
+    }
 }
 
 /// Cancels the running instance of a workflow for one record.
@@ -429,6 +477,10 @@ async fn page_record<'d>(
     let key = page_state::load(state.pool(), state_key(identity, page))
         .await?
         .and_then(|s| s.record_key);
+    // The record was accessible when it was opened; the viewer's rows may have changed since.
+    if let (Some(key), Some(wf)) = (&key, workflows.first()) {
+        require_record(state, def, viewer, wf, key).await?;
+    }
     Ok(PageRecord {
         page,
         workflows,

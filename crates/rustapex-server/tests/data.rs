@@ -243,7 +243,7 @@ async fn data_changes_are_audited_in_the_platform_audit_log(pool: PgPool) {
         })
         .await
         .unwrap();
-    let form = FormAccess::new(db.dialect(), &region, &meta).unwrap();
+    let form = FormAccess::new(db.dialect(), &region, &meta, &[]).unwrap();
     let sink = PlatformAuditSink::new(pool.clone(), workspace, app_id, "platform-admin")
         .with_request(Some("req-123".into()), Some("10.1.2.3".into()));
 

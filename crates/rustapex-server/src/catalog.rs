@@ -11,11 +11,12 @@
 //! A datasource that is down fails the publish (it is neither proven valid nor invalid).
 //!
 //! Workflow subjects (schema 1.2, ADR-0024) are checked the same way: table, primary key,
-//! status column, column assignees and route condition columns.
+//! status column, column assignees and route condition columns. Row policies (schema 1.3,
+//! ADR-0029) too: their table and columns, and every query as a limited viewer runs it.
 
 use std::collections::BTreeMap;
 
-use rustapex_data::{LovAccess, ReportAccess};
+use rustapex_data::{LovAccess, ReportAccess, RowRule};
 use rustapex_db::DatabaseError;
 use rustapex_metadata::model::{
     ApplicationDefinition, Lov, Page, Query, WorkflowAssignee, WorkflowNext,
@@ -26,6 +27,7 @@ use rustapex_metadata::{Issue, IssueKind};
 use crate::datasources::{CatalogError, DEFAULT_SCHEMA, DatasourceRegistry};
 use crate::error::ApiError;
 use crate::queries::{PlanError, PlannedQuery, plan, refusal_message};
+use crate::row_access::rules_for_check;
 
 /// One table referenced by metadata, with every column reference and where it comes from.
 #[derive(Debug, Default)]
@@ -150,6 +152,40 @@ pub async fn verify(
         );
     }
 
+    // Row policies (E07-012): the table and columns they name, on every table they limit.
+    let secret = |ds: &str| {
+        def.datasources
+            .get(ds)
+            .map(|d| d.connection_secret.as_str())
+    };
+    for policy in &def.row_policies {
+        let base = format!("/row_policies[{}]", policy.id);
+        let columns: Vec<(String, String)> = policy
+            .conditions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (format!("{base}/conditions/{i}/column"), c.column.clone()))
+            .collect();
+        let named = policy.schema.as_deref().unwrap_or(DEFAULT_SCHEMA);
+        for ((ds, schema, table), table_use) in &mut uses {
+            let limited = secret(ds) == secret(&policy.datasource)
+                && *table == policy.table
+                && policy.schema.as_ref().is_none_or(|s| s == schema);
+            if limited && !(*ds == policy.datasource && schema == named) {
+                table_use.columns.extend(columns.iter().cloned());
+            }
+        }
+        let own = uses
+            .entry((
+                policy.datasource.clone(),
+                named.to_owned(),
+                policy.table.clone(),
+            ))
+            .or_default();
+        own.table_paths.push(format!("{base}/table"));
+        own.columns.extend(columns);
+    }
+
     let mut issues = Vec::new();
     for ((ds_name, schema, table), table_use) in uses {
         let Some(ds) = def.datasources.get(&ds_name) else {
@@ -251,7 +287,35 @@ async fn described(
     path: &str,
     issues: &mut Vec<Issue>,
 ) -> Result<Option<PlannedQuery>, ApiError> {
-    match plan(registry, def, page, datasource, query).await {
+    let everything =
+        described_with(def, registry, page, datasource, query, &[], path, issues).await?;
+    let rules = rules_for_check(def, datasource);
+    if everything.is_none() || rules.is_empty() {
+        return Ok(everything);
+    }
+    // Again as a viewer limited by the row policies runs it: the rewritten statement must be
+    // valid too, or the page would fail for exactly those viewers.
+    let known = issues.len();
+    let limited =
+        described_with(def, registry, page, datasource, query, &rules, path, issues).await?;
+    for issue in &mut issues[known..] {
+        issue.message = format!("with the row policies applied: {}", issue.message);
+    }
+    Ok(limited)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn described_with(
+    def: &ApplicationDefinition,
+    registry: &DatasourceRegistry,
+    page: &Page,
+    datasource: &str,
+    query: &Query,
+    rules: &[RowRule],
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Result<Option<PlannedQuery>, ApiError> {
+    match plan(registry, def, page, datasource, query, rules).await {
         Ok(planned) => {
             let unsupported = planned.unsupported_params();
             if unsupported.is_empty() {

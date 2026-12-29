@@ -41,7 +41,7 @@ use rustapex_metadata::model::{Item, ItemType, Lov, Page};
 use serde_json::{Value as Json, json};
 
 use super::form::{page_items, page_values, submittable};
-use super::runtime::{load, open_page};
+use super::runtime::{Viewer, load, open_page};
 use crate::error::{ApiError, ApiResult};
 use crate::queries::{PlannedQuery, plan};
 use crate::state::AppState;
@@ -114,8 +114,7 @@ async fn lov(
         values.insert(target.clone(), value);
     }
 
-    let user = viewer.identity.as_ref().map(|i| i.username.clone());
-    let mut lovs = Lovs::new(&state, def, page, values, user);
+    let mut lovs = Lovs::new(&state, def, page, values, &viewer);
     let search = search.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let result = lovs
         .fetch(item, search, limit.unwrap_or(DEFAULT_LOV_ROWS))
@@ -159,7 +158,7 @@ pub(super) struct Lovs<'a> {
     def: &'a ApplicationDefinition,
     page: &'a Page,
     values: BTreeMap<String, Json>,
-    user: Option<String>,
+    viewer: &'a Viewer,
     plans: HashMap<String, Planned>,
 }
 
@@ -169,14 +168,14 @@ impl<'a> Lovs<'a> {
         def: &'a ApplicationDefinition,
         page: &'a Page,
         values: BTreeMap<String, Json>,
-        user: Option<String>,
+        viewer: &'a Viewer,
     ) -> Self {
         Self {
             state,
             def,
             page,
             values,
-            user,
+            viewer,
             plans: HashMap::new(),
         }
     }
@@ -212,8 +211,14 @@ impl<'a> Lovs<'a> {
                     })?;
                 let db = self.state.datasources().adapter(ds)?;
                 let columns: Vec<String> = parents.iter().map(|p| p.column.clone()).collect();
-                let access =
-                    LovAccess::table(db.dialect(), &meta, value_column, label_column, &columns)?;
+                let access = LovAccess::table(
+                    db.dialect(),
+                    &meta,
+                    value_column,
+                    label_column,
+                    &columns,
+                    &self.viewer.row_rules(self.def, datasource),
+                )?;
                 Planned {
                     access,
                     db,
@@ -227,6 +232,7 @@ impl<'a> Lovs<'a> {
                     self.page,
                     datasource,
                     query,
+                    &self.viewer.row_rules(self.def, datasource),
                 )
                 .await?;
                 let access = LovAccess::for_query(
@@ -258,7 +264,10 @@ impl<'a> Lovs<'a> {
         };
         let query_params = match &planned.query {
             None => Vec::new(),
-            Some(q) => match q.bind(&self.values, self.user.as_deref()) {
+            Some(q) => match q.bind(
+                &self.values,
+                self.viewer.identity.as_ref().map(|i| i.username.as_str()),
+            ) {
                 Ok(v) => v,
                 Err(DataError::InvalidValue { .. }) => return Ok(None),
                 Err(other) => return Err(other.into()),

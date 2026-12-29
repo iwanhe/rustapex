@@ -36,6 +36,7 @@ const KNOWN_ACTIONS = [
   "api_token_revoke",
   "role_assign",
   "role_unassign",
+  "user_attribute_set",
   "create",
   "update",
   "delete",

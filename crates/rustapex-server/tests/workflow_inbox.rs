@@ -93,6 +93,7 @@ impl Demo {
             )
             .await
             .unwrap();
+        common::set_departments(&self.pool, username, &common::DEPARTMENTS).await;
         for role in roles {
             let req = Request::put(format!(
                 "/api/v1/applications/purchase-request/roles/{role}/users/{username}"

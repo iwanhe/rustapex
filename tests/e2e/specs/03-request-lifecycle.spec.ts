@@ -44,12 +44,13 @@ test("a requester creates, edits and deletes a purchase request", async ({ page 
   await expect(form.getByLabel("Amount (IDR)")).toHaveValue("1.500.000");
 
   // Update.
-  await form.getByLabel("Department").selectOption({ label: "Operations" });
+  // andi belongs to IT: no other department is offered (row policy, E07-012).
+  await expect(form.getByLabel("Department").locator("option")).toHaveText(["—", "Information Technology"]);
   await form.getByLabel("Amount (IDR)").fill("2.000.000");
   await save.click();
   await expect(page).toHaveURL(REPORT);
   await search(page, description);
-  await expect(page.getByRole("row").nth(1)).toContainText("OPS");
+  await expect(page.getByRole("row").nth(1)).toContainText("2.000.000");
 
   // Delete, after the browser's confirmation.
   await page.getByRole("link", { name: `Open ${number}` }).click();

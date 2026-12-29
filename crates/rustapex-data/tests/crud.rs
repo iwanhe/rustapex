@@ -67,7 +67,7 @@ async fn setup(pool: PgPool) -> (PostgresAdapter, FormAccess) {
         })
         .await
         .unwrap();
-    let form = FormAccess::new(db.dialect(), &form_region(), &meta).unwrap();
+    let form = FormAccess::new(db.dialect(), &form_region(), &meta, &[]).unwrap();
     (db, form)
 }
 
@@ -305,7 +305,7 @@ async fn tables_without_a_usable_key_are_rejected(pool: PgPool) {
         other => panic!("expected a table source, got {other:?}"),
     }
     assert!(matches!(
-        FormAccess::new(db.dialect(), &region, &meta),
+        FormAccess::new(db.dialect(), &region, &meta, &[]),
         Err(DataError::Unsupported(_))
     ));
 }

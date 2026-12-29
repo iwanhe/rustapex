@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::DataError;
 use crate::report::escape_like;
+use crate::rows::{RowFilter, RowRule};
 
 /// Largest number of entries one LOV request returns.
 pub const MAX_LOV_ROWS: u32 = 500;
@@ -67,6 +68,8 @@ pub struct LovAccess {
     value: Col,
     label: Col,
     parents: Vec<Col>,
+    /// Rows the viewer may access (E07-012). A query list is limited when it is rendered.
+    rows: RowFilter,
 }
 
 impl LovAccess {
@@ -77,17 +80,18 @@ impl LovAccess {
         value_column: &str,
         label_column: &str,
     ) -> Result<Self, DataError> {
-        Self::table(dialect, table, value_column, label_column, &[])
+        Self::table(dialect, table, value_column, label_column, &[], &[])
     }
 
     /// Plans a (cascading) table list: `parent_columns` are the columns that must equal the
-    /// parents' values, in order.
+    /// parents' values, in order. Only rows `rules` admit are listed.
     pub fn table(
         dialect: Dialect,
         table: &TableMetadata,
         value_column: &str,
         label_column: &str,
         parent_columns: &[String],
+        rules: &[RowRule],
     ) -> Result<Self, DataError> {
         let column = |name: &str| -> Result<Col, DataError> {
             let meta = table
@@ -116,6 +120,7 @@ impl LovAccess {
                 .iter()
                 .map(|c| column(c))
                 .collect::<Result<_, _>>()?,
+            rows: RowFilter::new(rules, table)?,
         })
     }
 
@@ -152,6 +157,7 @@ impl LovAccess {
             value: col("value", value)?,
             label: col("label", label)?,
             parents: Vec::new(),
+            rows: RowFilter::default(),
         })
     }
 
@@ -194,6 +200,7 @@ impl LovAccess {
                 self.dialect.placeholder(params.len())
             ));
         }
+        sql.push_str(&self.rows.and(self.dialect, params)?);
         Ok(Some(sql))
     }
 

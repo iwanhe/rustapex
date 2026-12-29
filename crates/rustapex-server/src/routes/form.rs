@@ -96,7 +96,7 @@ async fn page_state(
         if !region_visible(page, &region.id, &viewer) {
             return Err(viewer.denied("region"));
         }
-        let (access, db) = form_access(&state, def, region).await?;
+        let (access, db) = form_access(&state, def, region, &viewer).await?;
         let pk = access.primary_key(key)?;
         let row = access.fetch(db.as_ref(), &pk).await?;
         merge_record(&mut values, &row);
@@ -114,8 +114,7 @@ async fn page_state(
     let rules = RuleSet::for_page(page, |i| items.visible(&i.name)).client_rules(page, locale);
     // First entries of every table and query list on the page (E06-012, #124), for the
     // current values of the items each list depends on (#122).
-    let user = viewer.identity.as_ref().map(|i| i.username.clone());
-    let mut lovs = Lovs::new(&state, def, page, values.clone(), user);
+    let mut lovs = Lovs::new(&state, def, page, values.clone(), &viewer);
     let mut lov_options = Map::new();
     // Parents the viewer can change: the browser reloads the list when one of them changes,
     // passing its value (`GET …/page/lov?P10_PARENT=…`); other parents keep the server's value.
@@ -249,7 +248,7 @@ async fn submit(
         let record_key = stored
             .record_key
             .ok_or_else(|| ApiError::BadRequest("there is no record to delete".to_owned()))?;
-        let (access, db) = form_access(&state, def, region).await?;
+        let (access, db) = form_access(&state, def, region, &viewer).await?;
         let pk = access.primary_key(&record_key)?;
         access
             .delete(db.as_ref(), &audit, &pk, Some(&stored.values))
@@ -302,13 +301,7 @@ async fn submit(
     }
     // A submitted select/LOV value must be one of the list's values (E06-012), for the
     // submitted values of the items the list depends on (#122).
-    let mut lovs = Lovs::new(
-        &state,
-        def,
-        page,
-        values.clone(),
-        Some(identity.username.clone()),
-    );
+    let mut lovs = Lovs::new(&state, def, page, values.clone(), &viewer);
     for item in listed {
         let value = values.get(&item.name).cloned().unwrap_or(Json::Null);
         if value.is_null() || errors.has(&item.name) {
@@ -343,7 +336,7 @@ async fn submit(
     if !region_visible(page, &region.id, &viewer) {
         return Err(viewer.denied("region"));
     }
-    let (access, db) = form_access(&state, def, region).await?;
+    let (access, db) = form_access(&state, def, region, &viewer).await?;
     let creating = stored.record_key.is_none();
     let mut write = Record::new();
     let writable: Vec<String> = access.writable_items().map(str::to_owned).collect();
@@ -689,6 +682,7 @@ async fn form_access(
     state: &AppState,
     def: &ApplicationDefinition,
     region: &Region,
+    viewer: &Viewer,
 ) -> ApiResult<(FormAccess, Arc<dyn DatabaseAdapter>)> {
     let source = region
         .table_source()
@@ -705,6 +699,11 @@ async fn form_access(
             ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
         })?;
     let db = state.datasources().adapter(ds)?;
-    let access = FormAccess::new(db.dialect(), region, &table)?;
+    let access = FormAccess::new(
+        db.dialect(),
+        region,
+        &table,
+        &viewer.row_rules(def, &source.datasource),
+    )?;
     Ok((access, db))
 }

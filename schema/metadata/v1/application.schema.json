@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rustapex.dev/schema/metadata/v1/application.schema.json",
   "title": "RustAPEX Application Definition",
-  "description": "Metadata schema v1.2 (1.0 and 1.1 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
+  "description": "Metadata schema v1.3 (1.0, 1.1 and 1.2 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -27,6 +27,11 @@
       "description": "Declarative approval workflows (schema 1.2). A workflow moves one row of a table (its subject) through approval steps to a terminal step. No code: approvers, routes and conditions are data.",
       "type": "array",
       "items": { "$ref": "#/$defs/workflow" }
+    },
+    "row_policies": {
+      "description": "Row-level access policies (schema 1.3). A policy limits which rows of a table a viewer can read, create, change, delete or submit, in every region, form, list of values, query and workflow action of the application. Enforced on the server.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/row_policy" }
     }
   },
   "$defs": {
@@ -105,6 +110,13 @@
               "type": "array",
               "uniqueItems": true,
               "items": { "$ref": "#/$defs/role_name" }
+            },
+            "user_attributes": {
+              "description": "Names of the attributes administrators give the application's users (schema 1.3), e.g. `department`. Row policies compare columns with them.",
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 20,
+              "items": { "$ref": "#/$defs/identifier" }
             }
           }
         },
@@ -504,6 +516,52 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        }
+      }
+    },
+    "row_policy": {
+      "description": "Limits the rows of one table (E07-012). A row is accessible when every condition holds, or when the viewer has one of `bypass_roles`. When several policies name a table, all of them apply. A viewer without a value for an attribute sees no rows.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "datasource", "table", "conditions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "description": { "$ref": "#/$defs/plain_text" },
+        "datasource": { "$ref": "#/$defs/identifier" },
+        "schema": {
+          "description": "Database schema of the table. Omit to protect every table of this name.",
+          "$ref": "#/$defs/column_name"
+        },
+        "table": { "$ref": "#/$defs/column_name" },
+        "bypass_roles": {
+          "description": "Application roles this policy does not limit.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/role_name" }
+        },
+        "conditions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/row_condition" }
+        }
+      }
+    },
+    "row_condition": {
+      "description": "The column must equal one of the viewer's values: of a user attribute, or their user name. Exactly one of `attribute` and `username`. Values are compared as text; a null column never matches.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["column"],
+      "properties": {
+        "column": { "$ref": "#/$defs/column_name" },
+        "attribute": {
+          "description": "An attribute declared in `application.security.user_attributes`.",
+          "$ref": "#/$defs/identifier"
+        },
+        "username": {
+          "description": "Compare with the signed-in user's name.",
+          "const": true
         }
       }
     },

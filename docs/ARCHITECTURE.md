@@ -56,7 +56,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-outbound` | Outbound HTTP with SSRF protection (E11-003, ADR-0028): https only, optional host allowlist, non-public addresses refused as literals and after DNS, connection pinned to the checked address, no redirects or proxies, timeouts | ✅ |
 | `rustapex-webhooks` | Outgoing webhooks (E11-003, ADR-0028): registrations per application, fan-out of workflow events through the job queue, Standard Webhooks signatures, delivery records | ✅ |
 | `rustapex-mail` | Email (E11-005, ADR-0027): plain-text messages over SMTP (`lettre`, rustls), settings checked at start-up (no credentials without TLS), header-safe single-line values, approval-request template, in-memory mailer for tests | ✅ |
-| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules | ✅ |
+| `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules; row rules every plan requires (ADR-0029) | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 

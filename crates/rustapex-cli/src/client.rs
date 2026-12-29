@@ -65,6 +65,12 @@ impl Client {
         Ok(self.send(req).await?.json().await?)
     }
 
+    pub async fn put_json(&self, path: &str, body: &Value) -> anyhow::Result<()> {
+        self.send(self.request(Method::PUT, path).json(body))
+            .await?;
+        Ok(())
+    }
+
     pub async fn put(&self, path: &str) -> anyhow::Result<()> {
         self.send(self.request(Method::PUT, path)).await?;
         Ok(())
