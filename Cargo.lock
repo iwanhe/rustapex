@@ -2190,6 +2190,7 @@ dependencies = [
  "rustapex-metadata",
  "rustapex-outbound",
  "rustapex-server",
+ "rustapex-storage",
  "serde_json",
  "tokio",
  "tracing",
@@ -2319,6 +2320,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "hex",
  "http-body-util",
  "jiff",
  "jsonschema",
@@ -2334,10 +2336,12 @@ dependencies = [
  "rustapex-mail",
  "rustapex-metadata",
  "rustapex-outbound",
+ "rustapex-storage",
  "rustapex-webhooks",
  "rustapex-workflow",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror",
  "time",
@@ -2349,6 +2353,23 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "utoipa-axum",
+ "uuid",
+]
+
+[[package]]
+name = "rustapex-storage"
+version = "0.4.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "hmac",
+ "reqwest",
+ "sha2",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
  "uuid",
 ]
 

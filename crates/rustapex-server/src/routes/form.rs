@@ -154,9 +154,19 @@ async fn page_state(
             );
         }
     }
+    let files = super::files::links(
+        &state,
+        &slug,
+        record.application_id,
+        page,
+        |i| items.visible(&i.name),
+        &values,
+    )
+    .await?;
     Ok(Body(json!({
         "key": record_key,
         "items": display(page, &items, &values, locale),
+        "files": files,
         "validation_rules": rules,
         "lovs": lov_options,
         "lov_parents": lov_parents,
@@ -281,6 +291,20 @@ async fn submit(
     }
 
     // save / submit
+    // A file item takes only a file uploaded for it (by this user) or the value it has.
+    for (item, raw) in submitted.iter().filter(|(i, _)| i.kind == ItemType::File) {
+        let value = normalize(item, raw.clone(), locale).unwrap_or(Json::Null);
+        super::files::check_submitted(
+            &state,
+            record.application_id,
+            page,
+            item,
+            identity.user_id,
+            &value,
+            stored.values.get(&item.name),
+        )
+        .await?;
+    }
     let mut values = stored.values.clone();
     for item in page.all_items() {
         values
@@ -410,11 +434,21 @@ async fn submit(
         },
     )
     .await?;
+    let files = super::files::links(
+        &state,
+        &slug,
+        record.application_id,
+        page,
+        |i| items.visible(&i.name),
+        &values,
+    )
+    .await?;
     Ok(Body(json!({
         "status": "ok",
         "operation": operation,
         "key": record_key,
         "items": display(page, &items, &values, locale),
+        "files": files,
         "redirect": redirect,
     })))
 }
@@ -478,7 +512,13 @@ pub(super) fn page_items<'a>(page: &'a Page, viewer: &Viewer) -> PageItems<'a> {
     ) {
         for r in regions {
             let allowed = allowed && viewer.may(r.authorization.as_ref());
-            for item in &r.items {
+            // A grid's columns are bound per row by its own endpoint, not as page items.
+            let columns = if r.kind == RegionType::EditableGrid {
+                &[][..]
+            } else {
+                &r.items[..]
+            };
+            for item in columns {
                 out.push((item, allowed && viewer.may(item.authorization.as_ref())));
             }
             walk(&r.regions, allowed, viewer, out);
@@ -545,7 +585,7 @@ fn bind_items<'a>(
 }
 
 /// A submitted value in canonical form: empty strings become `null`, masked values are parsed.
-fn normalize(item: &Item, raw: Json, locale: Option<&str>) -> Result<Json, String> {
+pub(super) fn normalize(item: &Item, raw: Json, locale: Option<&str>) -> Result<Json, String> {
     match raw {
         Json::String(s) if s.trim().is_empty() => Ok(Json::Null),
         Json::String(s) => match mask_of(item) {
@@ -560,7 +600,7 @@ fn normalize(item: &Item, raw: Json, locale: Option<&str>) -> Result<Json, Strin
     }
 }
 
-fn mask_of(item: &Item) -> Option<FormatMask> {
+pub(super) fn mask_of(item: &Item) -> Option<FormatMask> {
     item.format_mask
         .as_deref()
         .and_then(|m| FormatMask::parse(m).ok())
@@ -655,6 +695,7 @@ impl<'a> Errors<'a> {
                 item: self.page.qualified_item_name(item),
                 validation,
                 message,
+                row: None,
             },
         ));
     }
@@ -684,7 +725,7 @@ fn find_button<'a>(page: &'a Page, name: &str) -> Option<(&'a Button, &'a Region
         .find_map(|r| r.buttons.iter().find(|b| b.name == name).map(|b| (b, r)))
 }
 
-fn locale(def: &ApplicationDefinition) -> Option<&str> {
+pub(super) fn locale(def: &ApplicationDefinition) -> Option<&str> {
     def.application
         .settings
         .as_ref()
@@ -699,7 +740,7 @@ pub(super) fn state_key<'a>(id: &super::runtime::Identity, page: &'a Page) -> St
     }
 }
 
-async fn form_access(
+pub(super) async fn form_access(
     state: &AppState,
     def: &ApplicationDefinition,
     region: &Region,
@@ -720,11 +761,20 @@ async fn form_access(
             ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
         })?;
     let db = state.datasources().adapter(ds)?;
-    let access = FormAccess::new(
+    let mut access = FormAccess::new(
         db.dialect(),
         region,
         &table,
         &viewer.row_rules(def, &source.datasource),
     )?;
+    // An editable grid with a parent column edits the rows of its master record (E06-010).
+    if region.kind == RegionType::EditableGrid
+        && let Some(parent) = region
+            .grid
+            .as_ref()
+            .and_then(|g| g.parent_column.as_deref())
+    {
+        access = access.with_parent(&table, parent)?;
+    }
     Ok((access, db))
 }

@@ -1,4 +1,4 @@
-schema_version: '1.4'
+schema_version: '1.5'
 application:
   id: app_purchase_request
   name: Purchase Request

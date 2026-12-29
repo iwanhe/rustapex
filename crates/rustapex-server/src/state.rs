@@ -41,6 +41,7 @@ struct Inner {
     outbound: OutboundClient,
     environment: EnvironmentConfig,
     metrics: crate::telemetry::metrics::Metrics,
+    files: crate::files::FileStore,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -53,9 +54,18 @@ pub struct AppStateBuilder {
     metadata_cache_ttl: std::time::Duration,
     outbound: OutboundPolicy,
     environment: EnvironmentConfig,
+    files: Option<crate::files::FileStore>,
 }
 
 impl AppStateBuilder {
+    /// Where uploaded files go and how uploads are checked (E06-015; default: a temporary
+    /// directory, no scanner, a per-process link secret).
+    #[must_use]
+    pub fn files(mut self, files: crate::files::FileStore) -> Self {
+        self.files = Some(files);
+        self
+    }
+
     /// Where outbound requests (webhooks) may go (E11-003; default: public HTTPS hosts).
     #[must_use]
     pub fn outbound(mut self, policy: OutboundPolicy) -> Self {
@@ -126,6 +136,9 @@ impl AppStateBuilder {
                 security: self.security,
                 environment: self.environment,
                 metrics: crate::telemetry::metrics::Metrics::default(),
+                files: self
+                    .files
+                    .unwrap_or_else(crate::files::FileStore::temporary),
             }),
         }
     }
@@ -142,6 +155,7 @@ impl AppState {
             metadata_cache_ttl: metadata_cache::DEFAULT_TTL,
             outbound: OutboundPolicy::default(),
             environment: EnvironmentConfig::default(),
+            files: None,
         }
     }
 
@@ -155,6 +169,12 @@ impl AppState {
     #[must_use]
     pub fn with_secrets(pool: PgPool, secrets: Arc<dyn SecretResolver>) -> Self {
         Self::builder(pool).secrets(secrets).build()
+    }
+
+    /// File storage of file items (E06-015).
+    #[must_use]
+    pub fn files(&self) -> &crate::files::FileStore {
+        &self.inner.files
     }
 
     pub(crate) fn datasources(&self) -> &DatasourceRegistry {

@@ -27,7 +27,16 @@ create table purchase_requests (
     amount           numeric(18,2) not null,
     status           varchar(20) not null default 'DRAFT',
     created_at       timestamptz not null default now(),
+    attachment_id    uuid,
     description      varchar(200)
+);
+create table purchase_request_lines (
+    id bigint generated always as identity primary key,
+    request_id bigint not null,
+    item varchar(100) not null,
+    quantity numeric(12,0) not null,
+    unit varchar(10) not null,
+    unit_price numeric(15,0) not null default 0
 )";
 
 fn url_for(database: &str) -> String {
@@ -128,6 +137,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/0/regions[request_report]/source/table",
             "/pages/1/regions[request_header]/items[department]/lov/table",
             "/pages/1/regions[request_header]/source/table",
+            "/pages/1/regions[request_lines]/source/table",
             "/pages/2/regions[department_requests]/source/query",
             "/pages/2/regions[filters]/items[department]/lov/query",
             "/rest_api/endpoints[request_totals/v1]/source/query",
@@ -194,7 +204,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.9.0", "version: 1.9.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.10.0", "version: 1.10.1");
     assert_ne!(
         v2, PURCHASE_REQUEST,
         "the example version changed; update this test"

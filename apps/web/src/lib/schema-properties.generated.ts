@@ -238,7 +238,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "select",
           "hidden",
           "display_only",
-          "lov"
+          "lov",
+          "file"
         ]
       },
       "label": {
@@ -308,6 +309,12 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "lov.2"
         ]
       },
+      "file": {
+        "required": false,
+        "description": "File items only (schema 1.5, E06-015): what may be uploaded. The item's column stores a reference to the stored file, never its content.",
+        "type": "object",
+        "shape": "item.file"
+      },
       "authorization": {
         "required": false,
         "description": "Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.",
@@ -319,6 +326,32 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       "name",
       "type"
     ],
+    "when": []
+  },
+  "item.file": {
+    "properties": {
+      "max_size_mb": {
+        "required": false,
+        "description": "Largest file in MiB; the server's RUSTAPEX_UPLOAD_MAX_BYTES is the upper bound.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1024
+      },
+      "accept": {
+        "required": false,
+        "description": "Allowed types as MIME types (`application/pdf`, `image/*`), checked against the file's content, not its name. Default: PDF, PNG, JPEG, GIF, WebP, plain text, CSV and office documents.",
+        "type": "array",
+        "element": {
+          "required": true,
+          "type": "string",
+          "pattern": "^[a-z]+/([a-z0-9][a-z0-9.+-]*|\\*)$",
+          "maxLength": 100
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [],
     "when": []
   },
   "lov.0": {
@@ -664,7 +697,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "interactive_report",
           "breadcrumb",
           "alert",
-          "workflow_history"
+          "workflow_history",
+          "editable_grid"
         ]
       },
       "title": {
@@ -726,6 +760,12 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "type": "object",
         "shape": "region.row_link"
       },
+      "grid": {
+        "required": false,
+        "description": "Editable grid regions only (schema 1.5, E06-010): how the grid edits its table. The region's `items` are its columns, each with a `source` column; its `source` is the table.",
+        "type": "object",
+        "shape": "region.grid"
+      },
       "items": {
         "required": false,
         "type": "array",
@@ -747,6 +787,42 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       "id",
       "type"
     ],
+    "when": []
+  },
+  "region.grid": {
+    "properties": {
+      "parent_column": {
+        "required": false,
+        "description": "Master-detail: the grid's rows are those whose column equals the record key of the page's form region, and new rows get that key. Without it the grid edits the table's rows (row policies apply).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "insert": {
+        "required": false,
+        "description": "Rows can be added (default true).",
+        "type": "boolean"
+      },
+      "update": {
+        "required": false,
+        "description": "Rows can be changed (default true).",
+        "type": "boolean"
+      },
+      "delete": {
+        "required": false,
+        "description": "Rows can be deleted (default true).",
+        "type": "boolean"
+      },
+      "max_rows": {
+        "required": false,
+        "description": "Most rows the grid shows and saves at once (default 100).",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [],
     "when": []
   },
   "region.row_link": {

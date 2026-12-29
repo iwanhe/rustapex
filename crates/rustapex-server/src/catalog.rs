@@ -81,6 +81,9 @@ pub async fn verify(
                         cols.push((format!("{rbase}/items[{}]/source", item.name), c.clone()));
                     }
                 }
+                if let Some(parent) = region.grid.as_ref().and_then(|g| g.parent_column.as_ref()) {
+                    cols.push((format!("{rbase}/grid/parent_column"), parent.clone()));
+                }
                 add(
                     &src.datasource,
                     src.schema.as_deref(),

@@ -184,13 +184,13 @@ export type OrderBy = {
 export type BindName = string;
 
 /**
- * Metadata schema v1.4 (1.0 to 1.3 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.5 (1.0 to 1.4 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -495,7 +495,16 @@ export interface Region {
   /**
    * Allowlisted component type. Unknown types are rejected.
    */
-  type: "container" | "region" | "form" | "report" | "interactive_report" | "breadcrumb" | "alert" | "workflow_history";
+  type:
+    | "container"
+    | "region"
+    | "form"
+    | "report"
+    | "interactive_report"
+    | "breadcrumb"
+    | "alert"
+    | "workflow_history"
+    | "editable_grid";
   title?: Label;
   text?: PlainText;
   variant?: "info" | "success" | "warning" | "danger";
@@ -516,6 +525,31 @@ export interface Region {
     page: Identifier;
     label?: Label;
   };
+  /**
+   * Editable grid regions only (schema 1.5, E06-010): how the grid edits its table. The region's `items` are its columns, each with a `source` column; its `source` is the table.
+   */
+  grid?: {
+    /**
+     * Database column or table name (unquoted identifier).
+     */
+    parent_column?: string;
+    /**
+     * Rows can be added (default true).
+     */
+    insert?: boolean;
+    /**
+     * Rows can be changed (default true).
+     */
+    update?: boolean;
+    /**
+     * Rows can be deleted (default true).
+     */
+    delete?: boolean;
+    /**
+     * Most rows the grid shows and saves at once (default 100).
+     */
+    max_rows?: number;
+  };
   items?: Item[];
   buttons?: Button[];
   /**
@@ -529,7 +563,7 @@ export interface Region {
  */
 export interface Item {
   name: Identifier;
-  type: "text" | "textarea" | "number" | "date" | "checkbox" | "select" | "hidden" | "display_only" | "lov";
+  type: "text" | "textarea" | "number" | "date" | "checkbox" | "select" | "hidden" | "display_only" | "lov" | "file";
   label?: Label;
   source?: ColumnName;
   default?: string | number | boolean | null;
@@ -540,6 +574,21 @@ export interface Item {
   help_text?: PlainText;
   css_class?: string;
   lov?: Lov;
+  /**
+   * File items only (schema 1.5, E06-015): what may be uploaded. The item's column stores a reference to the stored file, never its content.
+   */
+  file?: {
+    /**
+     * Largest file in MiB; the server's RUSTAPEX_UPLOAD_MAX_BYTES is the upper bound.
+     */
+    max_size_mb?: number;
+    /**
+     * Allowed types as MIME types (`application/pdf`, `image/*`), checked against the file's content, not its name. Default: PDF, PNG, JPEG, GIF, WebP, plain text, CSV and office documents.
+     *
+     * @minItems 1
+     */
+    accept?: [string, ...string[]];
+  };
   authorization?: Authorization;
 }
 /**

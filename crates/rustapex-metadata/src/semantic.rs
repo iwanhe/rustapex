@@ -467,6 +467,8 @@ impl Checker<'_> {
     fn region(&mut self, page: &Page, region: &Region, base: &str) {
         let rbase = format!("{base}/regions[{}]", region.id);
         self.workflow_history(page, region, &rbase);
+        self.editable_grid(page, region, &rbase);
+        self.file_items(region, &rbase);
         match &region.source {
             None if region.kind.requires_source() => {
                 self.push(
@@ -1575,6 +1577,202 @@ impl Checker<'_> {
                 );
             }
             _ => {}
+        }
+    }
+}
+
+impl Checker<'_> {
+    fn before_1_5(&self) -> bool {
+        matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4"
+        )
+    }
+
+    /// Editable grids (schema 1.5, E06-010, ADR-0037): a table source, columns bound to its
+    /// columns, and a parent column only where the page's form opens a record to be the
+    /// master. `grid` belongs to these regions only.
+    fn editable_grid(&mut self, page: &Page, region: &Region, rbase: &str) {
+        if region.kind != RegionType::EditableGrid {
+            if region.grid.is_some() {
+                self.push(
+                    format!("{rbase}/grid"),
+                    "only editable grid regions may have `grid` options",
+                );
+            }
+            return;
+        }
+        if self.before_1_5() {
+            self.push(
+                format!("{rbase}/type"),
+                "editable grid regions need `schema_version: \"1.5\"`",
+            );
+        }
+        if region.query_source().is_some() {
+            self.push(
+                format!("{rbase}/source"),
+                "an editable grid edits a table: its source must be a table, not a query",
+            );
+        }
+        if !region.buttons.is_empty() {
+            self.push(
+                format!("{rbase}/buttons"),
+                "an editable grid saves with its own button and takes no buttons",
+            );
+        }
+        if region.items.is_empty() {
+            self.push(
+                format!("{rbase}/items"),
+                "an editable grid needs at least one column item",
+            );
+        }
+        let options = region.grid.clone().unwrap_or_default();
+        let mut names = HashSet::new();
+        let mut columns = HashSet::new();
+        for item in &region.items {
+            let ipath = format!("{rbase}/items[{}]", item.name);
+            if !names.insert(item.name.as_str()) {
+                self.push(
+                    ipath.clone(),
+                    format!("duplicate column `{}` in the grid", item.name),
+                );
+            }
+            match &item.source {
+                None => self.push(
+                    format!("{ipath}/source"),
+                    "a grid column needs the table column it edits as `source`",
+                ),
+                Some(col) => {
+                    if !columns.insert(col.as_str()) {
+                        self.push(
+                            format!("{ipath}/source"),
+                            format!("column `{col}` is edited by two grid columns"),
+                        );
+                    }
+                    if options.parent_column.as_deref() == Some(col.as_str()) {
+                        self.push(
+                            format!("{ipath}/source"),
+                            format!("`{col}` is the parent column: the server sets it"),
+                        );
+                    }
+                }
+            }
+            if item.kind == ItemType::File {
+                self.push(
+                    format!("{ipath}/type"),
+                    "a grid column cannot be a file item",
+                );
+            }
+            match &item.lov {
+                Some(Lov::Query { .. }) => self.push(
+                    format!("{ipath}/lov"),
+                    "a grid column's list of values is static or read from a table",
+                ),
+                Some(Lov::Table { parents, .. }) if !parents.is_empty() => self.push(
+                    format!("{ipath}/lov/parents"),
+                    "a grid column's list of values cannot follow other items",
+                ),
+                _ => {}
+            }
+        }
+        if let Some(parent) = &options.parent_column {
+            let master = page
+                .all_regions()
+                .any(|r| r.kind == RegionType::Form && r.table_source().is_some());
+            if !master {
+                self.push(
+                    format!("{rbase}/grid/parent_column"),
+                    "a parent column needs a form region with a source on the page, whose record is the master",
+                );
+            }
+            if let Some(table) = region.table_source()
+                && !table.columns.is_empty()
+                && !table.columns.contains(parent)
+            {
+                self.push(
+                    format!("{rbase}/grid/parent_column"),
+                    format!("column `{parent}` is not listed in the region source columns"),
+                );
+            }
+        }
+        if options.max_rows.is_some_and(|n| n == 0 || n > 1000) {
+            self.push(
+                format!("{rbase}/grid/max_rows"),
+                "`max_rows` is between 1 and 1000",
+            );
+        }
+        if !options.allows_insert() && !options.allows_update() && !options.allows_delete() {
+            self.push(
+                format!("{rbase}/grid"),
+                "an editable grid that allows no insert, update or delete is a report",
+            );
+        }
+    }
+
+    /// File items (schema 1.5, E06-015, ADR-0037): in a form region with a source, stored
+    /// in a column, with sensible limits. `file` belongs to these items only.
+    fn file_items(&mut self, region: &Region, rbase: &str) {
+        for item in &region.items {
+            let ipath = format!("{rbase}/items[{}]", item.name);
+            if item.kind != ItemType::File {
+                if item.file.is_some() {
+                    self.push(
+                        format!("{ipath}/file"),
+                        "only file items may have `file` options",
+                    );
+                }
+                continue;
+            }
+            if self.before_1_5() {
+                self.push(
+                    format!("{ipath}/type"),
+                    "file items need `schema_version: \"1.5\"`",
+                );
+            }
+            if region.kind == RegionType::EditableGrid {
+                continue; // reported by the grid check
+            }
+            if region.kind != RegionType::Form || region.table_source().is_none() {
+                self.push(
+                    format!("{ipath}/type"),
+                    "a file item belongs to a form region with a table source",
+                );
+            }
+            if item.source.is_none() {
+                self.push(
+                    format!("{ipath}/source"),
+                    "a file item needs the column that stores the file reference as `source`",
+                );
+            }
+            if item.lov.is_some() || item.default.is_some() || item.format_mask.is_some() {
+                self.push(
+                    ipath.clone(),
+                    "a file item takes no list of values, default or format mask",
+                );
+            }
+            if let Some(file) = &item.file {
+                if file.max_size_mb.is_some_and(|n| n == 0 || n > 1024) {
+                    self.push(
+                        format!("{ipath}/file/max_size_mb"),
+                        "`max_size_mb` is between 1 and 1024",
+                    );
+                }
+                for (i, mime) in file.accept.iter().enumerate() {
+                    if !crate::mime::is_pattern(mime) {
+                        self.push(
+                            format!("{ipath}/file/accept/{i}"),
+                            format!(
+                                "`{mime}` is not a MIME type such as `application/pdf` or `image/*`"
+                            ),
+                        );
+                    } else if crate::mime::is_active(mime) {
+                        self.push(
+                            format!("{ipath}/file/accept/{i}"),
+                            format!("`{mime}` can run in a browser and is never accepted"),
+                        );
+                    }
+                }
+            }
         }
     }
 }

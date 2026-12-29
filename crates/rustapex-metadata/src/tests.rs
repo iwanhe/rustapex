@@ -248,7 +248,11 @@ fn qualified_item_names_follow_apex_convention() {
     let v = load(PURCHASE_REQUEST, Format::Yaml).unwrap();
     let page = v.definition.page("request_form").unwrap();
     assert_eq!(page.qualified_item_name("amount"), "P10_AMOUNT");
-    assert_eq!(page.all_items().count(), 6);
+    assert_eq!(
+        page.all_items().count(),
+        7,
+        "grid columns are not page items"
+    );
 }
 
 #[test]

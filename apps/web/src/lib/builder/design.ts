@@ -298,7 +298,7 @@ export interface PaletteEntry {
  * Region types the server requires a source for (`RegionType::requires_source`). They go
  * under Data; every other region type, including one new to the schema, goes under Layout.
  */
-const SOURCED_REGION_TYPES = new Set(["form", "report", "interactive_report"]);
+const SOURCED_REGION_TYPES = new Set(["form", "report", "interactive_report", "editable_grid"]);
 
 /**
  * Every component type of the active schema, by category: region types under Layout or

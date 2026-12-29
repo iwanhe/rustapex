@@ -24,6 +24,7 @@ import type { HistoryView } from "@/lib/workflow-history";
 
 import { namedValues } from "@/lib/dynamic-actions";
 
+import { EditableGrid, type GridView } from "./editable-grid";
 import { EditableForm, type FormBinding } from "./form-region";
 import { ActionRegion, PageActions } from "./page-actions";
 import { ReportSettingsControls, type ReportSettingsActions } from "./report-settings";
@@ -54,6 +55,8 @@ export interface RenderContext {
   reportSettings?: ReportSettingsActions;
   /** The open record's approval trail, by workflow history region id (E09-007). */
   histories?: Record<string, HistoryView>;
+  /** Rows of the page's editable grids, by region id (E06-010). */
+  grids?: Record<string, GridView>;
   /** Page Designer only (E08-005); the runtime never sets it. */
   designer?: DesignerHooks;
   /**
@@ -102,6 +105,7 @@ export const componentRegistry: Record<Region["type"], RegionComponent> = {
   report: ReportRegion,
   interactive_report: ReportRegion,
   workflow_history: HistoryRegion,
+  editable_grid: GridRegion,
 };
 
 /** Whether the page's dynamic actions run (E04-006): the runtime only, not the designer or preview. */
@@ -622,6 +626,47 @@ function InteractiveToolbar({
 
 function HistoryRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
   return <WorkflowHistoryRegion region={region} view={ctx.histories?.[region.id]} />;
+}
+
+function GridRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  const view = ctx.grids?.[region.id];
+  // The designer and the preview show the grid's columns without rows.
+  if (!view?.data) {
+    const columns = (region.items ?? []).filter((item) => !item.hidden && item.type !== "hidden");
+    return (
+      <Panel region={region}>
+        {view?.error ? (
+          <p role="alert" className="text-sm text-rose-700">
+            {view.error}
+          </p>
+        ) : (
+          <table className="w-full text-sm" aria-label={region.title ?? region.id}>
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-slate-600">
+                {columns.map((item) => (
+                  <th key={item.name} scope="col" className="px-2 py-2 font-medium">
+                    {item.label ?? humanize(item.name)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          </table>
+        )}
+      </Panel>
+    );
+  }
+  return (
+    <Panel region={region}>
+      <EditableGrid
+        key={view.data.master ?? "new"}
+        region={region}
+        appSlug={ctx.appSlug}
+        pagePath={ctx.page.path}
+        data={view.data}
+        save={view.save}
+      />
+    </Panel>
+  );
 }
 
 function UnsupportedRegion({ region }: { region: Region; ctx: RenderContext }) {

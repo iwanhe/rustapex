@@ -9,11 +9,14 @@ import {
   getSession,
   pageWorkflowAction,
   putReportSettings,
+  saveGrid,
   submitPage,
+  uploadFile,
 } from "@/lib/api";
+import type { CellValue, GridBatch } from "@/lib/grid";
 import { isReportSettings, type ReportSettings } from "@/lib/report-view";
 import { isWorkflowAction, recordHref } from "@/lib/workflow-panel";
-import type { LovSearchOutcome, ReportSettingsOutcome, SubmitOutcome } from "@/lib/types";
+import type { GridSaveOutcome, LovSearchOutcome, ReportSettingsOutcome, SubmitOutcome, UploadOutcome } from "@/lib/types";
 
 /**
  * Submits a runtime page (E04-011). Runs on the Next.js server: it forwards the browser's
@@ -181,5 +184,69 @@ export async function resetReportSettingsAction(slug: string, regionId: string):
     if (error instanceof ApiError) return { ok: false, message: error.message };
     console.error("report settings reset failed", error);
     return { ok: false, message: "The settings could not be reset. Try again." };
+  }
+}
+
+const isCell = (v: unknown): v is CellValue => v === null || ["string", "number", "boolean"].includes(typeof v);
+const isCells = (v: unknown): v is Record<string, CellValue> =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every(isCell);
+
+/**
+ * Saves an editable grid's changed rows (E06-010). The Rust server authorizes the page and
+ * the grid, finds the master record in the session's page state, validates every row and
+ * saves the batch in one transaction; this action only checks the shapes and forwards it.
+ */
+export async function saveGridAction(
+  slug: string,
+  regionId: string,
+  path: string,
+  batch: GridBatch,
+): Promise<GridSaveOutcome> {
+  const rowsOk =
+    typeof batch === "object" &&
+    batch !== null &&
+    Array.isArray(batch.insert) &&
+    batch.insert.every(isCells) &&
+    Array.isArray(batch.update) &&
+    batch.update.every((u) => typeof u?.key === "string" && isCells(u.values) && isCells(u.expected)) &&
+    Array.isArray(batch.delete) &&
+    batch.delete.every((d) => typeof d?.key === "string" && isCells(d.expected));
+  if (typeof slug !== "string" || typeof regionId !== "string" || typeof path !== "string" || !rowsOk) {
+    return { ok: false, errors: [], message: "The request is not valid." };
+  }
+  const session = await getSession().catch(() => null);
+  if (!session) return { ok: false, errors: [], message: "Your session has ended. Sign in again to save." };
+  try {
+    return await saveGrid(slug, regionId, session.csrf_token, {
+      path,
+      insert: batch.insert,
+      update: batch.update.map((u) => ({ key: u.key, values: u.values, expected: u.expected })),
+      delete: batch.delete.map((d) => ({ key: d.key, expected: d.expected })),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, errors: [], message: error.message };
+    console.error("grid save failed", error);
+    return { ok: false, errors: [], message: "The rows could not be saved. Try again." };
+  }
+}
+
+/**
+ * Uploads a file for a file item (E06-015). The Rust server checks that the viewer may change
+ * the item, the size, and the type from the file's content; this action only forwards the
+ * bytes with the session. The upload is attached to the record when the page is saved.
+ */
+export async function uploadFileAction(formData: FormData): Promise<UploadOutcome> {
+  const [slug, path, item, file] = ["slug", "path", "item", "file"].map((k) => formData.get(k));
+  if (typeof slug !== "string" || typeof path !== "string" || typeof item !== "string" || !(file instanceof File)) {
+    return { ok: false, message: "The request is not valid." };
+  }
+  const session = await getSession().catch(() => null);
+  if (!session) return { ok: false, message: "Your session has ended. Sign in again to upload." };
+  try {
+    return await uploadFile(slug, session.csrf_token, { path, item, name: file.name }, await file.arrayBuffer());
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    console.error("upload failed", error);
+    return { ok: false, message: "The file could not be uploaded. Try again." };
   }
 }

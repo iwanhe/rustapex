@@ -17,7 +17,7 @@ import {
 import { dependents, parentValues, type LovParents } from "@/lib/cascade";
 import type { Button, Item, Page, Region } from "@/lib/metadata.generated";
 import { humanize, qualifiedName, runtimeHref } from "@/lib/naming";
-import type { ItemValues, LovEntry, LovPage, LovSearchOutcome, SubmitOutcome } from "@/lib/types";
+import type { FileLink, ItemValues, LovEntry, LovPage, LovSearchOutcome, SubmitOutcome, UploadOutcome } from "@/lib/types";
 import { validate, type ClientRule, type ItemValue } from "@/lib/validation";
 
 import { usePageActions } from "./page-actions";
@@ -41,6 +41,10 @@ export interface FormBinding {
    */
   filter?: boolean;
   locale: string | null;
+  /** The file of each file item that holds one, with its signed link (E06-015). */
+  files?: Record<string, FileLink>;
+  /** Server Action that uploads a file for a file item (E06-015). */
+  upload?: (formData: FormData) => Promise<UploadOutcome>;
   /** Server Action that submits the page. */
   submit: (slug: string, path: string, button: string, items: ItemValues) => Promise<SubmitOutcome>;
   /** Server Action that searches an item's list of values by label, for its parents' values. */
@@ -85,6 +89,9 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
   const latestReload = useRef<Record<string, number>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice>(null);
+  // Uploaded files not saved yet, by qualified name: shown by their name until the save.
+  const [uploads, setUploads] = useState<Record<string, { name: string; size: number }>>({});
+  const [files, setFiles] = useState<Record<string, FileLink>>(binding.files ?? {});
   const [pending, startTransition] = useTransition();
   const actions = usePageActions();
   const all = pageItems(page);
@@ -96,6 +103,7 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
   const items = (region.items ?? []).filter((item) => item.type !== "hidden" && itemShown(page, effects, item));
   const byName = new Map(items.map((item) => [qualifiedName(page, item), item]));
   const changeable = (item: Item) => editable(item) && itemEnabled(effects, item.name);
+  const upload = binding.upload;
   const shownValue = (item: Item, name: string): ItemValue =>
     effects.set.has(item.name) ? (derived[item.name] ?? null) : (values[name] ?? null);
 
@@ -185,6 +193,10 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
       }
       setErrors({});
       if (outcome.items) setValues(outcome.items);
+      if (outcome.files) {
+        setFiles(outcome.files);
+        setUploads({});
+      }
       if (binding.filter && outcome.operation === "none" && !outcome.redirect) {
         // The page's reports read the new values from the page state: render the page again,
         // from its first page of rows.
@@ -259,6 +271,31 @@ export function EditableForm({ region, page, appSlug, pagePaths, binding }: Prop
               disabled={pending}
               readOnly={!changeable(item)}
               lov={reloaded?.lov ?? binding.lovs[name]}
+              file={
+                item.type === "file"
+                  ? {
+                      appSlug,
+                      stored: values[name] === files[name]?.id ? files[name] : undefined,
+                      uploaded: uploads[name],
+                      onUpload: upload
+                        ? async (file: File) => {
+                            const data = new FormData();
+                            data.set("slug", appSlug);
+                            data.set("path", page.path);
+                            data.set("item", name);
+                            data.set("file", file);
+                            const outcome = await upload(data);
+                            if (!outcome.ok) {
+                              setErrors((current) => ({ ...current, [name]: outcome.message }));
+                              return;
+                            }
+                            setUploads((current) => ({ ...current, [name]: { name: outcome.name, size: outcome.size } }));
+                            setValue(item, name, outcome.id);
+                          }
+                        : undefined,
+                    }
+                  : undefined
+              }
               onSearch={(search) =>
                 binding.searchLov(appSlug, page.path, name, search, parentValues(lovParents, name, values))
               }
@@ -305,6 +342,7 @@ function Field({
   disabled,
   readOnly,
   lov,
+  file,
   onSearch,
   onChange,
 }: {
@@ -317,6 +355,8 @@ function Field({
   readOnly: boolean;
   /** Table or query list entries from the page state; static lists come from the metadata. */
   lov?: LovPage;
+  /** File items (E06-015): the stored file, a new upload and how to upload. */
+  file?: FileProps;
   onSearch: (search: string) => Promise<LovSearchOutcome>;
   onChange: (value: ItemValue) => void;
 }) {
@@ -373,6 +413,21 @@ function Field({
       );
       break;
     }
+    case "file":
+      control = (
+        <FileControl
+          id={name}
+          item={item}
+          file={file}
+          readOnly={readOnly}
+          disabled={disabled}
+          describedBy={describedBy || undefined}
+          invalid={!!error}
+          onClear={() => onChange(null)}
+          hasValue={text !== ""}
+        />
+      );
+      break;
     case "display_only":
       control = (
         <output id={name} className="block py-2 text-sm text-slate-700">
@@ -577,6 +632,109 @@ function FormButtons({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+interface FileProps {
+  appSlug: string;
+  /** The stored file the item holds, with its signed link. */
+  stored?: FileLink;
+  /** A file uploaded in this form and not saved yet. */
+  uploaded?: { name: string; size: number };
+  onUpload?: (file: File) => Promise<void>;
+}
+
+/** A file's size for people: `840 KB`, `2.4 MB`. */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.ceil(bytes / 1024))} KB`;
+  return `${(Math.round((bytes / (1024 * 1024)) * 10) / 10).toString()} MB`;
+}
+
+/** The download address of a stored file, through the web app (`/files/{slug}/{id}`). */
+export function fileHref(appSlug: string, file: FileLink): string {
+  const query = new URLSearchParams({ expires: String(file.expires), signature: file.signature });
+  return `/files/${encodeURIComponent(appSlug)}/${encodeURIComponent(file.id)}?${query.toString()}`;
+}
+
+/**
+ * A file item (E06-015): the stored file as a download link, or the file just uploaded, and a
+ * file chooser. The browser's `accept` only filters the chooser; the server checks the
+ * content, the type and the size of every upload.
+ */
+function FileControl({
+  id,
+  item,
+  file,
+  readOnly,
+  disabled,
+  describedBy,
+  invalid,
+  hasValue,
+  onClear,
+}: {
+  id: string;
+  item: Item;
+  file?: FileProps;
+  readOnly: boolean;
+  disabled: boolean;
+  describedBy?: string;
+  invalid: boolean;
+  hasValue: boolean;
+  onClear: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const accept = (item.file?.accept ?? []).join(",") || undefined;
+  const current = file?.uploaded ? (
+    <span className="text-sm text-slate-700">
+      {file.uploaded.name} <span className="text-slate-500">({fileSize(file.uploaded.size)}, not saved yet)</span>
+    </span>
+  ) : file?.stored ? (
+    <a
+      href={fileHref(file.appSlug, file.stored)}
+      download={file.stored.name}
+      rel="noopener"
+      className="text-sm text-sky-700 underline hover:text-sky-900"
+    >
+      {file.stored.name} <span className="text-slate-500">({fileSize(file.stored.size)})</span>
+    </a>
+  ) : (
+    <span className="text-sm text-slate-500">{hasValue ? "A file is attached." : "No file."}</span>
+  );
+  return (
+    <div className="flex flex-col gap-2" data-file-item={id}>
+      {current}
+      {!readOnly && file?.onUpload && (
+        <div className="flex items-center gap-3">
+          <input
+            id={id}
+            type="file"
+            accept={accept}
+            disabled={disabled || busy}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy}
+            aria-busy={busy}
+            className="text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm"
+            onChange={(event) => {
+              const chosen = event.target.files?.[0];
+              event.target.value = "";
+              if (!chosen || !file.onUpload) return;
+              setBusy(true);
+              void file.onUpload(chosen).finally(() => setBusy(false));
+            }}
+          />
+          {hasValue && (
+            <button
+              type="button"
+              disabled={disabled || busy}
+              onClick={onClear}
+              className="text-sm text-rose-700 hover:underline disabled:opacity-50"
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

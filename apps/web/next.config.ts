@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   output: "standalone",
   poweredByHeader: false,
+  experimental: {
+    // File uploads (E06-015) pass through a Server Action: room for the server's default
+    // 10 MiB limit (RUSTAPEX_UPLOAD_MAX_BYTES), which checks every upload again.
+    serverActions: { bodySizeLimit: "11mb" },
+  },
   turbopack: {
     rules: {
       "*.css": {

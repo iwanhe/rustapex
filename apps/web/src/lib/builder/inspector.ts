@@ -94,6 +94,8 @@ export const LAYOUT: Record<ComponentKind, [string, InspectorTab][]> = {
     ["source", "source"],
     ["workflow", "source"],
     ["row_link", "behavior"],
+    // Editable grids (schema 1.5): shown and kept as they are until they get an editor.
+    ["grid", "behavior"],
     ["authorization", "security"],
   ],
   item: [
@@ -107,6 +109,8 @@ export const LAYOUT: Record<ComponentKind, [string, InspectorTab][]> = {
     ["source", "source"],
     ["default", "source"],
     ["lov", "source"],
+    // File items (schema 1.5): shown and kept as they are until they get an editor.
+    ["file", "behavior"],
     ["required", "behavior"],
     ["read_only", "behavior"],
     ["authorization", "security"],

@@ -99,6 +99,7 @@ share one connection pool.
 | `report` | Tabular data | **yes** |
 | `interactive_report` | Report with search/filter/sort | **yes** |
 | `workflow_history` | Approval trail of the page's record for one `workflow` (schema 1.2) | no |
+| `editable_grid` | Rows of a table edited in place and saved in one transaction (schema 1.5) | **yes** (a table) |
 
 Common fields: `id`, `title`, `text`, `column` (1–3 for multi-column layouts), `authorization`,
 `items`, `buttons`, `regions` (containers only).
@@ -228,12 +229,48 @@ reports after a filter is applied:
          where (:P20_DEPARTMENT::text is null or department = :P20_DEPARTMENT)
 ```
 
+#### Editable grids (schema 1.5)
+
+An `editable_grid` region edits rows of its table in place: the user changes cells, adds rows and
+marks rows for deletion, then saves them together
+([ADR-0037](adr/0037-editable-grids-and-file-storage.md)). Its `items` are its **columns**, not
+page items: each needs the column it edits as `source`, their names only need to be unique in the
+grid, and page validations and dynamic actions cannot name them.
+
+```yaml
+- id: request_lines
+  type: editable_grid
+  title: Lines
+  source: { datasource: primary, table: purchase_request_lines, primary_key: id }
+  grid:
+    parent_column: request_id   # rows of the record the page's form opened; new rows get its key
+    insert: true                # default true
+    update: true                # default true
+    delete: true                # default true
+    max_rows: 50                # rows shown and saved at once (default 100, at most 1000)
+  items:
+    - { name: item, type: text, label: Item, source: item, required: true }
+    - { name: quantity, type: number, label: Quantity, source: quantity, format_mask: "999G990" }
+    - name: unit
+      type: select
+      source: unit
+      lov: { static: [{ value: PCS, label: Pieces }] }
+```
+
+Rules: a table source (not a query); no buttons (the grid has its own save); every column has a
+`source`, no two columns edit the same column, and none edits the `parent_column`; columns are not
+file items, and their lists of values are static or a table without `parents`. A `parent_column`
+needs a form region with a table source on the page; its record is the master. A grid must allow
+at least one of insert, update and delete. A save is one transaction: every row is validated
+(masks, `required`, lists), locked and checked against the version it was read at; one failing
+row saves nothing and the error names its row and column.
+
 ### Items
 
 | Field | Notes |
 |---|---|
 | `name` | identifier, unique **per page**. Qualified as `P{page_number}_{NAME}`, e.g. `P10_AMOUNT`. |
-| `type` | text, textarea, number, date, checkbox, select, hidden, display_only, lov |
+| `type` | text, textarea, number, date, checkbox, select, hidden, display_only, lov, file (schema 1.5) |
 | `label`, `help_text` | plain text |
 | `source` | column name |
 | `default` | string, number, boolean or null |
@@ -241,7 +278,31 @@ reports after a filter is applied:
 | `format_mask` | number (`999G999D00`, `9,990.00`, `FM` prefix) or date (`DD-MON-YYYY`, `DD/MM/YYYY HH24:MI`) mask; see below |
 | `css_class` | letters, digits, `_`, `-`, spaces only |
 | `lov` | `{static: [{value, label}]}`, `{datasource, table, value_column, label_column, parents?}` or (schema 1.1) `{datasource, query}`. Table and query lists are loaded in pages of up to 100 entries ordered by label, with a server search for longer lists; a submitted value must be in the list (validation `lov`, ADR-0014). See *Lists of values* below |
+| `file` | file items only (schema 1.5): `{max_size_mb?, accept?}`, see *File items* below |
 | `authorization` | roles |
+
+#### File items (schema 1.5)
+
+A `file` item uploads a file; its `source` column stores a **reference** (the stored file's id, a
+`uuid` or text column), never the content
+([ADR-0037](adr/0037-editable-grids-and-file-storage.md)). It belongs to a form region with a table
+source and takes no list of values, default or format mask.
+
+```yaml
+- name: attachment
+  type: file
+  label: Attachment
+  source: attachment_id
+  file:
+    max_size_mb: 5                                   # 1–1024; the server's RUSTAPEX_UPLOAD_MAX_BYTES is the upper bound
+    accept: [application/pdf, image/png, image/jpeg] # MIME types or type/*; checked against the content
+```
+
+The server finds the type from the file's **content**, not its name. Programs, HTML, SVG, XML and
+text with markup are always refused, and `accept` cannot list them (`text/html`, `image/svg+xml`,
+`application/*`, `text/*`, `*/*` …). Without `accept`, PDF, PNG, JPEG, GIF, WebP, plain text, CSV
+and Office documents are accepted. Downloads use a short-lived signed link and are always saved
+as an attachment, never shown in the page.
 
 ### Lists of values
 
@@ -593,7 +654,7 @@ changes meaning is **breaking** and gets a new version together with a migration
 - can be rolled back.
 
 The chain lives in `rustapex_metadata::migrate` (E03-010): one step per version (1.0 → 1.1 →
-1.2 → 1.3 → 1.4), each working on the raw document. `migrate` checks the document in its own version
+1.2 → 1.3 → 1.4 → 1.5), each working on the raw document. `migrate` checks the document in its own version
 first and in the latest version last, refuses a chain that changed any `id`, and returns a report
 of the applied steps with their breaking changes (none so far). Golden tests
 (`crates/rustapex-metadata/tests/golden`) upgrade a document of every older version and compare
@@ -613,5 +674,6 @@ migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query s
 `schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
 valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
 regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and `security.user_attributes`
-in the same way, and schema **1.4** adds `rest_api` (resources and endpoints). New applications from the Builder start at 1.4. TypeScript types for the web app are
+in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and schema **1.5** adds
+`editable_grid` regions and `file` items. New applications from the Builder start at 1.5. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

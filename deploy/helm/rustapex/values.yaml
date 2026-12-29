@@ -41,6 +41,13 @@ server:
   # Other RUSTAPEX_* settings (see docs/DEPLOYMENT.md), e.g. RUSTAPEX_PUBLIC_URL, or the
   # OpenTelemetry trace export: OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   env: {}
+  # Uploaded files of file items (E06-015). By default they are stored on the pod's disk,
+  # which is lost with the pod: set `existingClaim` (ReadWriteMany for more than one replica)
+  # or use an S3-compatible bucket through `env` (RUSTAPEX_STORAGE: s3, RUSTAPEX_S3_*;
+  # keep the keys in `datasourcesSecret`). Every replica needs the same
+  # RUSTAPEX_FILE_LINK_SECRET for download links.
+  files:
+    existingClaim: ""
   # Prometheus metrics (`GET /metrics`) on a separate port that only the cluster reaches.
   metrics:
     enabled: true

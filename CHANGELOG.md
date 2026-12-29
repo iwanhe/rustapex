@@ -93,8 +93,37 @@ All notable changes to this project are documented here. The format follows
   Routes are added only together with their operation; CI validates the document against the
   OpenAPI 3.1 schema and fails on an undocumented route or a stale committed copy.
 
+- Editable grids (E06-010, #51, ADR-0037, schema 1.5):
+  - **Metadata.** `editable_grid` regions with a table `source`, column `items` and `grid`
+    options (`parent_column`, `insert`/`update`/`delete`, `max_rows`). Grid columns are not page
+    items. Migration step 1.4 → 1.5 (no breaking change).
+  - **Runtime.** `GET/POST /api/v1/runtime/apps/{slug}/regions/{region}/grid`: columns, rows and
+    their versions; a batch of inserts, updates and deletes saved in one transaction, scoped to
+    the master record the page opened and the viewer's row policies, locked and version-checked
+    per row, audited per row, all or nothing. Validation errors name their row and column.
+  - **Web.** The grid edits cells, adds rows and marks rows for deletion, checks required cells
+    and saves with one button; values are always text.
+- File items (E06-015, #54, ADR-0037, schema 1.5):
+  - **Storage.** New crate `rustapex-storage`: a local directory or an S3-compatible bucket (AWS
+    S3, MinIO; Signature Version 4), content sniffing, a ClamAV `INSTREAM` hook that fails closed,
+    and HMAC-signed download links. Settings `RUSTAPEX_STORAGE`, `RUSTAPEX_STORAGE_PATH`,
+    `RUSTAPEX_S3_*`, `RUSTAPEX_UPLOAD_MAX_BYTES` (10 MiB), `RUSTAPEX_CLAMAV_ADDR`,
+    `RUSTAPEX_FILE_LINK_SECRET`, `RUSTAPEX_FILE_LINK_TTL_SECONDS`.
+  - **Runtime.** `file` items (`max_size_mb`, `accept`) store a reference in their column.
+    `POST /api/v1/runtime/apps/{slug}/files` checks and stores an upload (table `stored_files`);
+    a page submit attaches it; `GET …/files/{id}?expires=…&signature=…` downloads it as an
+    attachment. The page state gives each file item its link.
+  - **Web.** A file chooser with the stored file as a download link; `/files/{slug}/{id}` passes
+    downloads through with the same safe headers. The Compose stack keeps files in a `files`
+    volume; the Helm chart takes `server.files.existingClaim`.
+- Purchase Request demo 1.10.0: the request's lines in an editable grid
+  (`purchase_request_lines`) and an attachment (`purchase_requests.attachment_id`), PDF or
+  picture, 5 MiB at most. Run `schema.sql` again to add the table and the column.
+
 ### Changed
 
+- New applications from the Builder start at schema 1.5. `Page::all_items()` no longer returns
+  the columns of editable grids.
 - Request logs record the path (`path`) instead of the full URI: query strings can hold search
   text. Each request span also has `request_id`, `http.route` and `http.response.status_code`.
 
@@ -104,6 +133,10 @@ All notable changes to this project are documented here. The format follows
   databases. Tokens created before this release do not have it; create a new token for CI.
 - New permission and token scope `deployments:approve` (ADMIN only), and protected environments
   (`RUSTAPEX_DEPLOY_APPROVAL=required`) where no single user changes an application.
+- File uploads (E06-015): the type comes from the content; programs and HTML, SVG and XML are
+  refused; the size limit holds on the server; downloads need a signed link that expires and are
+  always attachments with a sandbox content security policy. Set `RUSTAPEX_FILE_LINK_SECRET` on
+  every replica.
 
 ## [0.4.0] — 2026-12-29 — Enterprise Essentials (Phase 3)
 
