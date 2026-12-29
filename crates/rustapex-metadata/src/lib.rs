@@ -14,7 +14,9 @@
 pub mod actions;
 pub mod generate;
 pub mod mask;
+pub mod migrate;
 pub mod model;
+pub mod package;
 pub mod pattern;
 mod semantic;
 pub mod sql;
@@ -33,10 +35,10 @@ pub use model::ApplicationDefinition;
 /// The latest metadata schema version; [`upgrade`] produces it.
 pub const SCHEMA_VERSION: &str = "1.4";
 
-/// Every schema version this crate accepts. 1.1 only adds query sources, 1.2 only adds
-/// workflows, 1.3 only adds row policies and user attributes and 1.4 only adds the REST API, so
-/// every older document is also valid in a newer version and upgrading changes nothing but
-/// `schema_version`.
+/// Every schema version this crate accepts, oldest first. [`migrate::STEPS`] has one step
+/// between each pair. 1.1 only adds query sources, 1.2 only adds workflows, 1.3 only adds row
+/// policies and user attributes and 1.4 only adds the REST API, so those steps change nothing
+/// but `schema_version`.
 pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3", "1.4"];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
@@ -184,19 +186,12 @@ pub fn validate(document: &serde_json::Value) -> Result<ValidatedDefinition, Val
     canonicalize(definition)
 }
 
-/// Migrates a document to [`SCHEMA_VERSION`]. The document must be valid in its own version
-/// first; the 1.0 → 1.1 → 1.2 migrations only update `schema_version` (object IDs and everything else
-/// are preserved). An already current document is returned validated and unchanged.
+/// Migrates a document to [`SCHEMA_VERSION`] through the chain in [`migrate`] (E03-010). The
+/// document must be valid in its own version first; object IDs are preserved. An already
+/// current document is returned validated and unchanged. Use [`migrate::migrate`] for the
+/// report of applied steps and breaking changes.
 pub fn upgrade(document: &serde_json::Value) -> Result<ValidatedDefinition, ValidationError> {
-    let current = validate(document)?;
-    if current.definition.schema_version == SCHEMA_VERSION {
-        return Ok(current);
-    }
-    let mut definition = current.definition;
-    definition.schema_version = SCHEMA_VERSION.to_owned();
-    let upgraded = serde_json::to_value(&definition)
-        .map_err(|e| ValidationError::single(IssueKind::Schema, e.to_string()))?;
-    validate(&upgraded)
+    migrate::migrate(document).map(|(validated, _)| validated)
 }
 
 /// Parses and validates in one step.

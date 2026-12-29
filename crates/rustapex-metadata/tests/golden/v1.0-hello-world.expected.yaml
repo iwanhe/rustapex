@@ -1,0 +1,60 @@
+schema_version: '1.4'
+application:
+  id: app_hello
+  name: Hello RustAPEX
+  slug: hello
+  version: 0.0.1
+  description: The smallest RustAPEX application, used as the WP-00 smoke test.
+  home_page: home
+  settings:
+    theme: default
+    timezone: Asia/Jakarta
+    locale: id-ID
+  security:
+    authentication: false
+  navigation:
+    type: side_menu
+    items:
+    - label: Home
+      page: home
+    - label: About
+      page: about
+pages:
+- id: home
+  page_number: 1
+  name: Home
+  path: /
+  type: landing
+  regions:
+  - id: home_breadcrumb
+    type: breadcrumb
+  - id: welcome
+    type: region
+    title: Hello from RustAPEX
+    text: This page was rendered from application metadata stored in PostgreSQL and served by the Rust runtime.
+  - id: welcome_status
+    type: alert
+    text: Runtime, metadata engine and PostgreSQL are connected.
+    variant: success
+    buttons:
+    - name: ABOUT
+      label: About this app
+      action: navigate
+      target_page: about
+      style: primary
+- id: about
+  page_number: 2
+  name: About
+  path: /about
+  regions:
+  - id: about_layout
+    type: container
+    regions:
+    - id: about_text
+      type: region
+      title: Metadata-first
+      text: Applications are defined as versioned, schema-validated metadata that can be exported to YAML, reviewed in Git and published to the runtime.
+    - id: about_next
+      type: alert
+      text: Forms, reports and CRUD arrive in the Runtime MVP (Phase 1).
+      variant: info

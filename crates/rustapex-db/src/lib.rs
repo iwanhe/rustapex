@@ -264,6 +264,11 @@ pub struct TransactionOptions {
 pub trait DatabaseTransaction: Send + std::fmt::Debug {
     async fn query(&mut self, request: QueryRequest) -> Result<QueryResult, DatabaseError>;
     async fn execute(&mut self, request: QueryRequest) -> Result<ExecuteResult, DatabaseError>;
+    /// Runs an SQL script of one or more statements verbatim (simple query protocol, no bind
+    /// parameters). Only for the data-model migrations and seed scripts of a deployment package
+    /// (E10-006, ADR-0033), which an `apps:deploy` holder authored as a whole; platform code
+    /// never builds the text it passes here.
+    async fn run_script(&mut self, script: &str) -> Result<(), DatabaseError>;
     async fn commit(self: Box<Self>) -> Result<(), DatabaseError>;
     async fn rollback(self: Box<Self>) -> Result<(), DatabaseError>;
 }

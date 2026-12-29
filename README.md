@@ -78,6 +78,10 @@ rustapex app import <file> [--publish]      create or update an application (ide
 rustapex app export <slug> [-o file]        export published (or latest draft) metadata
 rustapex app publish <slug>                 publish the current draft
 rustapex app rollback <slug> --revision n   make an earlier revision live again
+rustapex app migrate <files…> [--write|--check]  upgrade metadata to the latest schema version
+rustapex app package [dir] [-o file]        build <slug>-<version>.rpx.json (metadata + SQL scripts)
+rustapex app deploy <package>               run pending migrations and seed scripts, then publish
+rustapex app deployments [slug]             list deployments, newest first
 rustapex app generate <slug> --table t      add report and form pages for a table to the draft
 rustapex app list                           list applications
 rustapex app roles|assign|unassign <slug> …  application roles and assignments

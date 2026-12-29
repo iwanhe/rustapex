@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Metadata schema migrations (E03-010, #65, ADR-0033):
+  - **Chain.** `rustapex_metadata::migrate` upgrades a document step by step (1.0 → 1.1 → 1.2 →
+    1.3 → 1.4) after checking it in its own version, keeps every object `id` (a chain that changes
+    one is refused) and reports the applied steps and their breaking changes (none so far).
+    `upgrade` uses it. A newer `schema_version` is refused, never downgraded.
+  - **CLI.** `rustapex app migrate <files…>` prints the upgraded document; `--write` rewrites the
+    files (IDs kept; comments and key order are not); `--check` exits 1 when a file is not current,
+    for CI.
+  - **Golden tests** upgrade a document of every older version (`crates/rustapex-metadata/tests/golden`).
+
+- Deployment packages (E10-006, #66, ADR-0033):
+  - **Package.** `rustapex app package [dir]` builds `dist/<slug>-<version>.rpx.json` from the
+    metadata file and the SQL scripts in `migrations/` and `seed/` (one subdirectory per
+    datasource when there are several): every file with its SHA-256 and a digest over all of them.
+  - **Deploy.** `rustapex app deploy <package>` / `POST /api/v1/deployments`: verifies the package,
+    takes a per-application lock (409 while another deployment runs), runs each datasource's
+    pending migrations and then seed scripts in one transaction, recorded in that datasource's
+    `rustapex_schema_history`, then creates the application or saves the document as its draft,
+    checks the catalogue and publishes. Deploying the same package again changes nothing. A
+    changed applied script, a new script numbered below an applied one, or a failing script stops
+    the deployment with `422 deployment_failed` and rolls that datasource back.
+  - **History.** `application_deployments` (migration `20261229000008_deployments`) keeps every
+    deployment, failed ones too; `GET /api/v1/deployments?application=` and `rustapex app
+    deployments` list them; audit actions `deploy` and `deploy_failed`.
+  - **Rollback** restores metadata only; write migrations expand/contract.
+
+### Security
+
+- New permission and token scope `apps:deploy` (ADMIN only): deploying runs SQL against application
+  databases. Tokens created before this release do not have it; create a new token for CI.
+
 ## [0.4.0] — 2026-12-29 — Enterprise Essentials (Phase 3)
 
 ### Security

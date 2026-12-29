@@ -122,6 +122,16 @@ impl DatabaseTransaction for PgTransaction {
         execute_on(&mut self.tx, request).await
     }
 
+    async fn run_script(&mut self, script: &str) -> Result<(), DatabaseError> {
+        // `raw_sql` sends the text as one simple-protocol query: several statements, no binds.
+        // The text is a deployment script authored as a whole (ADR-0033), never assembled here.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(script.to_owned()))
+            .execute(&mut *self.tx)
+            .await
+            .map(|_| ())
+            .map_err(codec::map_error)
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), DatabaseError> {
         self.tx.commit().await.map_err(codec::map_error)
     }

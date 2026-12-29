@@ -592,10 +592,20 @@ changes meaning is **breaking** and gets a new version together with a migration
 - detects and reports breaking changes and migration errors,
 - can be rolled back.
 
-```yaml
-schema_version: "1.1"
-migration: { from: "1.0", to: "1.1" }
+The chain lives in `rustapex_metadata::migrate` (E03-010): one step per version (1.0 → 1.1 →
+1.2 → 1.3 → 1.4), each working on the raw document. `migrate` checks the document in its own version
+first and in the latest version last, refuses a chain that changed any `id`, and returns a report
+of the applied steps with their breaking changes (none so far). Golden tests
+(`crates/rustapex-metadata/tests/golden`) upgrade a document of every older version and compare
+it with the expected result. From the command line:
+
+```bash
+rustapex app migrate app.yaml            # print the upgraded document, report on stderr
+rustapex app migrate --write app.yaml    # rewrite the file (IDs kept; comments and key order not)
+rustapex app migrate --check apps/*.yaml # exit 1 when a file is not at the latest version (CI)
 ```
+
+A newer `schema_version` than the running RustAPEX knows is refused, never downgraded.
 
 Additive, optional fields can ship in a minor version. Schema **1.1** is such a version: it adds
 query sources and query lists of values, every 1.0 document is a valid 1.1 document with the same meaning, and the 1.0 → 1.1

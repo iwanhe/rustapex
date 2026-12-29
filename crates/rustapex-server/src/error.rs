@@ -40,6 +40,12 @@ pub enum ApiError {
     InvalidCredentials,
     #[error("too many requests; try again in {retry_after} seconds")]
     TooManyRequests { retry_after: u64 },
+    /// A deployment package is malformed or was changed after it was built (422).
+    #[error("{0}")]
+    InvalidPackage(String),
+    /// A deployment stopped: a script failed or the data model cannot take the package (422).
+    #[error("{0}")]
+    DeploymentFailed(String),
     /// Submitted page items failed validation (422); nothing was written.
     #[error("some items are not valid")]
     ValidationFailed(Vec<ItemError>),
@@ -81,6 +87,8 @@ impl ApiError {
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
             Self::ValidationFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),
+            Self::InvalidPackage(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_package"),
+            Self::DeploymentFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "deployment_failed"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }

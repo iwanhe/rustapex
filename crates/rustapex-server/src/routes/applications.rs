@@ -476,7 +476,7 @@ async fn datasources(
 
 /// Re-reads the catalogue of every datasource the definition uses and rejects references to
 /// tables or columns that do not exist, and queries the datasource refuses (ADR-0022).
-async fn verify_catalog(
+pub(crate) async fn verify_catalog(
     state: &AppState,
     definition: &rustapex_metadata::ApplicationDefinition,
 ) -> ApiResult<()> {
