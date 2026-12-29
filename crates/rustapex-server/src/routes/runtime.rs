@@ -40,10 +40,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::get;
-use axum::{Json, Router};
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{Authorization, Page, Region, RegionType};
 use serde::Deserialize;
@@ -53,19 +52,30 @@ use crate::authz::allows;
 use crate::error::{ApiError, ApiResult};
 use crate::metadata_cache::PublishedApp;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/apps/{slug}", get(app_shell))
-        .route("/apps/{slug}/access", get(access))
-        .route("/apps/{slug}/page", get(page))
-        .route("/apps/{slug}/regions/{region}/rows", get(region_rows))
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(app_shell))
+        .routes(routes!(access))
+        .routes(routes!(page))
+        .routes(routes!(region_rows))
         .merge(super::report_settings::router())
         .merge(super::form::router())
         .merge(super::lov::router())
         .merge(super::workflow::router())
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}",
+    tag = "runtime",
+    operation_id = "runtime_app_shell",
+    summary = "Application shell: navigation and page index of the published version",
+    responses((status = 200, description = "Shell", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn app_shell(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -94,6 +104,16 @@ struct PageQuery {
     path: Option<String>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/page",
+    tag = "runtime",
+    operation_id = "runtime_page",
+    summary = "One page definition, reduced to what the viewer may use",
+    params(("path" = Option<String>, Query, description = "Page path")),
+    responses((status = 200, description = "Page", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -113,6 +133,16 @@ async fn page(
 
 /// `204 No Content` when the viewer may open the page at `path` (the home page when empty);
 /// otherwise the same 401/403/404 answer as `GET …/page`.
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/access",
+    tag = "runtime",
+    operation_id = "runtime_access",
+    summary = "May the viewer open the page?",
+    params(("path" = Option<String>, Query, description = "Page path")),
+    responses((status = 204, description = "Allowed")),
+    security((), ("session" = [])),
+)]
 async fn access(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -135,6 +165,16 @@ async fn access(
 /// Paged rows of a report region. Query: `page`, `page_size`, `sort` (comma list, `-` for
 /// descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte), `q` (search),
 /// `columns` (comma list of the columns to return, E06-013), `total`.
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/regions/{region}/rows",
+    tag = "runtime",
+    operation_id = "runtime_region_rows",
+    summary = "Rows of a report region (paged, sorted, filtered)",
+    params(("page" = Option<String>, Query, description = "Page number"), ("page_size" = Option<String>, Query, description = "Rows per page"), ("sort" = Option<String>, Query, description = "Columns, `-` for descending"), ("filter" = Option<String>, Query, description = "column:operator:value"), ("q" = Option<String>, Query, description = "Search text"), ("total" = Option<String>, Query, description = "Count all rows"), ("columns" = Option<String>, Query, description = "Columns to return")),
+    responses((status = 200, description = "Rows", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn region_rows(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,

@@ -23,8 +23,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::routing::{get, post};
-use axum::{Json, Router, middleware};
+use axum::{Json, middleware};
 use rustapex_auth::Permission;
 use rustapex_metadata::package::{Package, PackageError};
 use serde::Deserialize;
@@ -35,29 +34,41 @@ use crate::authz::{Audit, Caller};
 use crate::deploy::{self, ListFilter, Request};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/", get(list).post(create))
-        .route("/{id}", get(detail))
-        .route("/{id}/package", get(package))
-        .route("/{id}/approve", post(approve))
-        .route("/{id}/reject", post(reject))
+pub fn router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(detail))
+        .routes(routes!(package))
+        .routes(routes!(approve))
+        .routes(routes!(reject))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
         ))
 }
 
-pub fn environment_router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/", get(environment))
+pub fn environment_router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(environment))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
         ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "environment",
+    operation_id = "environment_environment",
+    summary = "This server's environment name and approval mode",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Environment", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn environment(State(state): State<AppState>) -> Json<Value> {
     let env = state.environment_config();
     Json(json!({
@@ -98,6 +109,17 @@ fn status_of(d: &deploy::Deployment) -> StatusCode {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/",
+    tag = "deployments",
+    operation_id = "deployments_create",
+    summary = "Deploy a package (pending approval in a protected environment)",
+    description = "Needs `apps:write`, `apps:deploy` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Deployed", body = Object), (status = 202, description = "Waiting for approval", body = Object)),
+    security(("api_token" = ["apps:write", "apps:deploy"]), ("session" = [], "csrf" = [])),
+)]
 async fn create(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -168,6 +190,17 @@ struct ListQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "deployments",
+    operation_id = "deployments_list",
+    summary = "Deployment history",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("application" = Option<String>, Query, description = "Application slug"), ("status" = Option<String>, Query, description = "Deployment status, e.g. `pending`"), ("kind" = Option<String>, Query, description = "`package` or `rollback`"), ("limit" = Option<String>, Query, description = "Most rows to return")),
+    responses((status = 200, description = "Deployments", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
     let limit = q.limit.unwrap_or(50);
     if !(1..=500).contains(&limit) {
@@ -201,12 +234,32 @@ async fn list(State(state): State<AppState>, Query(q): Query<ListQuery>) -> ApiR
     Ok(Json(json!({ "deployments": rows })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{id}",
+    tag = "deployments",
+    operation_id = "deployments_detail",
+    summary = "One deployment",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Deployment", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn detail(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     Ok(Json(
         json!({ "deployment": deploy::get(state.pool(), id).await? }),
     ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{id}/package",
+    tag = "deployments",
+    operation_id = "deployments_package",
+    summary = "The package a deployment carried, as sent",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Package", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn package(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     Ok(Json(deploy::package(state.pool(), id).await?))
 }
@@ -235,6 +288,17 @@ fn decision(body: &str) -> ApiResult<Option<String>> {
     Ok(comment)
 }
 
+#[utoipa::path(
+    post,
+    path = "/{id}/approve",
+    tag = "deployments",
+    operation_id = "deployments_approve",
+    summary = "Approve and run a pending deployment (another user than the requester)",
+    description = "Needs `apps:write`, `deployments:approve` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Option<Object>, content_type = "application/json"),
+    responses((status = 200, description = "Approved and run", body = Object)),
+    security(("api_token" = ["apps:write", "deployments:approve"]), ("session" = [], "csrf" = [])),
+)]
 async fn approve(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -248,6 +312,17 @@ async fn approve(
     Ok(Json(json!({ "deployment": d })))
 }
 
+#[utoipa::path(
+    post,
+    path = "/{id}/reject",
+    tag = "deployments",
+    operation_id = "deployments_reject",
+    summary = "Reject or withdraw a pending deployment",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Option<Object>, content_type = "application/json"),
+    responses((status = 200, description = "Rejected", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn reject(
     State(state): State<AppState>,
     Caller(caller): Caller,

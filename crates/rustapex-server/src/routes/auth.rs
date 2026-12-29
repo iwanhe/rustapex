@@ -14,8 +14,7 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::{
     AuthError, ClientInfo, Password, Session, SessionToken, User, clear_session_cookie,
     session_cookie, token_from_cookie_header,
@@ -27,17 +26,19 @@ use crate::error::{ApiError, ApiResult};
 use crate::security::audit::{self, SecurityEvent};
 use crate::security::{RequestContext, retry_after_secs};
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 /// Longest username accepted for a sign-in attempt (longer ones cannot exist).
 const MAX_USERNAME: usize = 200;
 /// Longest password accepted (matches the password policy; bounds hashing cost).
 const MAX_PASSWORD_BYTES: usize = 1024;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/login", post(login))
-        .route("/session", get(current_session))
-        .route("/logout", post(logout))
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(login))
+        .routes(routes!(current_session))
+        .routes(routes!(logout))
         .merge(super::tokens::router())
 }
 
@@ -145,6 +146,15 @@ struct LoginRequest {
     password: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/login",
+    tag = "auth",
+    operation_id = "auth_login",
+    summary = "Sign in with username and password; sets the session cookie",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Signed in: user, CSRF token, session deadlines", body = Object)),
+)]
 async fn login(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
@@ -236,6 +246,15 @@ async fn login(
     ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/session",
+    tag = "auth",
+    operation_id = "auth_current_session",
+    summary = "The signed-in user, CSRF token and session deadlines",
+    responses((status = 200, description = "Current session", body = Object)),
+    security(("session" = [])),
+)]
 async fn current_session(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     if session_token(&headers).is_none() {
         return Ok(signed_out("not signed in"));
@@ -248,6 +267,15 @@ async fn current_session(State(state): State<AppState>, headers: HeaderMap) -> A
     })
 }
 
+#[utoipa::path(
+    post,
+    path = "/logout",
+    tag = "auth",
+    operation_id = "auth_logout",
+    summary = "Sign out and revoke the session",
+    responses((status = 204, description = "Signed out")),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn logout(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,

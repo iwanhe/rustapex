@@ -9,8 +9,7 @@
 //! payloads and errors are shown as stored, so jobs never carry credentials (ADR-0026).
 
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
-use axum::{Json, Router, middleware};
+use axum::{Json, middleware};
 use rustapex_jobs::{JobError, JobStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,11 +17,13 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/", get(list))
-        .route("/{id}", get(detail))
+pub fn router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(detail))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
@@ -45,6 +46,17 @@ struct ListQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "jobs",
+    operation_id = "jobs_list",
+    summary = "Background jobs",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("status" = Option<String>, Query, description = "Job status"), ("kind" = Option<String>, Query, description = "Job kind"), ("limit" = Option<String>, Query, description = "Most rows to return")),
+    responses((status = 200, description = "Jobs", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
     let status = match q.status.as_deref() {
         None | Some("") => None,
@@ -63,6 +75,16 @@ async fn list(State(state): State<AppState>, Query(q): Query<ListQuery>) -> ApiR
     Ok(Json(json!({ "jobs": jobs })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{id}",
+    tag = "jobs",
+    operation_id = "jobs_detail",
+    summary = "One background job",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Job", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn detail(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::NotFound(format!("unknown job `{id}`")))?;
     let job = state.jobs().get(id).await.map_err(job_error)?;

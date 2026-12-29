@@ -60,6 +60,11 @@ tracing = "0.1"
 url = "2"
 # OpenAPI documents of application REST APIs (E11-001), built with its builder types.
 utoipa = { version = "5", features = ["preserve_order", "preserve_path_order"] }
+utoipa-axum = "0.2"
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 

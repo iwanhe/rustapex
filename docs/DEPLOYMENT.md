@@ -49,6 +49,8 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_OUTBOUND_PRIVATE_HOSTS` | empty | Hosts that may resolve to private, loopback or link-local addresses and may use plain `http`. For development and tests only; leave empty in production. |
 | `RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS` | `10` | Seconds before an outbound request is abandoned (1–60). |
 | `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
+| `RUSTAPEX_METRICS_BIND` | empty | Internal address for Prometheus metrics, e.g. `0.0.0.0:9464` (see Observability). Empty: no metrics. Never publish it. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | OTLP/HTTP collector for traces, e.g. `http://otel-collector:4318`; empty exports nothing. The other standard `OTEL_*` variables apply (`OTEL_SERVICE_NAME`, default `rustapex`). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
 ### Email (Google Workspace)
@@ -133,6 +135,44 @@ datasource as `ok` (with database name and server version) or `unavailable` — 
 |---|---|---|
 | `GET /health` | Process is up; never touches the DB | liveness |
 | `GET /ready` | DB reachable **and** all migrations applied; also lists application datasource pools (informational, never affects readiness) | readiness, load-balancer checks |
+
+## Observability
+
+([ADR-0036](adr/0036-observability-benchmark-and-platform-openapi.md), E02-007)
+
+**Metrics.** With `RUSTAPEX_METRICS_BIND` set, `GET /metrics` on that address (only there)
+answers in the Prometheus text format:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `http_server_request_duration_seconds` | histogram (5 ms … 10 s, one bucket at 300 ms) | `method`, `route` (template, e.g. `/api/v1/applications/{slug}`; `unmatched` for no route), `status` |
+| `http_server_active_requests` | gauge | — |
+| `rustapex_db_pool_connections`, `rustapex_db_pool_max_connections` | gauge | `state` (`idle`, `used`) |
+| `rustapex_metadata_cache_events_total` | counter | `event` (`hit`, `load`, `revalidation`, `invalidation`) |
+| `rustapex_build_info` | gauge (1) | `version`, `environment` |
+| `process_start_time_seconds` | gauge | — |
+
+The p95 per route, e.g. against the 300 ms target:
+`histogram_quantile(0.95, sum by (le, route) (rate(http_server_request_duration_seconds_bucket[5m])))`.
+
+**Traces.** Set `OTEL_EXPORTER_OTLP_ENDPOINT`: each request becomes a server span named
+`METHOD route` with `http.route` and the status, continuing the caller's W3C `traceparent`.
+
+**Dashboards.** `deploy/observability` has a Prometheus configuration and a Grafana dashboard
+(`grafana/dashboards/rustapex-overview.json`). With Compose:
+
+```bash
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile observability up -d
+# Grafana http://127.0.0.1:3001 · Prometheus http://127.0.0.1:9090 · Jaeger http://127.0.0.1:16686
+# (traces: OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 in .env)
+```
+
+In Kubernetes the chart serves metrics on port `metrics` (9464) with scrape annotations, or a
+`ServiceMonitor` with `server.metrics.serviceMonitor.enabled=true`.
+
+**API description.** `GET /api/v1/openapi.json` (no credentials) is the OpenAPI 3.1 document of
+the platform and runtime API, also committed as `docs/api/openapi.json` (E11-006). Each
+application's REST API has its own at `/api/v1/rest/{slug}/openapi.json`.
 
 ## Environment configuration and secrets
 
@@ -250,6 +290,7 @@ helm test rustapex -n rustapex
 | `environment`, `deployApproval` | `RUSTAPEX_ENVIRONMENT`, `RUSTAPEX_DEPLOY_APPROVAL` (see Environments and promotion). |
 | `server.env`, `web.env` | Further settings, e.g. `RUSTAPEX_PUBLIC_URL`, `RUSTAPEX_SMTP_URL`. |
 | `server.trustedProxies` | Pod network of the web app (CIDR), so client addresses survive the hop. |
+| `server.metrics.*` | Metrics port (9464), scrape annotations, optional `ServiceMonitor` (see Observability). |
 | `server.replicas`, `web.replicas`, `ingress.*`, `image.*`, `*.resources` | As usual. |
 
 - **Migrations** run in a Job before every install and upgrade (`rustapex db migrate`); a failed

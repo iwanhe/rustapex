@@ -150,6 +150,8 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · decisions: [`docs/adr
 | [Security](docs/SECURITY.md) | Threat model, controls, release gate |
 | [Deployment](docs/DEPLOYMENT.md) | Docker Compose, Kubernetes (Helm), configuration, environments |
 | [Releasing](docs/RELEASING.md) | Release artifacts, cutting a release, verifying signatures |
+| [Benchmarks](docs/BENCHMARKS.md) | Performance method, how to run it, results (NFR-001) |
+| [Platform API](docs/api/openapi.json) | OpenAPI 3.1 document of the platform and runtime API (also `GET /api/v1/openapi.json`) |
 | [AI architecture](docs/AI-ARCHITECTURE.md) | AI-assisted metadata generation |
 | [Roadmap](ROADMAP.md) | Phases, milestones, acceptance criteria |
 

@@ -1,0 +1,8 @@
+# Prometheus for the Compose stack (profile `observability`, E02-007). Scrapes the server's
+# internal metrics address, which is never published on the host.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: rustapex
+    static_configs:
+      - targets: ["server:9464"]

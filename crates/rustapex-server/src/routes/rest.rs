@@ -37,8 +37,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::Permission;
 use rustapex_data::FormAccess;
 use rustapex_db::{DatabaseAdapter, TableMetadata};
@@ -52,17 +51,16 @@ use crate::error::{ApiError, ApiResult};
 use crate::metadata_cache::PublishedApp;
 use crate::security::RequestContext;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 pub mod openapi;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/{slug}/openapi.json", get(document))
-        .route("/{slug}/{resource}", get(list).post(create))
-        .route(
-            "/{slug}/{resource}/{key}",
-            get(read).patch(update).delete(remove),
-        )
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(document))
+        .routes(routes!(list, create))
+        .routes(routes!(read, update, remove))
 }
 
 /// The caller of a REST call, as a runtime viewer of the published application.
@@ -270,6 +268,15 @@ fn body_object(headers: &HeaderMap, body: &Bytes) -> ApiResult<Map<String, Value
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/openapi.json",
+    tag = "rest",
+    operation_id = "rest_document",
+    summary = "OpenAPI document of an application's REST API",
+    responses((status = 200, description = "OpenAPI 3.1 document", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [])),
+)]
 async fn document(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -280,6 +287,16 @@ async fn document(
     Ok(Json(doc))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/{resource}",
+    tag = "rest",
+    operation_id = "rest_list",
+    summary = "List rows of a resource (paged, sorted, filtered)",
+    params(("page" = Option<String>, Query, description = "Page number"), ("page_size" = Option<String>, Query, description = "Rows per page"), ("sort" = Option<String>, Query, description = "Columns, `-` for descending"), ("filter" = Option<String>, Query, description = "column:operator:value"), ("q" = Option<String>, Query, description = "Search text"), ("total" = Option<String>, Query, description = "Count all rows")),
+    responses((status = 200, description = "Rows", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [])),
+)]
 async fn list(
     State(state): State<AppState>,
     Path((slug, name)): Path<(String, String)>,
@@ -299,6 +316,15 @@ async fn list(
     Ok(Json(page_json(&page)))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/{resource}/{key}",
+    tag = "rest",
+    operation_id = "rest_read",
+    summary = "Read a row by key, or call a custom endpoint (`/v{version}/{name}`)",
+    responses((status = 200, description = "Row or endpoint result", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [])),
+)]
 async fn read(
     State(state): State<AppState>,
     Path((slug, name, key)): Path<(String, String, String)>,
@@ -488,6 +514,16 @@ fn page_json(page: &rustapex_data::ReportPage) -> Value {
     out
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/{resource}",
+    tag = "rest",
+    operation_id = "rest_create",
+    summary = "Create a row",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 201, description = "Created", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [], "csrf" = [])),
+)]
 async fn create(
     State(state): State<AppState>,
     Path((slug, name)): Path<(String, String)>,
@@ -514,6 +550,16 @@ async fn create(
     Ok(response)
 }
 
+#[utoipa::path(
+    patch,
+    path = "/{slug}/{resource}/{key}",
+    tag = "rest",
+    operation_id = "rest_update",
+    summary = "Change a row",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Updated", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [], "csrf" = [])),
+)]
 async fn update(
     State(state): State<AppState>,
     Path((slug, name, key)): Path<(String, String, String)>,
@@ -540,6 +586,15 @@ async fn update(
     Ok(Json(object(&updated)))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/{slug}/{resource}/{key}",
+    tag = "rest",
+    operation_id = "rest_remove",
+    summary = "Delete a row",
+    responses((status = 204, description = "Deleted")),
+    security(("api_token" = ["data:api"]), ("session" = [], "csrf" = [])),
+)]
 async fn remove(
     State(state): State<AppState>,
     Path((slug, name, key)): Path<(String, String, String)>,

@@ -40,6 +40,7 @@ struct Inner {
     webhooks: WebhookStore,
     outbound: OutboundClient,
     environment: EnvironmentConfig,
+    metrics: crate::telemetry::metrics::Metrics,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -124,6 +125,7 @@ impl AppStateBuilder {
                 rate_limiter: RateLimiter::new(self.security.rate_limit),
                 security: self.security,
                 environment: self.environment,
+                metrics: crate::telemetry::metrics::Metrics::default(),
             }),
         }
     }
@@ -194,6 +196,12 @@ impl AppState {
     #[must_use]
     pub fn outbound(&self) -> &OutboundClient {
         &self.inner.outbound
+    }
+
+    /// Request and pool metrics of this server (E02-007).
+    #[must_use]
+    pub fn metrics(&self) -> &crate::telemetry::metrics::Metrics {
+        &self.inner.metrics
     }
 
     /// The environment this server serves (E10-007).

@@ -34,8 +34,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
-use axum::{Json, Router, middleware};
+use axum::{Json, middleware};
 use rustapex_auth::Permission;
 use rustapex_metadata::{Format, ValidatedDefinition};
 use serde::Deserialize;
@@ -45,6 +44,8 @@ use crate::authz::{Audit, Caller};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 /// In an environment that needs approved deployments (E10-007), metadata changes only through
 /// them: creating, saving, generating, publishing and archiving are refused there.
@@ -60,21 +61,18 @@ fn unprotected(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/", get(list).post(create))
-        .route("/{slug}", get(detail).delete(archive))
-        .route("/{slug}/draft", put(save_draft))
-        .route("/{slug}/generate", post(generate))
-        .route("/{slug}/publish", post(publish))
-        .route("/{slug}/rollback", post(rollback))
-        .route("/{slug}/export", get(export))
-        .route("/{slug}/datasources", get(datasources))
-        .route("/{slug}/datasources/{name}/tables", get(list_tables))
-        .route(
-            "/{slug}/datasources/{name}/tables/{table}",
-            get(describe_table),
-        )
+pub fn router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(detail, archive))
+        .routes(routes!(save_draft))
+        .routes(routes!(generate))
+        .routes(routes!(publish))
+        .routes(routes!(rollback))
+        .routes(routes!(export))
+        .routes(routes!(datasources))
+        .routes(routes!(list_tables))
+        .routes(routes!(describe_table))
         .merge(super::roles::router())
         .merge(super::attributes::router())
         .merge(super::webhooks::router())
@@ -84,12 +82,32 @@ pub fn router(state: AppState) -> Router<AppState> {
         ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "applications",
+    operation_id = "applications_list",
+    summary = "List applications",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Applications", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
     let apps = store::list_applications(state.pool(), ws).await?;
     Ok(Json(json!({ "applications": apps })))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}",
+    tag = "applications",
+    operation_id = "applications_detail",
+    summary = "Application summary and version history",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Application", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn detail(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
     let app = store::get_application(state.pool(), ws, &slug).await?;
@@ -98,15 +116,26 @@ async fn detail(State(state): State<AppState>, Path(slug): Path<String>) -> ApiR
 }
 
 /// `POST /api/v1/metadata/validate` — dry run used by the CLI and CI (`apps:write`).
-pub fn validate_router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/validate", post(validate))
+pub fn validate_router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(validate))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
         ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/validate",
+    tag = "metadata",
+    operation_id = "metadata_validate",
+    summary = "Validate a metadata document without saving it",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(description = "Metadata document", content(("application/yaml"), ("application/json"))),
+    responses((status = 200, description = "Validation result", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn validate(headers: HeaderMap, body: String) -> ApiResult<Json<Value>> {
     let v = parse_body(&headers, &body)?;
     Ok(Json(json!({
@@ -116,6 +145,17 @@ async fn validate(headers: HeaderMap, body: String) -> ApiResult<Json<Value>> {
     })))
 }
 
+#[utoipa::path(
+    post,
+    path = "/",
+    tag = "applications",
+    operation_id = "applications_create",
+    summary = "Create an application from a metadata document (YAML or JSON) as draft revision 1",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(description = "Metadata document", content(("application/yaml"), ("application/json"))),
+    responses((status = 201, description = "Created", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn create(
     State(state): State<AppState>,
     Audit(ctx): Audit,
@@ -133,6 +173,18 @@ async fn create(
     ))
 }
 
+#[utoipa::path(
+    put,
+    path = "/{slug}/draft",
+    tag = "applications",
+    operation_id = "applications_save_draft",
+    summary = "Save the draft (a new revision when none is open); If-Match guards against lost updates",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(description = "Metadata document", content(("application/yaml"), ("application/json"))),
+    params(("If-Match" = Option<String>, Header, description = "Checksum the caller read, quoted; a different current checksum answers 412")),
+    responses((status = 200, description = "Draft saved", body = Object), (status = 201, description = "New draft revision", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn save_draft(
     State(state): State<AppState>,
     Audit(ctx): Audit,
@@ -197,6 +249,18 @@ fn shape(meta: &rustapex_db::TableMetadata) -> rustapex_metadata::generate::Tabl
 /// tables its foreign keys point to from the datasource, adds the pages and a menu entry to
 /// the editable version, validates the result and saves it as the draft. `If-Match` guards
 /// the save like a draft save; without it the version read here is the precondition.
+#[utoipa::path(
+    post,
+    path = "/{slug}/generate",
+    tag = "applications",
+    operation_id = "applications_generate",
+    summary = "Generate a report and form page from a table into the draft",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    params(("If-Match" = Option<String>, Header, description = "Checksum the caller read, quoted; a different current checksum answers 412")),
+    responses((status = 200, description = "Draft updated", body = Object), (status = 201, description = "New draft revision", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn generate(
     State(state): State<AppState>,
     Audit(ctx): Audit,
@@ -333,6 +397,17 @@ async fn generate(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/publish",
+    tag = "applications",
+    operation_id = "applications_publish",
+    summary = "Publish the draft after checking the datasource catalogue",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("If-Match" = Option<String>, Header, description = "Checksum the caller read, quoted; a different current checksum answers 412")),
+    responses((status = 200, description = "Published", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn publish(
     State(state): State<AppState>,
     Audit(ctx): Audit,
@@ -371,6 +446,17 @@ struct RollbackRequest {
     revision: i32,
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/rollback",
+    tag = "applications",
+    operation_id = "applications_rollback",
+    summary = "Make an earlier revision live again (pending approval in a protected environment)",
+    description = "Needs `apps:write`, `apps:deploy` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Rolled back", body = Object), (status = 202, description = "Rollback waiting for approval", body = Object)),
+    security(("api_token" = ["apps:write", "apps:deploy"]), ("session" = [], "csrf" = [])),
+)]
 async fn rollback(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -406,6 +492,16 @@ async fn rollback(
     ))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/{slug}",
+    tag = "applications",
+    operation_id = "applications_archive",
+    summary = "Archive an application (the runtime stops serving it)",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 204, description = "Archived")),
+    security(("api_token" = ["apps:write"]), ("session" = [], "csrf" = [])),
+)]
 async fn archive(
     State(state): State<AppState>,
     Audit(ctx): Audit,
@@ -424,6 +520,17 @@ struct ExportQuery {
     revision: Option<i32>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/export",
+    tag = "applications",
+    operation_id = "applications_export",
+    summary = "Export a revision as YAML or JSON",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("format" = Option<String>, Query, description = "`yaml` or `json`"), ("revision" = Option<String>, Query, description = "Revision number (default: live, else draft)")),
+    responses((status = 200, description = "Metadata document", content(("application/yaml"), ("application/json")))),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn export(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -470,6 +577,16 @@ async fn export(
 /// Tests every datasource of the application (published version, else latest draft) —
 /// the platform's "test connection". Always 200; each entry carries its own status.
 /// Needs `apps:write`: it reaches out to application databases.
+#[utoipa::path(
+    get,
+    path = "/{slug}/datasources",
+    tag = "applications",
+    operation_id = "applications_datasources",
+    summary = "Test the connection of every datasource",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Datasource status", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [])),
+)]
 async fn datasources(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -552,6 +669,17 @@ async fn app_datasource(
 }
 
 /// Schema discovery (E05-005): tables and views the datasource user can see.
+#[utoipa::path(
+    get,
+    path = "/{slug}/datasources/{name}/tables",
+    tag = "applications",
+    operation_id = "applications_list_tables",
+    summary = "Tables and views the datasource user can see",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("schema" = Option<String>, Query, description = "Schema to list")),
+    responses((status = 200, description = "Tables", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [])),
+)]
 async fn list_tables(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -569,6 +697,17 @@ async fn list_tables(
 }
 
 /// Schema discovery (E05-005): columns of one table or view. Always read fresh.
+#[utoipa::path(
+    get,
+    path = "/{slug}/datasources/{name}/tables/{table}",
+    tag = "applications",
+    operation_id = "applications_describe_table",
+    summary = "Columns of one table or view",
+    description = "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("schema" = Option<String>, Query, description = "Schema of the table")),
+    responses((status = 200, description = "Columns", body = Object)),
+    security(("api_token" = ["apps:write"]), ("session" = [])),
+)]
 async fn describe_table(
     State(state): State<AppState>,
     Caller(caller): Caller,

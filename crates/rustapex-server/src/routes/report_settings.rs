@@ -21,11 +21,10 @@
 //! save. Changes need a session and its CSRF token like every state-changing request, and are
 //! not audited: they change neither data nor the application, only how one user views it.
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::get;
-use axum::{Json, Router};
 use rustapex_metadata::model::RegionType;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,12 +37,11 @@ use super::runtime::{
 use crate::error::{ApiError, ApiResult};
 use crate::metadata_cache::PublishedApp;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/apps/{slug}/regions/{region}/settings",
-        get(read).put(save).delete(reset),
-    )
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(read, save, reset))
 }
 
 /// Longest search text, filter value and column name accepted in saved settings.
@@ -169,6 +167,15 @@ fn signed_in(viewer: &Viewer) -> ApiResult<&Identity> {
     })
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/regions/{region}/settings",
+    tag = "runtime",
+    operation_id = "runtime_read",
+    summary = "The viewer's saved interactive report settings",
+    responses((status = 200, description = "Settings", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn read(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,
@@ -183,6 +190,16 @@ async fn read(
     Ok(Json(json!({ "settings": settings })))
 }
 
+#[utoipa::path(
+    put,
+    path = "/apps/{slug}/regions/{region}/settings",
+    tag = "runtime",
+    operation_id = "runtime_save",
+    summary = "Save the viewer's interactive report settings",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Saved", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn save(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,
@@ -223,6 +240,15 @@ async fn save(
     Ok(Json(json!({ "settings": settings })))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/apps/{slug}/regions/{region}/settings",
+    tag = "runtime",
+    operation_id = "runtime_reset",
+    summary = "Reset the viewer's interactive report settings",
+    responses((status = 204, description = "Reset")),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn reset(
     State(state): State<AppState>,
     Path((slug, region_id)): Path<(String, String)>,

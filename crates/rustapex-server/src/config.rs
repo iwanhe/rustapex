@@ -43,6 +43,9 @@ pub struct ServerConfig {
     pub outbound: rustapex_outbound::OutboundPolicy,
     /// The environment this server serves and whether deployments need approval (E10-007).
     pub environment: crate::environment::EnvironmentConfig,
+    /// Where `GET /metrics` is served (E02-007): an internal address such as `0.0.0.0:9464`,
+    /// never the public listener. `None` serves no metrics.
+    pub metrics_bind: Option<SocketAddr>,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

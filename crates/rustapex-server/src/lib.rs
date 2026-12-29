@@ -8,6 +8,7 @@
 //! | Platform API | `/api/v1/applications`, `/api/v1/metadata` | personal API token or session, by platform role (E07-005/010) |
 //! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session; pages, regions, items and buttons by application role (E07-006) |
 //! | Auth API | `/api/v1/auth` | sign-in, session, sign-out, personal API tokens (E07) |
+//! | API description | `/api/v1/openapi.json` | public: the OpenAPI 3.1 document of all of the above (E11-006) |
 
 mod authz;
 mod catalog;
@@ -20,6 +21,7 @@ mod error;
 pub mod jobs;
 mod metadata_cache;
 mod notifications;
+mod openapi;
 mod page_state;
 mod queries;
 mod routes;
@@ -27,6 +29,7 @@ mod row_access;
 pub mod security;
 mod state;
 mod store;
+pub mod telemetry;
 mod webhooks;
 mod workflows;
 
@@ -39,6 +42,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
+use utoipa_axum::router::OpenApiRouter;
 
 pub use config::{BootstrapAdmin, LogFormat, ServerConfig};
 pub use data_audit::PlatformAuditSink;
@@ -52,9 +56,11 @@ pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 static REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
-/// Builds the complete HTTP router.
-pub fn router(state: AppState) -> Router {
-    Router::new()
+/// The platform and runtime API: every route together with its OpenAPI operation (E11-006).
+/// Routes are only added through `utoipa_axum::routes!`, so a route cannot exist without its
+/// documentation (checked by `tests/openapi.rs`).
+fn api(state: &AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .merge(routes::health::router())
         .nest(
             "/api/v1/applications",
@@ -77,6 +83,26 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/rest", routes::rest::router())
         .nest("/api/v1/auth", routes::auth::router())
+}
+
+/// The OpenAPI 3.1 document of the platform and runtime API, as `GET /api/v1/openapi.json`
+/// serves it and `docs/api/openapi.json` holds it. Builds the routes, so it needs a Tokio
+/// runtime; it never touches the database.
+#[must_use]
+pub fn openapi_document(state: &AppState) -> serde_json::Value {
+    let (_, doc) = api(state).split_for_parts();
+    openapi::finish(doc)
+}
+
+/// Builds the complete HTTP router.
+pub fn router(state: AppState) -> Router {
+    let (api, doc) = api(&state).split_for_parts();
+    let doc = openapi::finish(doc);
+    let document: std::sync::Arc<str> = serde_json::to_string_pretty(&doc)
+        .unwrap_or_default()
+        .into();
+    let serve = axum::routing::get(move || openapi::serve(std::sync::Arc::clone(&document)));
+    api.route(openapi::PATH, serve)
         .fallback(routes::not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -94,6 +120,10 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             security::client::context,
         ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            telemetry::metrics::track,
+        ))
         .with_state(state)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .layer(security_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
@@ -105,7 +135,7 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(security_header(header::CACHE_CONTROL, "no-store"))
         .layer(PropagateRequestIdLayer::new(REQUEST_ID.clone()))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(telemetry::tracing::request_span))
         .layer(SetRequestIdLayer::new(REQUEST_ID.clone(), MakeRequestUuid))
 }
 
@@ -113,15 +143,10 @@ fn security_header(name: HeaderName, value: &'static str) -> SetResponseHeaderLa
     SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
-/// Initialises structured logging. Safe to call once per process.
-pub fn init_tracing(format: LogFormat) {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "info,tower_http=info,sqlx=warn".into());
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    let _ = match format {
-        LogFormat::Json => builder.json().try_init(),
-        LogFormat::Pretty => builder.try_init(),
-    };
+/// Initialises structured logging and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, trace
+/// export (E02-007). Safe to call once per process; keep the guard until shutdown.
+pub fn init_tracing(format: LogFormat) -> telemetry::tracing::TelemetryGuard {
+    telemetry::tracing::init(format)
 }
 
 /// Connects to the platform database, optionally migrates, and serves until shutdown.
@@ -220,6 +245,21 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         ),
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "session purge failed"),
+    }
+    if let Some(addr) = config.metrics_bind {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("binding the metrics address {addr}"))?;
+        tracing::info!(addr = %addr, "Prometheus metrics at /metrics");
+        let metrics = telemetry::metrics::router(state.clone());
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, metrics)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+            {
+                tracing::error!(error = %e, "the metrics listener stopped");
+            }
+        });
     }
     let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
     let listener = tokio::net::TcpListener::bind(config.bind)
