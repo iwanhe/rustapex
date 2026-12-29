@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-29 — Enterprise Essentials (Phase 3)
+
 ### Security
 
 - The check of SQL sources refuses `TABLE name` and functions that read tables or run SQL named in a
@@ -272,6 +274,7 @@ All notable changes to this project are documented here. The format follows
   (#123).
 - **Breaking (publish):** a table report may only sort by columns in its `columns` list, and
   `settings.timezone` must be an exact IANA time zone name (#129).
+- Workspace and web package version 0.4.0.
 
 ## [0.3.0] — 2026-12-12 — Visual Builder MVP (Phase 2)
 
@@ -537,6 +540,7 @@ All notable changes to this project are documented here. The format follows
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
 
-[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.4.0
 [0.3.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.2.0

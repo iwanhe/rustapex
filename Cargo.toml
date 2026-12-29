@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -12,18 +12,18 @@ authors = ["RustAPEX contributors"]
 
 [workspace.dependencies]
 # Internal crates
-rustapex-auth = { path = "crates/rustapex-auth", version = "0.3.0" }
-rustapex-core = { path = "crates/rustapex-core", version = "0.3.0" }
-rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.3.0" }
-rustapex-outbound = { path = "crates/rustapex-outbound", version = "0.3.0" }
-rustapex-db = { path = "crates/rustapex-db", version = "0.3.0" }
-rustapex-data = { path = "crates/rustapex-data", version = "0.3.0" }
-rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.3.0" }
-rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.3.0" }
-rustapex-mail = { path = "crates/rustapex-mail", version = "0.3.0" }
-rustapex-webhooks = { path = "crates/rustapex-webhooks", version = "0.3.0" }
-rustapex-server = { path = "crates/rustapex-server", version = "0.3.0" }
-rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.3.0" }
+rustapex-auth = { path = "crates/rustapex-auth", version = "0.4.0" }
+rustapex-core = { path = "crates/rustapex-core", version = "0.4.0" }
+rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.4.0" }
+rustapex-outbound = { path = "crates/rustapex-outbound", version = "0.4.0" }
+rustapex-db = { path = "crates/rustapex-db", version = "0.4.0" }
+rustapex-data = { path = "crates/rustapex-data", version = "0.4.0" }
+rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.4.0" }
+rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.4.0" }
+rustapex-mail = { path = "crates/rustapex-mail", version = "0.4.0" }
+rustapex-webhooks = { path = "crates/rustapex-webhooks", version = "0.4.0" }
+rustapex-server = { path = "crates/rustapex-server", version = "0.4.0" }
+rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.4.0" }
 
 # External crates
 anyhow = "1"

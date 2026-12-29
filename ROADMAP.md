@@ -10,6 +10,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.1.0 | Architecture prototype (folded into 0.2.0) |
 | 0.2.0 | Runtime alpha (Phase 1) ✅ |
 | 0.3.0 | Builder alpha (Phase 2) ✅ |
+| 0.4.0 | Enterprise essentials (Phase 3) ✅ |
 | 0.5.0 | Feature-complete MVP |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
@@ -84,7 +85,7 @@ ADR-0020). The acceptance criteria are covered by the Playwright tests `05-build
 - theme choices beyond `default` arrive with theme definitions (#70), AI component generation
   stays in the backlog (#81).
 
-## Phase 3 — Enterprise Essentials `0.4.0`
+## Phase 3 — Enterprise Essentials ✅ `0.4.0`
 
 RBAC hardening · audit viewer · workflow engine (sequential + conditional approval) ·
 interactive report · dynamic actions · REST API with OpenAPI · background jobs · notifications.
@@ -117,6 +118,29 @@ Decisions taken when planning (Dec 12, 2026):
 
 Editable grid, charts and KPIs, tabs/cards/modals and file upload (#51 to #54) and the Builder
 follow-ups #130 to #134 moved to Phase 4.
+
+Delivered in 0.4.0 (milestone closed with 36 issues): dynamic actions and optimistic locking,
+query sources at runtime with query and cascading LOVs, the workflow engine (metadata, state
+engine, task inbox, approve/reject/return/cancel, conditional and sequential routing, approval
+history, delegation and SLA), background jobs, approval emails, webhooks with SSRF protection,
+the audit viewer, row policies, interactive reports, and the REST API with generated resources,
+custom versioned endpoints and an OpenAPI 3.1 document per application (ADR-0021 to ADR-0032).
+The acceptance criteria are covered by tests that run in CI:
+
+| Criterion | Covered by |
+| --- | --- |
+| Approval workflow runs end-to-end | Playwright `11-approval` to `15-email-notification`; `rustapex-workflow` engine tests and server `workflow_inbox` tests |
+| Audit is generated | Playwright `16-audit-viewer`; audit assertions in the server tests (data, workflow, denials, tokens) |
+| Permissions are tested | Playwright `04-roles`, `17-row-policies`, `19-rest-api`; server `rbac`, `row_policies`, `rest_api` tests |
+| OpenAPI is published | `GET /api/v1/rest/{app}/openapi.json`, validated against the OpenAPI 3.1 JSON Schema in `rest_api` tests; Playwright `19-rest-api` |
+| Dynamic actions execute | Playwright `09-dynamic-actions`; server `submit` tests re-check them on submit |
+
+Carried forward:
+
+- an OpenAPI document for the platform API (NFR-013 covers application REST APIs only);
+- writing and process endpoints (ADR-0032), application-defined jobs and re-enqueueing dead jobs
+  (ADR-0026), separate read and write row policies with a Builder screen (ADR-0029), webhook
+  retention and rate limits (ADR-0028).
 
 ## Phase 4 — Developer Ecosystem
 
