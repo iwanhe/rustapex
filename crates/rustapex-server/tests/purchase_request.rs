@@ -529,3 +529,263 @@ async fn department_rows(demo: &Demo, s: &Session) -> Value {
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     r.json
 }
+
+impl Demo {
+    async fn grid(&self, s: &Session, query: &str) -> Reply {
+        self.get(
+            &format!("{API}/regions/request_lines/grid?path={FORM}{query}"),
+            Some(s),
+        )
+        .await
+    }
+
+    async fn save_grid(&self, s: &Session, batch: Value) -> Reply {
+        let mut body = batch;
+        body["path"] = json!(FORM);
+        let req = Request::post(format!("{API}/regions/request_lines/grid"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(
+                header::COOKIE,
+                format!("{SESSION_COOKIE}={}", s.token.expose()),
+            )
+            .header("x-csrf-token", &s.csrf)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        self.send(req).await.0
+    }
+
+    async fn lines(&self, request: i64) -> Vec<String> {
+        sqlx::query_scalar(
+            "select item || ':' || quantity || ':' || unit from purchase_request_lines
+              where request_id = $1 order by id",
+        )
+        .bind(request)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn request_id(&self, department: &str) -> i64 {
+        sqlx::query_scalar(
+            "select min(r.id) from purchase_requests r
+              where r.department = $1 and exists (select 1 from purchase_request_lines l where l.request_id = r.id)",
+        )
+        .bind(department)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// The request's lines in an editable grid (E06-010): one batch, one transaction, per-row
+/// validation, scoped to the request the page opened.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn request_lines_are_edited_in_a_grid(pool: PgPool) {
+    let demo = Demo::new(pool).await;
+    let andi = demo.user("andi", &["APP_USER"]).await;
+    let id = demo.request_id("HR").await;
+
+    // A new request has no lines and cannot save any yet.
+    let state = demo
+        .get(&format!("{API}/page/state?path={FORM}"), Some(&andi))
+        .await;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.json);
+    assert!(
+        state.json["items"].get("P10_ITEM").is_none(),
+        "grid columns are not page items"
+    );
+    let grid = demo.grid(&andi, "").await;
+    assert_eq!(grid.status, StatusCode::OK, "{}", grid.json);
+    assert_eq!(grid.json["rows"], json!([]));
+    assert_eq!(grid.json["insert"], false);
+    let refused = demo
+        .save_grid(
+            &andi,
+            json!({ "insert": [{ "item": "Mouse", "quantity": "1", "unit": "PCS" }] }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.json);
+
+    // Open the request: its two lines, formatted, with what to send back for locking.
+    let state = demo
+        .get(
+            &format!("{API}/page/state?path={FORM}&key={id}"),
+            Some(&andi),
+        )
+        .await;
+    assert_eq!(state.status, StatusCode::OK, "{}", state.json);
+    let grid = demo.grid(&andi, "").await;
+    assert_eq!(grid.status, StatusCode::OK, "{}", grid.json);
+    assert_eq!(grid.json["master"], id.to_string());
+    assert_eq!(grid.json["insert"], true);
+    let rows = grid.json["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["values"]["item"], "Laptop 14 inch");
+    assert_eq!(
+        rows[0]["values"]["unit_price"], "15.000.000",
+        "id-ID number mask"
+    );
+    let columns: Vec<&str> = grid.json["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(columns, ["item", "quantity", "unit", "unit_price"]);
+
+    // One row fails: nothing is written, and the error names the row and the column.
+    let bad = demo
+        .save_grid(
+            &andi,
+            json!({
+                "insert": [
+                    { "item": "Mouse", "quantity": "1", "unit": "PCS" },
+                    { "item": "", "quantity": "lots", "unit": "CRATE" }
+                ],
+                "delete": [{ "key": rows[1]["key"], "expected": rows[1]["version"] }]
+            }),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad.json);
+    let errors: Vec<(String, Value)> = bad.json["error"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["item"].as_str().unwrap().to_owned(), e["row"].clone()))
+        .collect();
+    let second = json!({ "change": "insert", "index": 1 });
+    assert!(
+        errors.contains(&("item".to_owned(), second.clone())),
+        "{errors:?}"
+    );
+    assert!(
+        errors.contains(&("quantity".to_owned(), second.clone())),
+        "{errors:?}"
+    );
+    assert!(errors.contains(&("unit".to_owned(), second)), "{errors:?}");
+    assert_eq!(
+        demo.lines(id).await,
+        ["Laptop 14 inch:2:UNIT", "Docking station:2:UNIT"]
+    );
+
+    // The batch saves in one go.
+    let saved = demo
+        .save_grid(
+            &andi,
+            json!({
+                "insert": [{ "item": "Mouse", "quantity": "3", "unit": "PCS", "unit_price": "150.000" }],
+                "update": [{ "key": rows[0]["key"], "values": { "quantity": "4" }, "expected": rows[0]["version"] }],
+                "delete": [{ "key": rows[1]["key"], "expected": rows[1]["version"] }]
+            }),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.json);
+    assert_eq!(
+        (
+            saved.json["inserted"].clone(),
+            saved.json["updated"].clone(),
+            saved.json["deleted"].clone()
+        ),
+        (json!(1), json!(1), json!(1))
+    );
+    assert_eq!(
+        demo.lines(id).await,
+        ["Laptop 14 inch:4:UNIT", "Mouse:3:PCS"]
+    );
+    let audited: Vec<String> = sqlx::query_scalar(
+        "select action from audit_logs
+          where object_type = 'record' and object_id like 'public.purchase_request_lines:%'",
+    )
+    .fetch_all(&demo.pool)
+    .await
+    .unwrap();
+    let mut audited = audited;
+    audited.sort();
+    assert_eq!(audited, ["create", "delete", "update"]);
+
+    // Saving again with the old version of the first row is a conflict; nothing changes.
+    let stale = demo
+        .save_grid(
+            &andi,
+            json!({ "update": [{ "key": rows[0]["key"], "values": { "quantity": "9" }, "expected": rows[0]["version"] }] }),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT, "{}", stale.json);
+    assert_eq!(
+        demo.lines(id).await,
+        ["Laptop 14 inch:4:UNIT", "Mouse:3:PCS"]
+    );
+}
+
+/// Negative cases: crafted columns, rows of other requests, too many rows, and requests the
+/// viewer's row policies hide.
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn grid_batches_cannot_reach_other_rows_or_columns(pool: PgPool) {
+    let demo = Demo::new(pool).await;
+    let andi = demo.user("andi", &["APP_USER"]).await;
+    let hr = demo.request_id("HR").await;
+    let it = demo.request_id("IT").await;
+    let other_line: i64 =
+        sqlx::query_scalar("select min(id) from purchase_request_lines where request_id = $1")
+            .bind(it)
+            .fetch_one(&demo.pool)
+            .await
+            .unwrap();
+    demo.get(
+        &format!("{API}/page/state?path={FORM}&key={hr}"),
+        Some(&andi),
+    )
+    .await;
+    let before_hr = demo.lines(hr).await;
+    let before_it = demo.lines(it).await;
+
+    // The parent column and the key are not columns of the grid.
+    for crafted in [
+        json!({ "insert": [{ "item": "x", "quantity": "1", "unit": "PCS", "request_id": it }] }),
+        json!({ "insert": [{ "item": "x", "quantity": "1", "unit": "PCS", "id": 1 }] }),
+    ] {
+        let r = demo.save_grid(&andi, crafted).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json);
+    }
+    // A line of another request is not found from this request's grid.
+    for crafted in [
+        json!({ "update": [{ "key": other_line.to_string(), "values": { "item": "Hijacked" } }] }),
+        json!({ "delete": [{ "key": other_line.to_string() }] }),
+    ] {
+        let r = demo.save_grid(&andi, crafted).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+    }
+    // At most `max_rows` (50) changes at once; unknown fields are refused.
+    let many: Vec<Value> = (0..51)
+        .map(|_| json!({ "item": "x", "quantity": "1", "unit": "PCS" }))
+        .collect();
+    let r = demo.save_grid(&andi, json!({ "insert": many })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json);
+    let r = demo.save_grid(&andi, json!({ "upsert": [] })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json);
+    assert_eq!(demo.lines(hr).await, before_hr);
+    assert_eq!(demo.lines(it).await, before_it);
+
+    // Row policies: a requester of HR only cannot open an IT request's lines by key.
+    let budi = demo.user("budi", &["APP_USER"]).await;
+    sqlx::query(
+        "delete from user_attributes where value <> 'HR'
+            and user_id = (select id from platform_users where username = 'budi')",
+    )
+    .execute(&demo.pool)
+    .await
+    .unwrap();
+    let r = demo.grid(&budi, &format!("&key={it}")).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+    let r = demo.grid(&budi, &format!("&key={hr}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+
+    // An unknown grid, and a grid region read as a report, are not found.
+    let r = demo
+        .get(
+            &format!("{API}/regions/request_header/grid?path={FORM}"),
+            Some(&andi),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.json);
+}

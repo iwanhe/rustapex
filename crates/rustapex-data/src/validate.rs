@@ -126,6 +126,28 @@ impl RuleSet {
         Self { rules }
     }
 
+    /// Rules of an editable grid's columns (E06-010) for the columns `include` accepts: a
+    /// `required` column needs a value in every row.
+    pub fn for_grid(
+        grid: &rustapex_metadata::model::Region,
+        include: impl Fn(&Item) -> bool,
+    ) -> Self {
+        let rules = grid
+            .items
+            .iter()
+            .filter(|i| i.required == Some(true) && include(i))
+            .map(|item| Rule {
+                id: format!("{}_required", item.name),
+                item: item.name.clone(),
+                label: label_of(item),
+                kind: ValidationType::Required,
+                check: Check::Required,
+                message: None,
+            })
+            .collect();
+        Self { rules }
+    }
+
     /// Validates canonical values (item name → JSON). Returns one error per failing item, in
     /// rule order.
     #[must_use]
@@ -157,6 +179,17 @@ impl RuleSet {
     /// The rules for the runtime UI, with qualified item names and resolved messages.
     #[must_use]
     pub fn client_rules(&self, page: &Page, locale: Option<&str>) -> Vec<ClientRule> {
+        self.client_rules_named(locale, |item| page.qualified_item_name(item))
+    }
+
+    /// [`client_rules`](Self::client_rules) with item names as `name` spells them (a grid's
+    /// columns are named as in metadata).
+    #[must_use]
+    pub fn client_rules_named(
+        &self,
+        locale: Option<&str>,
+        name: impl Fn(&str) -> String,
+    ) -> Vec<ClientRule> {
         self.rules
             .iter()
             .map(|r| {
@@ -180,7 +213,7 @@ impl RuleSet {
                 }
                 ClientRule {
                     id: r.id.clone(),
-                    item: page.qualified_item_name(&r.item),
+                    item: name(&r.item),
                     kind: r.kind,
                     value,
                     min,

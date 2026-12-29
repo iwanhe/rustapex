@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rustapex.dev/schema/metadata/v1/application.schema.json",
   "title": "RustAPEX Application Definition",
-  "description": "Metadata schema v1.4 (1.0 to 1.3 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
+  "description": "Metadata schema v1.5 (1.0 to 1.4 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -214,7 +214,17 @@
         "id": { "$ref": "#/$defs/identifier" },
         "type": {
           "description": "Allowlisted component type. Unknown types are rejected.",
-          "enum": ["container", "region", "form", "report", "interactive_report", "breadcrumb", "alert", "workflow_history"]
+          "enum": [
+            "container",
+            "region",
+            "form",
+            "report",
+            "interactive_report",
+            "breadcrumb",
+            "alert",
+            "workflow_history",
+            "editable_grid"
+          ]
         },
         "title": { "$ref": "#/$defs/label" },
         "text": { "$ref": "#/$defs/plain_text" },
@@ -240,6 +250,26 @@
           "properties": {
             "page": { "$ref": "#/$defs/identifier" },
             "label": { "$ref": "#/$defs/label" }
+          }
+        },
+        "grid": {
+          "description": "Editable grid regions only (schema 1.5, E06-010): how the grid edits its table. The region's `items` are its columns, each with a `source` column; its `source` is the table.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parent_column": {
+              "description": "Master-detail: the grid's rows are those whose column equals the record key of the page's form region, and new rows get that key. Without it the grid edits the table's rows (row policies apply).",
+              "$ref": "#/$defs/column_name"
+            },
+            "insert": { "description": "Rows can be added (default true).", "type": "boolean" },
+            "update": { "description": "Rows can be changed (default true).", "type": "boolean" },
+            "delete": { "description": "Rows can be deleted (default true).", "type": "boolean" },
+            "max_rows": {
+              "description": "Most rows the grid shows and saves at once (default 100).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
           }
         },
         "items": {
@@ -377,7 +407,7 @@
       "properties": {
         "name": { "$ref": "#/$defs/identifier" },
         "type": {
-          "enum": ["text", "textarea", "number", "date", "checkbox", "select", "hidden", "display_only", "lov"]
+          "enum": ["text", "textarea", "number", "date", "checkbox", "select", "hidden", "display_only", "lov", "file"]
         },
         "label": { "$ref": "#/$defs/label" },
         "source": { "$ref": "#/$defs/column_name" },
@@ -389,6 +419,26 @@
         "help_text": { "$ref": "#/$defs/plain_text" },
         "css_class": { "type": "string", "pattern": "^[A-Za-z0-9_ -]*$", "maxLength": 200 },
         "lov": { "$ref": "#/$defs/lov" },
+        "file": {
+          "description": "File items only (schema 1.5, E06-015): what may be uploaded. The item's column stores a reference to the stored file, never its content.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_size_mb": {
+              "description": "Largest file in MiB; the server's RUSTAPEX_UPLOAD_MAX_BYTES is the upper bound.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            "accept": {
+              "description": "Allowed types as MIME types (`application/pdf`, `image/*`), checked against the file's content, not its name. Default: PDF, PNG, JPEG, GIF, WebP, plain text, CSV and office documents.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[a-z]+/([a-z0-9][a-z0-9.+-]*|\\*)$", "maxLength": 100 }
+            }
+          }
+        },
         "authorization": { "$ref": "#/$defs/authorization" }
       }
     },

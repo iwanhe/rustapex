@@ -35,6 +35,22 @@ create table if not exists purchase_requests (
 
 create index if not exists purchase_requests_request_date_ix on purchase_requests (request_date);
 
+-- Schema 1.5 (E06-015): the request's attachment, a reference to a file in RustAPEX's file
+-- storage (never the content).
+alter table purchase_requests add column if not exists attachment_id uuid;
+
+-- Schema 1.5 (E06-010): the request's lines, edited in place in an editable grid.
+create table if not exists purchase_request_lines (
+   id bigint generated always as identity primary key,
+   request_id bigint not null references purchase_requests (id) on delete cascade,
+   item varchar(100) not null,
+   quantity numeric(12, 0) not null check (quantity > 0),
+   unit varchar(10) not null default 'PCS' check (unit in ('PCS', 'BOX', 'UNIT', 'HOUR')),
+   unit_price numeric(15, 0) not null default 0 check (unit_price >= 0)
+);
+
+create index if not exists purchase_request_lines_request_ix on purchase_request_lines (request_id);
+
 -- 40 demo requests (two report pages of 25), dated relative to today.
 insert into purchase_requests (request_date, department, description, amount, status)
 select current_date - g,
@@ -45,3 +61,11 @@ select current_date - g,
        (array['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'])[1 + g % 4]
   from generate_series(1, 40) g
  where not exists (select 1 from purchase_requests);
+
+-- Two lines for each of the first five demo requests.
+insert into purchase_request_lines (request_id, item, quantity, unit, unit_price)
+select r.id, l.item, l.quantity, l.unit, l.price
+  from (select id from purchase_requests order by id limit 5) r
+ cross join (values ('Laptop 14 inch', 2, 'UNIT', 15000000), ('Docking station', 2, 'UNIT', 2500000))
+       as l (item, quantity, unit, price)
+ where not exists (select 1 from purchase_request_lines);

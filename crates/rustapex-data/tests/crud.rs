@@ -20,7 +20,8 @@ const TABLE: &str = "create table purchase_requests (
     department       varchar(10) not null,
     amount           numeric(18,2) not null check (amount > 0),
     description      varchar(200),
-    status           varchar(20) not null default 'DRAFT'
+    status           varchar(20) not null default 'DRAFT',
+    attachment_id    uuid
 )";
 
 #[derive(Default)]
@@ -99,7 +100,13 @@ async fn create_read_update_delete_with_audit(pool: PgPool) {
     let writable: Vec<_> = form.writable_items().collect();
     assert_eq!(
         writable,
-        ["amount", "department", "description", "request_date"]
+        [
+            "amount",
+            "attachment",
+            "department",
+            "description",
+            "request_date"
+        ]
     );
 
     let values = form

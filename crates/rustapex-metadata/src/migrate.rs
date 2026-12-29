@@ -74,6 +74,13 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: unchanged,
     },
+    Step {
+        from: "1.4",
+        to: "1.5",
+        summary: "adds editable grid regions and file items",
+        breaking: &[],
+        apply: unchanged,
+    },
 ];
 
 /// One applied step, as reported.

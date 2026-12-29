@@ -331,9 +331,18 @@ impl Page {
         })
     }
 
-    /// Iterates over every item on the page across all regions.
+    /// Iterates over every page item across all regions. An editable grid's items are its
+    /// columns, bound per row, so they are not page items and are left out.
     pub fn all_items(&self) -> impl Iterator<Item = &Item> {
-        self.all_regions().flat_map(|r| r.items.iter())
+        self.all_regions()
+            .filter(|r| r.kind != RegionType::EditableGrid)
+            .flat_map(|r| r.items.iter())
+    }
+
+    /// The page's editable grid regions (schema 1.5).
+    pub fn grids(&self) -> impl Iterator<Item = &Region> {
+        self.all_regions()
+            .filter(|r| r.kind == RegionType::EditableGrid)
     }
 
     /// APEX-style qualified item name, e.g. `P10_AMOUNT` for item `amount` on page 10.
@@ -404,6 +413,9 @@ pub struct Region {
     /// Report regions: links each row to a form page that opens the row's record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_link: Option<RowLink>,
+    /// Editable grid regions (schema 1.5, E06-010): how the grid edits its table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridOptions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -445,13 +457,61 @@ pub enum RegionType {
     Alert,
     /// The approval trail of the page's record for one workflow (schema 1.2, E09-007).
     WorkflowHistory,
+    /// Rows of a table edited in place and saved in one transaction (schema 1.5, E06-010).
+    /// Its items are the grid's columns; they are not page items.
+    EditableGrid,
 }
 
 impl RegionType {
     /// Component types that read from a datasource and therefore need a `source`.
     #[must_use]
     pub fn requires_source(self) -> bool {
-        matches!(self, Self::Form | Self::Report | Self::InteractiveReport)
+        matches!(
+            self,
+            Self::Form | Self::Report | Self::InteractiveReport | Self::EditableGrid
+        )
+    }
+}
+
+/// How an editable grid edits its table (schema 1.5, E06-010).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridOptions {
+    /// Master-detail: rows whose column equals the page form's record key; new rows get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_rows: Option<u32>,
+}
+
+impl GridOptions {
+    /// Default and upper bound of [`Self::max_rows`].
+    pub const DEFAULT_MAX_ROWS: u32 = 100;
+
+    #[must_use]
+    pub fn allows_insert(&self) -> bool {
+        self.insert.unwrap_or(true)
+    }
+
+    #[must_use]
+    pub fn allows_update(&self) -> bool {
+        self.update.unwrap_or(true)
+    }
+
+    #[must_use]
+    pub fn allows_delete(&self) -> bool {
+        self.delete.unwrap_or(true)
+    }
+
+    #[must_use]
+    pub fn row_limit(&self) -> u32 {
+        self.max_rows.unwrap_or(Self::DEFAULT_MAX_ROWS)
     }
 }
 
@@ -653,8 +713,23 @@ pub struct Item {
     pub css_class: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lov: Option<Lov>,
+    /// File items (schema 1.5, E06-015): what may be uploaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileOptions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorization: Option<Authorization>,
+}
+
+/// What a file item accepts (schema 1.5, E06-015).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileOptions {
+    /// Largest file in MiB; the server's upload limit is the upper bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size_mb: Option<u32>,
+    /// Allowed MIME types (`application/pdf`, `image/*`), checked against the content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accept: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -669,6 +744,8 @@ pub enum ItemType {
     Hidden,
     DisplayOnly,
     Lov,
+    /// An uploaded file (schema 1.5, E06-015); its column stores a reference.
+    File,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

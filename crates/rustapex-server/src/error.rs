@@ -64,6 +64,10 @@ pub struct ItemError {
     /// The failing validation's id, or `invalid_value`.
     pub validation: String,
     pub message: String,
+    /// Editable grids (E06-010): the batch entry (`insert`, `update`, `delete`) and its
+    /// index; the item is then the column name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<rustapex_data::GridRow>,
 }
 
 impl ApiError {

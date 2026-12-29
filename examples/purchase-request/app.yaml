@@ -11,14 +11,16 @@
 # only the requests of their own department; approvers and finance see all of them. Schema 1.4
 # adds the REST API (E11-001, E11-002, ADR-0031): purchase requests and departments over
 # `/api/v1/rest/purchase-request`, a custom endpoint with totals per department, and an OpenAPI
-# document; the status stays the workflow's.
+# document; the status stays the workflow's. Schema 1.5 adds the request's lines in an editable
+# grid saved in one transaction (E06-010) and an attachment checked by content and served as a
+# download (E06-015, ADR-0037).
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.4"
+schema_version: "1.5"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.9.0
+  version: 1.10.0
   home_page: request_list
   settings:
     theme: default
@@ -140,6 +142,16 @@ pages:
             label: Status
             source: status
             read_only: true
+          # Checked by content on upload (a PDF or a picture, 5 MiB at most) and always
+          # downloaded, never shown inline.
+          - name: attachment
+            type: file
+            label: Attachment
+            source: attachment_id
+            help_text: A quotation or an invoice, as a PDF or a picture.
+            file:
+              max_size_mb: 5
+              accept: [application/pdf, image/png, image/jpeg]
         buttons:
           - name: SAVE
             label: Save
@@ -156,6 +168,46 @@ pages:
           - name: CANCEL
             action: navigate
             target_page: request_list
+      # The open request's lines, saved together in one transaction (E06-010). A new request
+      # gets its lines once it has been saved.
+      - id: request_lines
+        type: editable_grid
+        title: Lines
+        source:
+          datasource: primary
+          table: purchase_request_lines
+          primary_key: id
+        grid:
+          parent_column: request_id
+          max_rows: 50
+        items:
+          - name: item
+            type: text
+            label: Item
+            source: item
+            required: true
+          - name: quantity
+            type: number
+            label: Quantity
+            source: quantity
+            required: true
+            format_mask: "999G990"
+          - name: unit
+            type: select
+            label: Unit
+            source: unit
+            required: true
+            lov:
+              static:
+                - { value: PCS, label: Pieces }
+                - { value: BOX, label: Boxes }
+                - { value: UNIT, label: Units }
+                - { value: HOUR, label: Hours }
+          - name: unit_price
+            type: number
+            label: Unit Price (IDR)
+            source: unit_price
+            format_mask: "999G999G999G990"
       # Hidden until the amount passes the finance threshold (the `finance_threshold` action).
       - id: finance_notice
         type: alert
