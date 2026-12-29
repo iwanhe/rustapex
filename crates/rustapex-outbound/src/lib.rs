@@ -10,8 +10,8 @@
 //!   shared, multicast, documentation and reserved addresses, written as literals or reached
 //!   through DNS, unless the host is listed as private.
 //!
-//! The name is resolved once, every address is checked, and the connection is pinned to a
-//! checked address, so a DNS answer that changes between check and connect (DNS rebinding)
+//! The name is resolved once, every address is checked, and the connection is pinned to the
+//! checked addresses, so a DNS answer that changes between check and connect (DNS rebinding)
 //! cannot reach an internal address. Redirects are never followed, environment proxies are
 //! ignored, and connect and total timeouts always apply. Response bodies are read up to
 //! [`MAX_RESPONSE_BYTES`] and discarded: callers only learn the status code.
@@ -202,11 +202,11 @@ impl OutboundPolicy {
         })
     }
 
-    /// Resolves a checked URL's host and returns the address to connect to (`None` for an IP
+    /// Resolves a checked URL's host and returns the addresses to connect to (empty for an IP
     /// literal). Every resolved address must be public unless the host is listed as private.
-    pub async fn resolve(&self, checked: &CheckedUrl) -> Result<Option<SocketAddr>, OutboundError> {
+    pub async fn resolve(&self, checked: &CheckedUrl) -> Result<Vec<SocketAddr>, OutboundError> {
         let Some(Host::Domain(_)) = checked.url.host() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let port = checked.url.port_or_known_default().unwrap_or(443);
         let addrs: Vec<SocketAddr> = tokio::time::timeout(
@@ -217,9 +217,9 @@ impl OutboundPolicy {
         .map_err(|_| OutboundError::Timeout)?
         .map_err(|_| OutboundError::Resolve(checked.host.clone()))?
         .collect();
-        let Some(first) = addrs.first().copied() else {
+        if addrs.is_empty() {
             return Err(OutboundError::Resolve(checked.host.clone()));
-        };
+        }
         if !checked.private
             && let Some(bad) = addrs.iter().find(|a| !is_public(a.ip()))
         {
@@ -229,7 +229,7 @@ impl OutboundPolicy {
                 bad.ip()
             )));
         }
-        Ok(Some(first))
+        Ok(addrs)
     }
 }
 
@@ -372,7 +372,7 @@ impl OutboundClient {
         body: Vec<u8>,
     ) -> Result<OutboundResponse, OutboundError> {
         let checked = self.policy.check_url(url)?;
-        let addr = self.policy.resolve(&checked).await?;
+        let addrs = self.policy.resolve(&checked).await?;
 
         let mut builder = reqwest::Client::builder()
             .no_proxy()
@@ -380,8 +380,9 @@ impl OutboundClient {
             .connect_timeout(self.policy.connect_timeout)
             .timeout(self.policy.timeout)
             .user_agent(self.user_agent.clone());
-        if let Some(addr) = addr {
-            builder = builder.resolve(&checked.host, addr);
+        if !addrs.is_empty() {
+            // Connect only to the checked addresses, whatever DNS answers later.
+            builder = builder.resolve_to_addrs(&checked.host, &addrs);
         }
         let client = builder
             .build()
@@ -567,14 +568,8 @@ mod tests {
             private: true,
             ..checked
         };
-        assert!(
-            p.resolve(&listed)
-                .await
-                .unwrap()
-                .unwrap()
-                .ip()
-                .is_loopback()
-        );
+        let addrs = p.resolve(&listed).await.unwrap();
+        assert!(!addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback()));
     }
 
     #[test]

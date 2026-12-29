@@ -25,7 +25,7 @@ worth sending; REST data sources will use the same client later.
      reserved ranges.
 
    The name is resolved once. Every address must be public, and the connection is pinned to
-   the address that was checked, so DNS rebinding cannot swap in an internal address. Redirects
+   the addresses that were checked, so DNS rebinding cannot swap in an internal address. Redirects
    are never followed and environment proxies are ignored. Connect (5 s) and total timeouts
    (`RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS`, default 10) always apply. Response bodies are read up to
    64 KiB and discarded; callers learn the status code only.
