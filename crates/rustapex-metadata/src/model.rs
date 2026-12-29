@@ -31,8 +31,74 @@ pub struct ApplicationDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestApi {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<RestResource>,
+    /// Custom read-only endpoints over queries (E11-002).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endpoints: Vec<RestEndpoint>,
 }
+
+/// A custom endpoint: `GET /api/v1/rest/{app}/v{version}/{name}` over a query (E11-002).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestEndpoint {
+    pub name: String,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deprecated: bool,
+    pub source: QuerySource,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<RestParameter>,
+    pub authorization: Authorization,
+}
+
+impl RestEndpoint {
+    /// The parameter a bind variable (`:department`, any case, colon optional) names.
+    #[must_use]
+    pub fn parameter_for_bind(&self, bind: &str) -> Option<&RestParameter> {
+        let bind = bind.strip_prefix(':').unwrap_or(bind);
+        self.parameters
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(bind))
+    }
+}
+
+/// A query-string parameter of a custom endpoint, bound by name in its query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestParameter {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: RestParameterType,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestParameterType {
+    String,
+    Integer,
+    Number,
+    Boolean,
+    Date,
+}
+
+/// Query-string names that list parameters of resources and endpoints use; an endpoint
+/// parameter may not take them.
+pub const RESERVED_REST_PARAMETERS: [&str; 7] = [
+    "page",
+    "page_size",
+    "sort",
+    "filter",
+    "q",
+    "columns",
+    "total",
+];
 
 /// Generated CRUD endpoints over one table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

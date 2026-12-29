@@ -1,12 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { API, signIn } from "./support";
 
 const REST = `${API}/rest/purchase-request`;
 
-test("a requester calls the REST API with a personal token (E11-001)", async ({ page, playwright }) => {
-  // andi (APP_USER, department IT) signs in and creates a token from his session.
-  await signIn(page, "andi");
+/** Signs `user` in and creates a personal API token from the session (scope `data:api`). */
+async function dataToken(page: Page, user: string): Promise<{ token: string; scopes: string[] }> {
+  await signIn(page, user);
   const cookie = (await page.context().cookies()).find((c) => c.name === "__Host-rustapex_session");
   expect(cookie).toBeDefined();
   const session = { cookie: `${cookie!.name}=${cookie!.value}` };
@@ -19,7 +19,13 @@ test("a requester calls the REST API with a personal token (E11-001)", async ({ 
   });
   expect(created.status()).toBe(201);
   const { token, info } = (await created.json()) as { token: string; info: { scopes: string[] } };
-  expect(info.scopes).toEqual(["data:api"]);
+  return { token, scopes: info.scopes };
+}
+
+test("a requester calls the REST API with a personal token (E11-001)", async ({ page, playwright }) => {
+  // andi (APP_USER, department IT) creates a token from their session.
+  const { token, scopes } = await dataToken(page, "andi");
+  expect(scopes).toEqual(["data:api"]);
   const bearer = { authorization: `Bearer ${token}` };
 
   // The OpenAPI document describes the resources.
@@ -68,5 +74,32 @@ test("a requester calls the REST API with a personal token (E11-001)", async ({ 
   const anonymous = await playwright.request.newContext();
   expect((await anonymous.get(`${REST}/purchase_requests`)).status()).toBe(401);
   expect((await anonymous.get(`${REST}/openapi.json`)).status()).toBe(401);
+  await anonymous.dispose();
+});
+
+test("a custom endpoint returns totals within the caller's rows (E11-002)", async ({ page, playwright }) => {
+  const { token } = await dataToken(page, "andi");
+  const bearer = { authorization: `Bearer ${token}` };
+  const totals = await page.request.get(`${REST}/v1/request_totals?total=true`, { headers: bearer });
+  expect(totals.status()).toBe(200);
+  const body = (await totals.json()) as { items: { department: string; status: string; requests: number }[] };
+  expect(body.items.length).toBeGreaterThan(0);
+  expect(new Set(body.items.map((r) => r.department))).toEqual(new Set(["IT"]));
+
+  const drafts = await page.request.get(`${REST}/v1/request_totals?status=DRAFT`, { headers: bearer });
+  expect(drafts.status()).toBe(200);
+  const draftRows = (await drafts.json()) as { items: { status: string }[] };
+  expect(draftRows.items.every((r) => r.status === "DRAFT")).toBe(true);
+
+  expect((await page.request.get(`${REST}/v1/request_totals?from_date=yesterday`, { headers: bearer })).status()).toBe(400);
+  expect((await page.request.get(`${REST}/v2/request_totals`, { headers: bearer })).status()).toBe(404);
+
+  const doc = (await (await page.request.get(`${REST}/openapi.json`, { headers: bearer })).json()) as {
+    paths: Record<string, { get?: { parameters?: { name: string }[] } }>;
+  };
+  expect(doc.paths["/v1/request_totals"].get?.parameters?.slice(0, 2).map((p) => p.name)).toEqual(["status", "from_date"]);
+
+  const anonymous = await playwright.request.newContext();
+  expect((await anonymous.get(`${REST}/v1/request_totals`)).status()).toBe(401);
   await anonymous.dispose();
 });

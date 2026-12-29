@@ -5,8 +5,8 @@
 //! columns (create requires the ones the database cannot fill), and the list parameters of the
 //! runtime reports. Both ways to call are described: a bearer API token and the session cookie.
 
-use rustapex_db::{ColumnMetadata, TableMetadata};
-use rustapex_metadata::model::{RestOperation, RestResource};
+use rustapex_db::{ColumnMetadata, DescribedColumn, TableMetadata};
+use rustapex_metadata::model::{RestEndpoint, RestOperation, RestParameterType, RestResource};
 use serde_json::Value;
 use utoipa::openapi::path::{
     HttpMethod, OperationBuilder, ParameterBuilder, ParameterIn, ParameterStyle, PathItem,
@@ -43,12 +43,26 @@ pub async fn document(state: &AppState, record: &PublishedApp) -> ApiResult<Valu
         let (meta, _) = table(state, record, r).await?;
         described.push((r, (*meta).clone()));
     }
+    let mut endpoints = Vec::new();
+    for e in def.rest_api.iter().flat_map(|a| &a.endpoints) {
+        let planned = crate::queries::plan_for(
+            state.datasources(),
+            def,
+            crate::queries::Binds::Endpoint(e),
+            &e.source.datasource,
+            &e.source.query,
+            &[],
+        )
+        .await?;
+        endpoints.push((e, planned.described.columns.clone()));
+    }
     let doc = build(
         &def.application.name,
         &def.application.slug,
         &def.application.version,
         def.application.description.as_deref(),
         &described,
+        &endpoints,
     );
     serde_json::to_value(doc).map_err(|e| ApiError::Internal(anyhow::Error::new(e)))
 }
@@ -60,6 +74,7 @@ pub fn build(
     version: &str,
     description: Option<&str>,
     resources: &[(&RestResource, TableMetadata)],
+    endpoints: &[(&RestEndpoint, Vec<DescribedColumn>)],
 ) -> utoipa::openapi::OpenApi {
     let mut paths = PathsBuilder::new();
     let mut components = ComponentsBuilder::new()
@@ -137,29 +152,7 @@ pub fn build(
             .schema(schema_name.clone(), record.build())
             .schema(format!("{schema_name}Create"), create.build())
             .schema(format!("{schema_name}Update"), update.build())
-            .schema(
-                format!("{schema_name}Page"),
-                ObjectBuilder::new()
-                    .schema_type(Type::Object)
-                    .property(
-                        "items",
-                        ArrayBuilder::new().items(Ref::from_schema_name(schema_name.clone())),
-                    )
-                    .required("items")
-                    .property("page", integer())
-                    .required("page")
-                    .property("page_size", integer())
-                    .required("page_size")
-                    .property("has_more", ObjectBuilder::new().schema_type(Type::Boolean))
-                    .required("has_more")
-                    .property(
-                        "total",
-                        ObjectBuilder::new()
-                            .schema_type(Type::Integer)
-                            .description(Some("With `total=true` only.")),
-                    )
-                    .build(),
-            );
+            .schema(format!("{schema_name}Page"), page_schema(&schema_name));
 
         let roles = r.authorization.roles.join(", ");
         let write_roles = r
@@ -290,6 +283,89 @@ pub fn build(
         }
     }
 
+    for (e, columns) in endpoints {
+        let schema_name = format!("{}V{}", pascal(&e.name), e.version);
+        let mut row = ObjectBuilder::new().schema_type(Type::Object);
+        for c in columns {
+            // The database does not say whether a query column can be null.
+            let meta = ColumnMetadata {
+                name: c.name.clone(),
+                data_type: c.data_type.clone(),
+                nullable: true,
+                primary_key: false,
+                has_default: false,
+                generated: false,
+                references: None,
+            };
+            row = row
+                .property(c.name.clone(), column_schema(&meta))
+                .required(c.name.clone());
+        }
+        components = components
+            .schema(schema_name.clone(), row.build())
+            .schema(format!("{schema_name}Page"), page_schema(&schema_name));
+        let tag = format!("{}_v{}", e.name, e.version);
+        tags.push(
+            TagBuilder::new()
+                .name(tag.clone())
+                .description(Some(format!(
+                    "{}Custom endpoint, version {}. Roles: {}.",
+                    e.description
+                        .as_deref()
+                        .map(|d| format!("{d}. "))
+                        .unwrap_or_default(),
+                    e.version,
+                    e.authorization.roles.join(", ")
+                )))
+                .build(),
+        );
+        let names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
+        let mut op = OperationBuilder::new()
+            .tag(tag)
+            .operation_id(Some(format!("{}_v{}", e.name, e.version)))
+            .summary(Some(e.description.clone().unwrap_or_else(|| {
+                format!("Run {} (version {})", e.name, e.version)
+            })))
+            .deprecated(e.deprecated.then_some(utoipa::openapi::Deprecated::True))
+            .response(
+                "200",
+                ResponseBuilder::new()
+                    .description("One page of rows.")
+                    .content(
+                        JSON,
+                        ContentBuilder::new()
+                            .schema(Some(Ref::from_schema_name(format!("{schema_name}Page"))))
+                            .build(),
+                    )
+                    .build(),
+            )
+            .response("400", Ref::from_response_name("BadRequest"))
+            .response("401", Ref::from_response_name("Unauthorized"))
+            .response("403", Ref::from_response_name("Forbidden"))
+            .response("404", Ref::from_response_name("NotFound"));
+        for p in &e.parameters {
+            op = op.parameter(
+                ParameterBuilder::new()
+                    .name(p.name.clone())
+                    .parameter_in(ParameterIn::Query)
+                    .required(if p.required {
+                        Required::True
+                    } else {
+                        Required::False
+                    })
+                    .description(p.description.clone())
+                    .schema(Some(parameter_schema(p.kind))),
+            );
+        }
+        for p in list_parameters(&names) {
+            op = op.parameter(p);
+        }
+        paths = paths.path(
+            format!("/v{}/{}", e.version, e.name),
+            PathItem::new(HttpMethod::Get, op.build()),
+        );
+    }
+
     OpenApiBuilder::new()
         .info(
             InfoBuilder::new()
@@ -312,6 +388,44 @@ pub fn build(
         ]))
         .tags(Some(tags))
         .build()
+}
+
+/// `{ items: [Row], page, page_size, has_more, total? }`.
+fn page_schema(row: &str) -> Schema {
+    ObjectBuilder::new()
+        .schema_type(Type::Object)
+        .property(
+            "items",
+            ArrayBuilder::new().items(Ref::from_schema_name(row)),
+        )
+        .required("items")
+        .property("page", integer())
+        .required("page")
+        .property("page_size", integer())
+        .required("page_size")
+        .property("has_more", ObjectBuilder::new().schema_type(Type::Boolean))
+        .required("has_more")
+        .property(
+            "total",
+            ObjectBuilder::new()
+                .schema_type(Type::Integer)
+                .description(Some("With `total=true` only.")),
+        )
+        .into()
+}
+
+fn parameter_schema(kind: RestParameterType) -> Schema {
+    let b = ObjectBuilder::new();
+    match kind {
+        RestParameterType::String => b.schema_type(Type::String),
+        RestParameterType::Integer => b.schema_type(Type::Integer),
+        RestParameterType::Number => b.schema_type(Type::Number),
+        RestParameterType::Boolean => b.schema_type(Type::Boolean),
+        RestParameterType::Date => b
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Date))),
+    }
+    .into()
 }
 
 fn integer() -> ObjectBuilder {

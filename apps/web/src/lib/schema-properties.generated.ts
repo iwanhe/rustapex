@@ -551,10 +551,10 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       },
       "bind": {
         "required": false,
-        "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, or APP_USER for the signed-in user's name.",
+        "description": "Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.",
         "type": "string",
         "format": "bind_name",
-        "pattern": "^(P[1-9][0-9]*_[A-Z][A-Z0-9_]*|APP_USER)$",
+        "pattern": "^(P[1-9][0-9]*_[A-Z][A-Z0-9_]*|APP_USER|[a-z][a-z0-9_]*)$",
         "maxLength": 80
       },
       "value": {

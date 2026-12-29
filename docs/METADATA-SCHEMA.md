@@ -43,7 +43,7 @@ datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
 workflows: [ … ]               # optional, schema 1.2
 row_policies: [ … ]            # optional, schema 1.3
-rest_api: { resources: [ … ] } # optional, schema 1.4
+rest_api: { resources: [ … ], endpoints: [ … ] }   # optional, schema 1.4
 ```
 
 ### `application`
@@ -510,6 +510,38 @@ rest_api:
   `total`, like report rows.
 - Publish refuses unknown datasources, tables, columns and roles, a missing key or column list, a
   key or order column outside `columns`, and `write_authorization` without a write operation.
+  Resource names may not look like an endpoint version (`v1`).
+
+`rest_api.endpoints` adds custom read-only endpoints over a query
+([ADR-0032](adr/0032-custom-rest-endpoints.md)), one per name and version:
+
+```yaml
+rest_api:
+  endpoints:
+    - name: request_totals               # GET /api/v1/rest/{app}/v1/request_totals?status=APPROVED
+      version: 1
+      description: Requests per department and status
+      deprecated: false                  # true: still served, marked deprecated, `Deprecation` header
+      source:                            # a query source, as for reports (SQL or query builder)
+        datasource: primary
+        query:
+          type: sql
+          dialect: postgres
+          statement: >-
+            select department, status, count(*) as requests from purchase_requests
+             where (:status::text is null or status = :status) group by department, status
+        order_by: [{ column: department }]
+      parameters:                        # bound by name: `:status`, or `bind: status` in a builder
+        - { name: status, type: string, required: false, description: Only this status }
+      authorization: { roles: [APPROVER] }
+```
+
+- Parameter types: `string`, `integer`, `number`, `boolean`, `date`. An empty value binds `null`;
+  `required` ones must be given. Unknown query-string names are refused.
+- The list parameters (`page`, `page_size`, `sort`, `filter`, `q`, `columns`, `total`) work as for
+  resources and cannot be parameter names; neither can `app_user` (`:APP_USER` is the caller).
+- Publish checks that every bind names a parameter, and renders and describes the query as for
+  reports.
 
 ## Validation pipeline
 
@@ -571,5 +603,5 @@ migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query s
 `schema_version: "1.1"`. Schema **1.2** adds workflows the same way: every older document is a
 valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
 regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and `security.user_attributes`
-in the same way, and schema **1.4** adds `rest_api`. New applications from the Builder start at 1.4. TypeScript types for the web app are
+in the same way, and schema **1.4** adds `rest_api` (resources and endpoints). New applications from the Builder start at 1.4. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

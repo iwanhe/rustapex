@@ -130,6 +130,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_header]/source/table",
             "/pages/2/regions[department_requests]/source/query",
             "/pages/2/regions[filters]/items[department]/lov/query",
+            "/rest_api/endpoints[request_totals/v1]/source/query",
             "/rest_api/resources[departments]/source/table",
             "/rest_api/resources[purchase_requests]/source/table",
             "/row_policies[own_department_requests]/table",
@@ -161,6 +162,7 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_header]/items[description]/source",
             "/pages/1/regions[request_header]/items[status]/source",
             "/pages/2/regions[department_requests]/source/query",
+            "/rest_api/endpoints[request_totals/v1]/source/query",
             "/rest_api/resources[purchase_requests]/source/columns/4",
             "/rest_api/resources[purchase_requests]/source/columns/6",
             "/workflows[purchase_approval]/subject/status_column",
@@ -192,7 +194,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.8.0", "version: 1.8.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.9.0", "version: 1.9.1");
     assert_ne!(
         v2, PURCHASE_REQUEST,
         "the example version changed; update this test"

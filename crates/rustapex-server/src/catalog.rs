@@ -19,15 +19,13 @@ use std::collections::BTreeMap;
 
 use rustapex_data::{LovAccess, ReportAccess, RowRule};
 use rustapex_db::DatabaseError;
-use rustapex_metadata::model::{
-    ApplicationDefinition, Lov, Page, Query, WorkflowAssignee, WorkflowNext,
-};
+use rustapex_metadata::model::{ApplicationDefinition, Lov, Query, WorkflowAssignee, WorkflowNext};
 use rustapex_metadata::workflow::Decision;
 use rustapex_metadata::{Issue, IssueKind};
 
 use crate::datasources::{CatalogError, DEFAULT_SCHEMA, DatasourceRegistry};
 use crate::error::ApiError;
-use crate::queries::{PlanError, PlannedQuery, plan, refusal_message};
+use crate::queries::{Binds, PlanError, PlannedQuery, plan_for, refusal_message};
 use crate::row_access::rules_for_check;
 
 /// One table referenced by metadata, with every column reference and where it comes from.
@@ -266,7 +264,7 @@ async fn verify_queries(
                 if let Some(planned) = described(
                     def,
                     registry,
-                    page,
+                    Binds::Page(page),
                     &src.datasource,
                     &src.query,
                     &path,
@@ -287,8 +285,16 @@ async fn verify_queries(
             for item in &region.items {
                 if let Some(Lov::Query { datasource, query }) = &item.lov {
                     let path = format!("{rbase}/items[{}]/lov/query", item.name);
-                    if let Some(planned) =
-                        described(def, registry, page, datasource, query, &path, issues).await?
+                    if let Some(planned) = described(
+                        def,
+                        registry,
+                        Binds::Page(page),
+                        datasource,
+                        query,
+                        &path,
+                        issues,
+                    )
+                    .await?
                         && let Err(e) = LovAccess::for_query(
                             planned.db.dialect(),
                             &planned.rendered.sql,
@@ -302,6 +308,34 @@ async fn verify_queries(
             }
         }
     }
+    // REST endpoints (E11-002): their query, as their callers run it.
+    for e in def.rest_api.iter().flat_map(|a| &a.endpoints) {
+        let path = format!(
+            "/rest_api/endpoints[{}/v{}]/source/query",
+            e.name, e.version
+        );
+        let src = &e.source;
+        if let Some(planned) = described(
+            def,
+            registry,
+            Binds::Endpoint(e),
+            &src.datasource,
+            &src.query,
+            &path,
+            issues,
+        )
+        .await?
+            && let Err(err) = ReportAccess::for_query(
+                planned.db.dialect(),
+                src,
+                &planned.rendered.sql,
+                planned.rendered.params.len(),
+                &planned.described.columns,
+            )
+        {
+            issues.push(catalog_issue(path, err.to_string()));
+        }
+    }
     Ok(())
 }
 
@@ -310,7 +344,7 @@ async fn verify_queries(
 async fn described(
     def: &ApplicationDefinition,
     registry: &DatasourceRegistry,
-    page: &Page,
+    page: Binds<'_>,
     datasource: &str,
     query: &Query,
     path: &str,
@@ -337,14 +371,14 @@ async fn described(
 async fn described_with(
     def: &ApplicationDefinition,
     registry: &DatasourceRegistry,
-    page: &Page,
+    page: Binds<'_>,
     datasource: &str,
     query: &Query,
     rules: &[RowRule],
     path: &str,
     issues: &mut Vec<Issue>,
 ) -> Result<Option<PlannedQuery>, ApiError> {
-    match plan(registry, def, page, datasource, query, rules).await {
+    match plan_for(registry, def, page, datasource, query, rules).await {
         Ok(planned) => {
             let unsupported = planned.unsupported_params();
             if unsupported.is_empty() {
@@ -353,7 +387,7 @@ async fn described_with(
             for (n, ty) in unsupported {
                 issues.push(catalog_issue(
                     path.to_owned(),
-                    format!("parameter {n} has type `{ty}`, which page values cannot be bound to yet; cast it, e.g. `::text`"),
+                    format!("parameter {n} has type `{ty}`, which page or request values cannot be bound to yet; cast it, e.g. `::text`"),
                 ));
             }
             Ok(None)

@@ -36,5 +36,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0029](0029-row-policies.md) | Row policies over user attributes, enforced on every path to the data | Accepted |
 | [0030](0030-interactive-reports.md) | Interactive reports keep their view in the URL and save it per user | Accepted |
 | [0031](0031-generated-rest-api.md) | Generated REST API from declared resources, with the runtime's authorization | Accepted |
+| [0032](0032-custom-rest-endpoints.md) | Custom REST endpoints are versioned queries with bound parameters | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

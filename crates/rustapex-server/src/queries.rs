@@ -12,10 +12,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rustapex_data::{AppValue, ParamSource, RenderedQuery, RowRule, bind_values, render_query};
+use rustapex_data::{
+    AppValue, DataError, ParamSource, RenderedQuery, RowRule, bind_values, render_query,
+    render_query_with,
+};
 use rustapex_db::{DatabaseAdapter, QueryDescription, Value};
 use rustapex_metadata::ApplicationDefinition;
-use rustapex_metadata::model::{Page, Query};
+use rustapex_metadata::model::{Page, Query, RestEndpoint};
 use serde_json::Value as Json;
 
 use crate::datasources::{CatalogError, DatasourceRegistry};
@@ -41,6 +44,14 @@ pub enum PlanError {
     Describe(#[from] CatalogError),
 }
 
+/// What the bind variables of a query name: items of a page, or the parameters of a REST
+/// endpoint (E11-002). Either may also bind `:APP_USER`.
+#[derive(Debug, Clone, Copy)]
+pub enum Binds<'a> {
+    Page(&'a Page),
+    Endpoint(&'a RestEndpoint),
+}
+
 /// Renders `query` (of a region or item on `page`), limited to the rows `rules` admit, and
 /// describes it on `datasource`.
 pub async fn plan(
@@ -51,18 +62,53 @@ pub async fn plan(
     query: &Query,
     rules: &[RowRule],
 ) -> Result<PlannedQuery, PlanError> {
+    plan_for(registry, def, Binds::Page(page), datasource, query, rules).await
+}
+
+/// [`plan`] for a query whose binds name page items or endpoint parameters.
+pub async fn plan_for(
+    registry: &DatasourceRegistry,
+    def: &ApplicationDefinition,
+    binds: Binds<'_>,
+    datasource: &str,
+    query: &Query,
+    rules: &[RowRule],
+) -> Result<PlannedQuery, PlanError> {
     let ds = def
         .datasources
         .get(datasource)
         .ok_or_else(|| PlanError::UnknownDatasource(datasource.to_owned()))?;
     let db = registry.adapter(ds).map_err(CatalogError::from)?;
-    let rendered = render_query(db.dialect(), page, query, rules).map_err(PlanError::Render)?;
+    let rendered = match binds {
+        Binds::Page(page) => render_query(db.dialect(), page, query, rules),
+        Binds::Endpoint(endpoint) => render_query_with(db.dialect(), query, rules, &|bind| {
+            endpoint_param(endpoint, bind)
+        }),
+    }
+    .map_err(PlanError::Render)?;
     let described = registry.describe_query(ds, &rendered.sql).await?;
     Ok(PlannedQuery {
         rendered,
         described,
         db,
     })
+}
+
+/// An endpoint's bind variable: one of its parameters (by name), or `:APP_USER`.
+fn endpoint_param(endpoint: &RestEndpoint, bind: &str) -> Result<ParamSource, DataError> {
+    if rustapex_metadata::is_application_bind(bind) {
+        return Ok(ParamSource::App(AppValue::User));
+    }
+    endpoint
+        .parameter_for_bind(bind)
+        .map(|p| ParamSource::Item(p.name.clone()))
+        .ok_or_else(|| {
+            DataError::Unsupported(format!(
+                "bind variable `:{}` does not name a parameter of endpoint `{}` (or :APP_USER)",
+                bind.trim_start_matches(':').to_ascii_lowercase(),
+                endpoint.name
+            ))
+        })
 }
 
 impl PlannedQuery {
