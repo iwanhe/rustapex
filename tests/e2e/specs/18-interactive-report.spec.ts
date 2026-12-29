@@ -22,7 +22,8 @@ test("a user filters, chooses columns and keeps the view as their own (E06-013)"
     await filter.getByLabel("Operator").selectOption({ label: "equals" });
     await filter.getByLabel("Value").fill("IT");
     await filter.getByRole("button", { name: "Add filter" }).click();
-    await expect(fajar).toHaveURL(/request_report_f=department%3Aeq%3AIT/);
+    // The form sends the new filter as its three fields; links write it as `_f`.
+    await expect(fajar).toHaveURL(/request_report_fc=department&request_report_fo=eq&request_report_fv=IT/);
     await expect(fajar.getByRole("list", { name: "Purchase Requests filters" })).toContainText("Department equals IT");
     expect(new Set(await departments(fajar))).toEqual(new Set(["IT"]));
 
