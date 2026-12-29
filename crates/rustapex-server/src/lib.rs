@@ -14,6 +14,7 @@ mod catalog;
 mod config;
 mod data_audit;
 mod datasources;
+mod deploy;
 mod error;
 pub mod jobs;
 mod metadata_cache;
@@ -60,6 +61,10 @@ pub fn router(state: AppState) -> Router {
         .nest(
             "/api/v1/metadata",
             routes::applications::validate_router(state.clone()),
+        )
+        .nest(
+            "/api/v1/deployments",
+            routes::deployments::router(state.clone()),
         )
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
         .nest("/api/v1/audit", routes::audit::router(state.clone()))

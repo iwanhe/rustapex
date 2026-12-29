@@ -2,6 +2,7 @@
 
 mod client;
 mod init;
+mod package;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -306,8 +307,8 @@ enum TokenCommand {
         /// A name that says where the token is used (e.g. `ci-deploy`).
         #[arg(long)]
         name: String,
-        /// Scopes (repeatable): apps:read, apps:write, roles:manage, webhooks:manage,
-        /// audit:read. Default: everything the user's platform roles allow.
+        /// Scopes (repeatable): apps:read, apps:write, apps:deploy, roles:manage,
+        /// webhooks:manage, audit:read, data:api. Default: everything the user may do.
         #[arg(long = "scope")]
         scopes: Vec<String>,
         /// Days until the token expires (1–365).
@@ -440,6 +441,46 @@ enum AppCommand {
         /// of that name yet (e.g. RUSTAPEX_DB_PRIMARY).
         #[arg(long)]
         connection_secret: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Upgrade metadata files to the latest schema version (E03-010). Prints the upgraded
+    /// document, or with --write rewrites the files; --check only reports, with exit code 1 when
+    /// a file is not current (for CI). Object IDs are kept; comments and key order are not.
+    Migrate {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[arg(long, conflicts_with = "check")]
+        write: bool,
+        #[arg(long)]
+        check: bool,
+    },
+    /// Build a deployment package (`dist/<slug>-<version>.rpx.json`) from a project directory:
+    /// the metadata file plus the SQL scripts in migrations/ and seed/ (E10-006).
+    Package {
+        /// Project directory.
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Metadata file inside the directory.
+        #[arg(long, default_value = "app.yaml")]
+        file: String,
+        /// Where to write the package (default: <dir>/dist/<slug>-<version>.rpx.json).
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
+    /// Deploy a package: run its pending migrations and seed scripts, then import and publish
+    /// its metadata (needs `apps:deploy`). Deploying the same package again changes nothing.
+    Deploy {
+        package: PathBuf,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// List deployments, newest first.
+    Deployments {
+        /// Only this application.
+        slug: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
         #[command(flatten)]
         remote: RemoteArgs,
     },
@@ -1090,6 +1131,27 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        AppCommand::Migrate {
+            files,
+            write,
+            check,
+        } => package::migrate_files(&files, write, check),
+        AppCommand::Package { dir, file, output } => package::build(&dir, &file, output),
+        AppCommand::Deploy {
+            package: file,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            package::deploy(&client, &file).await
+        }
+        AppCommand::Deployments {
+            slug,
+            limit,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            package::list(&client, slug.as_deref(), limit).await
         }
         AppCommand::List { remote } => {
             let client = Client::new(&remote.url, remote.token.as_deref())?;

@@ -11,7 +11,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.2.0 | Runtime alpha (Phase 1) ✅ |
 | 0.3.0 | Builder alpha (Phase 2) ✅ |
 | 0.4.0 | Enterprise essentials (Phase 3) ✅ |
-| 0.5.0 | Feature-complete MVP |
+| 0.5.0 | Feature-complete MVP (Phase 4) |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
 
@@ -137,12 +137,12 @@ The acceptance criteria are covered by tests that run in CI:
 
 Carried forward:
 
-- an OpenAPI document for the platform API (NFR-013 covers application REST APIs only);
-- writing and process endpoints (ADR-0032), application-defined jobs and re-enqueueing dead jobs
-  (ADR-0026), separate read and write row policies with a Builder screen (ADR-0029), webhook
-  retention and rate limits (ADR-0028).
+- an OpenAPI document for the platform API (NFR-013 covers application REST APIs only; #162);
+- writing and process endpoints (ADR-0032, #163), application-defined jobs and re-enqueueing dead
+  jobs (ADR-0026, #164), separate read and write row policies with a Builder screen (ADR-0029,
+  #165), webhook retention and rate limits (ADR-0028, #166).
 
-## Phase 4 — Developer Ecosystem
+## Phase 4 — Developer Ecosystem `0.5.0`
 
 CLI completeness · Git-based metadata workflow · CI deployment · application packaging · plugins
 (HTTP/webhook first, WASM later) · themes · multiple environments · test automation. Carried in
@@ -150,7 +150,38 @@ from Phase 3: editable grid (#51), charts and KPI regions (#52), tabs, cards and
 upload and storage (#54), and the Builder follow-ups #130 to #134.
 
 Acceptance: an application deploys from Git, CI validates metadata, QA and production support
-versioned deployment, rollback works.
+versioned deployment, rollback works. The sample repository of Session 22 covers all four in CI.
+
+Plan (milestone `0.5.0 — Phase 4: Developer Ecosystem`), one pull request per session:
+
+| Session | Issues | Scope |
+| --- | --- | --- |
+| 21 | #65, #66 | metadata schema migration chain and `rustapex app migrate`; deployment package (manifest, checksum, application data-model migrations, seed data) with `rustapex app package` and `rustapex app deploy` |
+| 22 | #67, #68 | environment registry, promotion DEV → QA → UAT → PROD with an approval gate for production, rollback; reusable Git workflow and a sample repository that deploys from Git |
+| 23 | #62, #63, #72 | release pipeline (GHCR images, CLI binaries, GitHub releases from the changelog); SBOM and signed artifacts; Helm chart installed on kind in CI |
+| 24 | #64, #71, #162 | metrics and tracing; performance benchmark suite; OpenAPI document for the platform API |
+| 25 | #51, #54 | editable grid; file upload and storage |
+| 26 | #52, #53, #70 | charts and KPI regions; tabs, cards and modal regions; theme definitions |
+| 27 | #69, #130, #131 | HTTP/webhook plugins; move components between regions and rename ids; inspector editors |
+| 28 | #132, #133, #134 | draft preview with data; undo for the page list and menu; CRUD generator composite keys and master-detail |
+
+Deployment comes first (Sessions 21 to 24) so the acceptance criteria are met early; components and
+the Builder follow.
+
+Decisions taken when planning (Dec 29, 2026):
+
+- Phase 4 is release 0.5.0;
+- a rollback restores metadata only; application data-model migrations are plain SQL, forward-only
+  (no down migrations) and written expand/contract so the previous version keeps working;
+- one RustAPEX server and platform database per environment; the same package is deployed to each;
+  a deployment to production stays pending until another user with the approval right approves it,
+  enforced by the server; GitHub Environments are an extra layer in the workflow template;
+- uploaded files live in a storage backend (local disk by default, S3-compatible optional); an
+  application table keeps a reference, downloads use signed URLs;
+- of the items carried forward from Phase 3, the platform OpenAPI document is #162 (Session 24);
+  writing and process endpoints (#163), application-defined jobs and re-enqueueing dead jobs
+  (#164), separate read and write row policies (#165) and webhook retention and rate limits (#166)
+  are in the backlog.
 
 ## Phase 5 — AI & Migration
 

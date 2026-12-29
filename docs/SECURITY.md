@@ -24,6 +24,7 @@ component definitions and dynamic execution are not designed safely. To report a
 | Client IP spoofing | `X-Forwarded-For` honoured only from `RUSTAPEX_TRUSTED_PROXIES`, right-most untrusted hop used | ✅ tested |
 | Arbitrary code execution | No scripts/HTML in metadata (schema `additionalProperties: false`, allowlists); no `eval` (lint-enforced) | ✅ tested |
 | Metadata tampering | Schema validation, canonical SHA-256 per version, DB-enforced immutability after publish | ✅ |
+| Tampered or rogue deployment | Deploying needs `apps:deploy` (ADMIN only, separate token scope); packages carry a SHA-256 per file and a digest over all of them, checked before anything runs; an applied script whose checksum changed stops the deployment; every deployment, failed ones too, is recorded and audited (`deploy`, `deploy_failed`) ([ADR-0033](adr/0033-deployment-packages.md)). Scripts run with the datasource user's rights: give that user only the application's schema | ✅ tested (E10-006); signing packages is E01-008 |
 | Secrets leakage | Datasources reference secret names only; tokens redacted in logs/`Debug`; `.env` never committed (CI check) | ✅ |
 | Data leakage | Object authorization, and row policies on every path to the data: reports, forms, lists, SQL sources (rewritten), workflow actions; closed by default ([ADR-0029](adr/0029-row-policies.md)) | ✅ tested (E07-006, E07-012); views and functions over a protected table need their own policy |
 | File upload attack | MIME/content validation, size limits | ☐ (request body limited to 2 MiB) |
@@ -52,6 +53,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | `roles:manage` | assign and remove application roles; set user attributes (row policies) | ✓ | | |
 | `webhooks:manage` | register, change, test and delete outgoing webhooks; read their deliveries | ✓ | | |
 | `audit:read` | browse and export the audit trail (Builder *Audit trail*, `GET /api/v1/audit[/export]`) | ✓ | | ✓ |
+| `apps:deploy` | deploy application packages: run their migrations and seed scripts against the application's datasources, then import and publish (`POST /api/v1/deployments`, `rustapex app deploy`) | ✓ | | |
 | `data:api` | call application REST APIs (`/api/v1/rest`), within the application's roles and row policies | every user, with or without a platform role | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
@@ -76,7 +78,7 @@ API and the Builder.
 ### Personal API tokens (CLI and CI, E07-010)
 
 - `Authorization: Bearer rpx_…` (64 hex characters after the prefix, 256 bits). Only SHA-256 is
-  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `roles:manage`, `webhooks:manage`, `audit:read`,
+  stored; the value is shown once. Scopes `apps:read`, `apps:write`, `apps:deploy`, `roles:manage`, `webhooks:manage`, `audit:read`,
   `data:api` (every user may hold it; application users get only this one); default
   expiry 90 days, maximum 365; revocable; `last_used_at` recorded.
 - Effective permissions = token scopes ∩ the owner's current platform-role permissions. Disabled

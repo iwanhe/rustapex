@@ -151,9 +151,42 @@ Development → QA → UAT → Production
 ```
 
 Metadata flows through Git: export (`rustapex app export`) → pull request → CI validation
-(`rustapex app validate`) → import + publish per environment (`rustapex app import --publish`) →
-rollback with `rustapex app rollback --revision n`. Packaged deployments and environment promotion
-are E10 (P1).
+(`rustapex app validate`, `rustapex app migrate --check`) → a deployment package per version →
+deploy per environment (`rustapex app deploy`) → rollback with `rustapex app rollback --revision n`.
+Each environment has its own RustAPEX server and platform database; the same package goes to
+each. Environment promotion with an approval gate for production is E10-007 (Session 22).
+
+### Deployment packages (E10-006, [ADR-0033](adr/0033-deployment-packages.md))
+
+A project directory holds the metadata and the application's data model:
+
+```text
+app.yaml
+migrations/0001_create_requests.sql      # data model, forward only, run once each
+migrations/0002_add_amount.sql
+seed/0001_departments.sql                # reference data, run once each, after the migrations
+```
+
+With several datasources, put each datasource's scripts in its own subdirectory
+(`migrations/<datasource>/…`). Script names are `<number>_<words>.sql`; never edit a script that
+has been deployed, add a new one with a higher number.
+
+```bash
+rustapex app package .                    # → dist/<slug>-<version>.rpx.json, prints the digest
+rustapex app deploy dist/my-app-1.2.0.rpx.json   # needs a token with apps:deploy (ADMIN)
+rustapex app deployments my-app           # history, failed deployments included
+```
+
+A deployment takes a per-application lock, runs each datasource's pending scripts in one
+transaction (recorded in that datasource's `rustapex_schema_history` table), then creates the
+application or saves the metadata as its draft, checks it against the catalogue and publishes
+it. Deploying the same package twice changes nothing. A changed script, a new script numbered
+below an applied one, or a failing script stops the deployment (`422 deployment_failed`) and rolls
+that datasource back; the failure is recorded. Rollback (`rustapex app rollback`) restores
+**metadata only**: write migrations expand/contract (add, backfill, switch, then drop in a later
+version) so the previous version keeps working on the newer data model. A package is a JSON file
+of at most 2 MiB; load large data sets outside packages. The datasource user runs the scripts, so
+give it rights on the application's schema only.
 
 ## Production notes
 

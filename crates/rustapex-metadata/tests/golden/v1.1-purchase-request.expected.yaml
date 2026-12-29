@@ -1,0 +1,239 @@
+schema_version: '1.4'
+application:
+  id: app_purchase_request
+  name: Purchase Request
+  slug: purchase-request
+  version: 1.9.0
+  home_page: request_list
+  settings:
+    theme: default
+    timezone: Asia/Jakarta
+    locale: id-ID
+  security:
+    authentication: true
+    roles:
+    - APP_USER
+    - APPROVER
+    - FINANCE
+  navigation:
+    type: side_menu
+    items:
+    - label: Requests
+      page: request_list
+    - label: New Request
+      page: request_form
+datasources:
+  primary:
+    type: postgres
+    connection_secret: RUSTAPEX_DB_PRIMARY
+pages:
+- id: request_list
+  page_number: 1
+  name: Purchase Requests
+  path: /requests
+  type: report
+  authorization:
+    roles:
+    - APP_USER
+    - APPROVER
+    - FINANCE
+  regions:
+  - id: request_report
+    type: interactive_report
+    title: Purchase Requests
+    source:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      columns:
+      - request_number
+      - request_date
+      - department
+      - description
+      - amount
+      - status
+      order_by:
+      - column: request_date
+        direction: desc
+      - column: request_number
+        direction: desc
+      page_size: 25
+    row_link:
+      page: request_form
+      label: Open
+    buttons:
+    - name: CREATE
+      label: New Request
+      action: navigate
+      target_page: request_form
+      style: primary
+      authorization:
+        roles:
+        - APP_USER
+    - name: BY_DEPARTMENT
+      label: By Department
+      action: navigate
+      target_page: requests_by_department
+      authorization:
+        roles:
+        - APP_USER
+- id: request_form
+  page_number: 10
+  name: Purchase Request
+  path: /requests/edit
+  type: form
+  layout:
+    type: two_column
+  authorization:
+    roles:
+    - APP_USER
+  regions:
+  - id: request_header
+    type: form
+    title: Request Header
+    source:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+    items:
+    - name: request_number
+      type: display_only
+      label: Request Number
+      source: request_number
+      read_only: true
+    - name: request_date
+      type: date
+      label: Request Date
+      source: request_date
+      required: true
+    - name: department
+      type: lov
+      label: Department
+      source: department
+      required: true
+      lov:
+        datasource: primary
+        table: departments
+        value_column: code
+        label_column: name
+    - name: description
+      type: text
+      label: Description
+      source: description
+      required: true
+    - name: amount
+      type: number
+      label: Amount (IDR)
+      source: amount
+      required: true
+      format_mask: 999G999G999G990
+    - name: status
+      type: display_only
+      label: Status
+      source: status
+      read_only: true
+    buttons:
+    - name: SAVE
+      label: Save
+      action: save
+      target_page: request_list
+      style: primary
+    - name: DELETE
+      label: Delete
+      action: delete
+      target_page: request_list
+      style: danger
+      authorization:
+        roles:
+        - APP_USER
+    - name: CANCEL
+      action: navigate
+      target_page: request_list
+  - id: finance_notice
+    type: alert
+    text: Requests over IDR 50.000.000 are reviewed by Finance before approval.
+    variant: warning
+  validations:
+  - id: amount_positive
+    type: greater_than
+    item: amount
+    value: 0
+    message: Amount must be greater than zero.
+  - id: description_length
+    type: max_length
+    item: description
+    value: 200
+    message: Description must be at most 200 characters.
+  actions:
+  - id: finance_threshold
+    event: change
+    target: amount
+    condition:
+      operator: greater_than
+      value: 50000000
+    execute:
+    - type: show
+      target: finance_notice
+- id: requests_by_department
+  page_number: 20
+  name: Requests by Department
+  path: /requests/by-department
+  type: report
+  authorization:
+    roles:
+    - APP_USER
+  regions:
+  - id: filters
+    type: region
+    title: Filters
+    items:
+    - name: department
+      type: select
+      label: Department
+      lov:
+        datasource: primary
+        query:
+          type: sql
+          dialect: postgres
+          statement: select name, code from departments order by name
+    - name: status
+      type: select
+      label: Status
+      lov:
+        static:
+        - value: DRAFT
+          label: Draft
+        - value: SUBMITTED
+          label: Submitted
+        - value: APPROVED
+          label: Approved
+        - value: REJECTED
+          label: Rejected
+    buttons:
+    - name: APPLY
+      label: Apply
+      action: submit
+      style: primary
+    - name: BACK
+      label: All Requests
+      action: navigate
+      target_page: request_list
+  - id: department_requests
+    type: report
+    title: Requests by Department
+    source:
+      datasource: primary
+      query:
+        type: sql
+        dialect: postgres
+        statement: |-
+          select request_number, request_date, description, amount, status
+            from purchase_requests
+           where (:P20_DEPARTMENT::text is null or department = :P20_DEPARTMENT)
+             and (:P20_STATUS::text is null or status = :P20_STATUS)
+      order_by:
+      - column: request_date
+        direction: desc
+      - column: request_number
+        direction: desc
+      page_size: 10

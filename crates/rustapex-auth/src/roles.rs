@@ -100,16 +100,21 @@ pub enum Permission {
     /// not: the application's roles and row policies decide what each call may reach.
     #[serde(rename = "data:api")]
     DataApi,
+    /// Deploy application packages: run their data-model migrations and seed scripts against
+    /// the application's datasources, then import and publish the metadata (E10-006, ADR-0033).
+    #[serde(rename = "apps:deploy")]
+    AppsDeploy,
 }
 
 impl Permission {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
         Self::WebhooksManage,
         Self::AuditRead,
         Self::DataApi,
+        Self::AppsDeploy,
     ];
 
     /// Permissions every user holds, whatever their platform roles.
@@ -124,6 +129,7 @@ impl Permission {
             Self::WebhooksManage => "webhooks:manage",
             Self::AuditRead => "audit:read",
             Self::DataApi => "data:api",
+            Self::AppsDeploy => "apps:deploy",
         }
     }
 }
