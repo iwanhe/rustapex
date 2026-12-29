@@ -56,6 +56,9 @@ services:
       RUSTAPEX_MAIL_FROM: ${RUSTAPEX_MAIL_FROM:-RustAPEX <no-reply@rustapex.localhost>}
       # Where people open the web app; used for the inbox link in emails.
       RUSTAPEX_PUBLIC_URL: ${RUSTAPEX_PUBLIC_URL:-http://localhost:3000}
+      # Webhooks (E11-003) reach public HTTPS hosts only; see docs/DEPLOYMENT.md.
+      RUSTAPEX_OUTBOUND_ALLOWED_HOSTS: ${RUSTAPEX_OUTBOUND_ALLOWED_HOSTS:-}
+      RUSTAPEX_OUTBOUND_PRIVATE_HOSTS: ${RUSTAPEX_OUTBOUND_PRIVATE_HOSTS:-}
     ports:
       - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
     depends_on:

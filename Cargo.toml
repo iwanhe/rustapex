@@ -15,11 +15,13 @@ authors = ["RustAPEX contributors"]
 rustapex-auth = { path = "crates/rustapex-auth", version = "0.3.0" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.3.0" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.3.0" }
+rustapex-outbound = { path = "crates/rustapex-outbound", version = "0.3.0" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.3.0" }
 rustapex-data = { path = "crates/rustapex-data", version = "0.3.0" }
 rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.3.0" }
 rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.3.0" }
 rustapex-mail = { path = "crates/rustapex-mail", version = "0.3.0" }
+rustapex-webhooks = { path = "crates/rustapex-webhooks", version = "0.3.0" }
 rustapex-server = { path = "crates/rustapex-server", version = "0.3.0" }
 rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.3.0" }
 
@@ -30,6 +32,8 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = "0.4"
+base64 = "0.22"
+hmac = "0.13"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 http-body-util = "0.1"
@@ -53,6 +57,7 @@ tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["trace", "request-id", "set-header", "limit", "util"] }
 tracing = "0.1"
+url = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 

@@ -1,0 +1,21 @@
+[package]
+name = "rustapex-outbound"
+description = "RustAPEX outbound HTTP with SSRF protection: address checks, pinned DNS, no redirects, timeouts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+thiserror.workspace = true
+url.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+
+[lints]
+workspace = true

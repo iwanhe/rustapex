@@ -3,6 +3,8 @@ use std::sync::Arc;
 use rustapex_auth::{ApiTokenStore, RoleStore, SessionConfig, SessionStore, UserStore};
 use rustapex_db_postgres::PostgresAdapter;
 use rustapex_jobs::JobQueue;
+use rustapex_outbound::{OutboundClient, OutboundPolicy};
+use rustapex_webhooks::WebhookStore;
 use rustapex_workflow::WorkflowEngine;
 use sqlx::PgPool;
 
@@ -31,6 +33,8 @@ struct Inner {
     rate_limiter: RateLimiter,
     workflows: WorkflowEngine,
     jobs: JobQueue,
+    webhooks: WebhookStore,
+    outbound: OutboundClient,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -41,9 +45,17 @@ pub struct AppStateBuilder {
     session_config: SessionConfig,
     security: SecurityConfig,
     metadata_cache_ttl: std::time::Duration,
+    outbound: OutboundPolicy,
 }
 
 impl AppStateBuilder {
+    /// Where outbound requests (webhooks) may go (E11-003; default: public HTTPS hosts).
+    #[must_use]
+    pub fn outbound(mut self, policy: OutboundPolicy) -> Self {
+        self.outbound = policy;
+        self
+    }
+
     /// How long a cached published definition is trusted without checking the database
     /// (E04-010; default 5 s, `Duration::ZERO` disables the cache).
     #[must_use]
@@ -79,6 +91,11 @@ impl AppStateBuilder {
             inner: Arc::new(Inner {
                 db: PostgresAdapter::new(self.pool.clone()),
                 jobs: JobQueue::new(self.pool.clone()),
+                webhooks: WebhookStore::new(self.pool.clone(), self.outbound.clone()),
+                outbound: OutboundClient::new(
+                    self.outbound,
+                    concat!("RustAPEX-Webhooks/", env!("CARGO_PKG_VERSION")),
+                ),
                 workflows: WorkflowEngine::new(
                     self.pool.clone(),
                     Arc::new(RegistrySubjects(Arc::clone(&datasources))),
@@ -106,6 +123,7 @@ impl AppState {
             session_config: SessionConfig::default(),
             security: SecurityConfig::default(),
             metadata_cache_ttl: metadata_cache::DEFAULT_TTL,
+            outbound: OutboundPolicy::default(),
         }
     }
 
@@ -148,6 +166,18 @@ impl AppState {
     #[must_use]
     pub fn workflows(&self) -> &WorkflowEngine {
         &self.inner.workflows
+    }
+
+    /// Webhook registrations and deliveries (E11-003).
+    #[must_use]
+    pub fn webhooks(&self) -> &WebhookStore {
+        &self.inner.webhooks
+    }
+
+    /// The guarded client for outbound requests (E11-003).
+    #[must_use]
+    pub fn outbound(&self) -> &OutboundClient {
+        &self.inner.outbound
     }
 
     pub(crate) fn pool(&self) -> &PgPool {

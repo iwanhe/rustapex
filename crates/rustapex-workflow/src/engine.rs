@@ -974,10 +974,11 @@ async fn insert_event(
     to_step: Option<&str>,
     on_behalf_of: Option<&str>,
 ) -> Result<(), WorkflowError> {
-    sqlx::query(
+    let event_id: i64 = sqlx::query_scalar(
         "insert into workflow_events
             (instance_id, task_id, action, actor, comment, from_step, to_step, on_behalf_of)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)",
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         returning id",
     )
     .bind(instance_id)
     .bind(task_id)
@@ -987,8 +988,48 @@ async fn insert_event(
     .bind(from_step)
     .bind(to_step)
     .bind(on_behalf_of)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
+    announce(tx, instance_id, event_id, action).await
+}
+
+/// Queues the webhook fan-out of a trail event (E11-003), in the event's transaction, when an
+/// enabled webhook of the application subscribes to it. Nothing is queued otherwise.
+async fn announce(
+    tx: &mut Transaction<'_, Postgres>,
+    instance_id: Uuid,
+    event_id: i64,
+    action: &str,
+) -> Result<(), WorkflowError> {
+    let Some(event_type) = rustapex_webhooks::event_type_for_action(action) else {
+        return Ok(());
+    };
+    let subscribed: bool = sqlx::query_scalar(
+        "select exists (
+            select 1 from webhooks w
+              join workflow_instances i on i.application_id = w.application_id
+             where i.id = $1 and w.enabled and $2 = any (w.events))",
+    )
+    .bind(instance_id)
+    .bind(event_type)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !subscribed {
+        return Ok(());
+    }
+    rustapex_jobs::enqueue_in(
+        tx,
+        rustapex_jobs::NewJob::new(
+            rustapex_webhooks::EVENT_JOB,
+            serde_json::json!({ "event_id": event_id }),
+        )
+        .dedupe(format!("{}:{event_id}", rustapex_webhooks::EVENT_JOB)),
+    )
+    .await
+    .map_err(|e| match e {
+        rustapex_jobs::JobError::Database(d) => WorkflowError::Database(d),
+        other => WorkflowError::Corrupt(format!("could not queue the webhook event: {other}")),
+    })?;
     Ok(())
 }
 

@@ -38,6 +38,9 @@ pub struct ServerConfig {
     pub mail: Option<rustapex_mail::MailConfig>,
     /// The web app's public address (`https://apps.example.com`), for links in emails.
     pub public_url: Option<String>,
+    /// Where outbound requests such as webhooks may go (E11-003): allowlist, private hosts,
+    /// timeout.
+    pub outbound: rustapex_outbound::OutboundPolicy,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

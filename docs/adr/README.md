@@ -32,5 +32,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0025](0025-workflow-sla-delegation.md) | Workflow due dates, escalation sweep and delegation windows | Accepted |
 | [0026](0026-background-jobs.md) | Background jobs on a PostgreSQL queue: leases, backoff, schedules, trail | Accepted |
 | [0027](0027-email-notifications.md) | Email notifications as background jobs, plain text only | Accepted |
+| [0028](0028-webhooks-and-outbound-http.md) | Signed webhooks over a guarded outbound HTTP client | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

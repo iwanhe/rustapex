@@ -7,6 +7,7 @@ mod lov;
 pub mod roles;
 pub mod runtime;
 pub mod tokens;
+pub mod webhooks;
 mod workflow;
 
 use crate::error::ApiError;

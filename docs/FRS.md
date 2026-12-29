@@ -180,6 +180,13 @@ readable at `GET /api/v1/jobs`. Workflow escalation runs as a scheduled job.
 Email notifications ✅ (E11-005, ADR-0027). New and escalated workflow tasks enqueue an approval-request
 job in the task's transaction. It sends plain text over SMTP to the task's users, its role's
 holders and their delegates, and records each recipient once (`notification_deliveries`).
+Webhooks and outbound HTTP ✅ (E11-003, ADR-0028). Administrators (`webhooks:manage`) register
+per application a URL and the workflow events it receives (submitted, approved, rejected,
+returned, cancelled, escalated). Each event is delivered through the job queue with a Standard
+Webhooks signature (HMAC-SHA256), retried with backoff, and recorded in `webhook_deliveries`;
+payloads carry workflow facts, never record data. Outbound requests accept https only, refuse
+loopback, private, link-local (169.254.169.254) and other non-public addresses as literals and
+after DNS, follow no redirects and time out; an optional host allowlist narrows them further.
 
 ## 11. Audit
 

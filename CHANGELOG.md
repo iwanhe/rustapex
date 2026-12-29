@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Webhooks and outbound HTTP with SSRF protection (E11-003, #59, ADR-0028):
+  - **New crate `rustapex-outbound`.** Every request to a user-chosen address goes through it:
+    https only, no credentials in URLs, optional host allowlist, non-public addresses refused
+    as literals (decimal, octal, hex and IPv4-mapped forms included) and after DNS, the
+    connection pinned to the checked address, no redirects, no proxies, connect and total
+    timeouts. `169.254.169.254` and private ranges are blocked by default.
+  - **New crate `rustapex-webhooks`.** Webhooks per application: URL, events, description,
+    enabled flag, secret (migration `20261229000003_webhooks`). Events:
+    `workflow.submitted`, `.approved`, `.rejected`, `.returned`, `.cancelled`, `.escalated`.
+  - **Delivery.** The engine enqueues `webhook.event` with the trail event, only when an
+    enabled webhook subscribes. It fans out to one `webhook_deliveries` row and one
+    `webhook.deliver` job per webhook, retried with backoff (8 attempts). Requests carry
+    Standard Webhooks headers with an HMAC-SHA256 signature; payloads hold workflow facts,
+    never record data.
+  - **Administration.** `GET/POST /api/v1/applications/{slug}/webhooks`, `GET/PATCH/DELETE
+    …/{id}`, `POST …/{id}/rotate-secret`, `POST …/{id}/ping`, `GET …/{id}/deliveries`, and
+    `rustapex webhook list|create|enable|disable|delete|rotate-secret|ping|deliveries`. They need
+    the new permission `webhooks:manage` (ADMIN). The secret is shown once; changes are audited
+    without it.
+  - **Configuration.** `RUSTAPEX_OUTBOUND_ALLOWED_HOSTS`, `RUSTAPEX_OUTBOUND_PRIVATE_HOSTS`
+    (development and tests), `RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS`.
+
 - Email notifications (E11-005, #61, ADR-0027):
   - **New crate `rustapex-mail`.** Plain-text email over SMTP (`lettre`, rustls).
   - **Approval requests.** When a workflow task is created or escalated, the engine enqueues

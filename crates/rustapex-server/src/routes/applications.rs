@@ -62,6 +62,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(describe_table),
         )
         .merge(super::roles::router())
+        .merge(super::webhooks::router())
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
