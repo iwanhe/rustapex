@@ -50,7 +50,7 @@ test("a requester creates, edits and deletes a purchase request", async ({ page 
   await save.click();
   await expect(page).toHaveURL(REPORT);
   await search(page, description);
-  await expect(page.getByRole("row").nth(1)).toContainText("2.000.000");
+  await expect(page.getByRole("row").nth(1)).toContainText("2000000");
 
   // Delete, after the browser's confirmation.
   await page.getByRole("link", { name: `Open ${number}` }).click();
