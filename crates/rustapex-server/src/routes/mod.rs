@@ -3,6 +3,7 @@ pub mod attributes;
 pub mod audit;
 pub mod auth;
 pub mod deployments;
+pub mod files;
 pub mod form;
 pub mod grid;
 pub mod health;

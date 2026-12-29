@@ -154,9 +154,19 @@ async fn page_state(
             );
         }
     }
+    let files = super::files::links(
+        &state,
+        &slug,
+        record.application_id,
+        page,
+        |i| items.visible(&i.name),
+        &values,
+    )
+    .await?;
     Ok(Body(json!({
         "key": record_key,
         "items": display(page, &items, &values, locale),
+        "files": files,
         "validation_rules": rules,
         "lovs": lov_options,
         "lov_parents": lov_parents,
@@ -281,6 +291,20 @@ async fn submit(
     }
 
     // save / submit
+    // A file item takes only a file uploaded for it (by this user) or the value it has.
+    for (item, raw) in submitted.iter().filter(|(i, _)| i.kind == ItemType::File) {
+        let value = normalize(item, raw.clone(), locale).unwrap_or(Json::Null);
+        super::files::check_submitted(
+            &state,
+            record.application_id,
+            page,
+            item,
+            identity.user_id,
+            &value,
+            stored.values.get(&item.name),
+        )
+        .await?;
+    }
     let mut values = stored.values.clone();
     for item in page.all_items() {
         values
@@ -410,11 +434,21 @@ async fn submit(
         },
     )
     .await?;
+    let files = super::files::links(
+        &state,
+        &slug,
+        record.application_id,
+        page,
+        |i| items.visible(&i.name),
+        &values,
+    )
+    .await?;
     Ok(Body(json!({
         "status": "ok",
         "operation": operation,
         "key": record_key,
         "items": display(page, &items, &values, locale),
+        "files": files,
         "redirect": redirect,
     })))
 }

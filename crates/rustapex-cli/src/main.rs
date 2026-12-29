@@ -175,6 +175,57 @@ struct ServerArgs {
     metrics_bind: String,
     #[arg(long, env = "RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS", default_value_t = 10)]
     outbound_timeout_seconds: u64,
+    #[command(flatten)]
+    files: FileArgs,
+}
+
+/// File storage of file items (E06-015, ADR-0037).
+#[derive(Debug, clap::Args)]
+struct FileArgs {
+    /// Where uploaded files are stored: `local` (a directory) or `s3` (an S3-compatible bucket
+    /// such as AWS S3 or MinIO).
+    #[arg(long, env = "RUSTAPEX_STORAGE", value_enum, default_value_t = StorageArg::Local)]
+    storage: StorageArg,
+    /// The directory of `local` storage (shared by every replica, e.g. a volume).
+    #[arg(long, env = "RUSTAPEX_STORAGE_PATH", default_value = "data/files")]
+    storage_path: std::path::PathBuf,
+    /// The S3 endpoint, e.g. `https://s3.eu-central-1.amazonaws.com` or `http://minio:9000`.
+    #[arg(long, env = "RUSTAPEX_S3_ENDPOINT")]
+    s3_endpoint: Option<String>,
+    #[arg(long, env = "RUSTAPEX_S3_BUCKET")]
+    s3_bucket: Option<String>,
+    #[arg(long, env = "RUSTAPEX_S3_REGION", default_value = "us-east-1")]
+    s3_region: String,
+    #[arg(long, env = "RUSTAPEX_S3_ACCESS_KEY_ID", hide_env_values = true)]
+    s3_access_key_id: Option<String>,
+    #[arg(long, env = "RUSTAPEX_S3_SECRET_ACCESS_KEY", hide_env_values = true)]
+    s3_secret_access_key: Option<String>,
+    /// `true`: `endpoint/bucket/key` (MinIO); `false`: `bucket.endpoint/key` (AWS).
+    #[arg(long, env = "RUSTAPEX_S3_PATH_STYLE", default_value_t = true, action = clap::ArgAction::Set)]
+    s3_path_style: bool,
+    /// Objects are stored under this prefix in the bucket.
+    #[arg(long, env = "RUSTAPEX_S3_PREFIX", default_value = "")]
+    s3_prefix: String,
+    /// Largest upload in bytes; a file item's `max_size_mb` can only lower it.
+    #[arg(long, env = "RUSTAPEX_UPLOAD_MAX_BYTES", default_value_t = 10 * 1024 * 1024)]
+    upload_max_bytes: usize,
+    /// ClamAV daemon (`host:port`) that scans every upload; unset: no scanning. When set and
+    /// unreachable, uploads are refused.
+    #[arg(long, env = "RUSTAPEX_CLAMAV_ADDR")]
+    clamav_addr: Option<String>,
+    /// Secret (32 bytes or more) that signs download links; every replica needs the same one.
+    /// Unset: a random secret, so links work on this replica only.
+    #[arg(long, env = "RUSTAPEX_FILE_LINK_SECRET", hide_env_values = true)]
+    file_link_secret: Option<String>,
+    /// Seconds a download link stays valid.
+    #[arg(long, env = "RUSTAPEX_FILE_LINK_TTL_SECONDS", default_value_t = 300)]
+    file_link_ttl_seconds: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum StorageArg {
+    Local,
+    S3,
 }
 
 #[derive(Debug, Subcommand)]
@@ -669,6 +720,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 .map_err(anyhow::Error::msg)
                 .context("RUSTAPEX_ENVIRONMENT")?,
                 metrics_bind: metrics_bind(&args.metrics_bind)?,
+                files: Some(file_store(&args.files)?),
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -1539,6 +1591,61 @@ fn role_path(slug: &str, role: &str, username: &str) -> String {
 }
 
 /// `RUSTAPEX_METRICS_BIND`: empty serves no metrics, anything else must be `host:port`.
+/// The file store from `RUSTAPEX_STORAGE` and friends (E06-015).
+fn file_store(args: &FileArgs) -> anyhow::Result<rustapex_server::files::FileStore> {
+    use std::sync::Arc;
+
+    use rustapex_storage::{
+        ClamdScanner, LinkSigner, LocalStorage, NoScanner, S3Config, S3Storage,
+    };
+    let storage: Arc<dyn rustapex_storage::Storage> = match args.storage {
+        StorageArg::Local => Arc::new(LocalStorage::new(&args.storage_path)),
+        StorageArg::S3 => {
+            let need = |v: &Option<String>, name: &str| {
+                v.clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("RUSTAPEX_STORAGE=s3 needs {name}"))
+            };
+            Arc::new(S3Storage::new(S3Config {
+                endpoint: need(&args.s3_endpoint, "RUSTAPEX_S3_ENDPOINT")?,
+                bucket: need(&args.s3_bucket, "RUSTAPEX_S3_BUCKET")?,
+                region: args.s3_region.clone(),
+                access_key_id: need(&args.s3_access_key_id, "RUSTAPEX_S3_ACCESS_KEY_ID")?,
+                secret_access_key: need(
+                    &args.s3_secret_access_key,
+                    "RUSTAPEX_S3_SECRET_ACCESS_KEY",
+                )?,
+                path_style: args.s3_path_style,
+                prefix: args.s3_prefix.clone(),
+            })?)
+        }
+    };
+    let scanner: Arc<dyn rustapex_storage::Scanner> =
+        match args.clamav_addr.as_deref().map(str::trim) {
+            Some(addr) if !addr.is_empty() => Arc::new(ClamdScanner::new(addr)),
+            _ => Arc::new(NoScanner),
+        };
+    let ttl = std::time::Duration::from_secs(args.file_link_ttl_seconds.clamp(30, 24 * 3600));
+    let signer = match args.file_link_secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(secret) => LinkSigner::new(secret.as_bytes(), ttl)?,
+        None => {
+            tracing::warn!(
+                "RUSTAPEX_FILE_LINK_SECRET is not set: download links work on this replica only"
+            );
+            LinkSigner::random(ttl)
+        }
+    };
+    if args.upload_max_bytes == 0 {
+        anyhow::bail!("RUSTAPEX_UPLOAD_MAX_BYTES must be more than 0");
+    }
+    Ok(rustapex_server::files::FileStore::new(
+        storage,
+        scanner,
+        signer,
+        args.upload_max_bytes,
+    ))
+}
+
 fn metrics_bind(value: &str) -> anyhow::Result<Option<SocketAddr>> {
     let value = value.trim();
     if value.is_empty() {

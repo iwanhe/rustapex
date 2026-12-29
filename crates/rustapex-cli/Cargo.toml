@@ -21,6 +21,7 @@ rustapex-core.workspace = true
 rustapex-db-postgres.workspace = true
 rustapex-metadata.workspace = true
 rustapex-server.workspace = true
+rustapex-storage.workspace = true
 rustapex-mail.workspace = true
 rustapex-outbound.workspace = true
 serde_json.workspace = true

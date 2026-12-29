@@ -18,6 +18,7 @@ mod datasources;
 mod deploy;
 pub mod environment;
 mod error;
+pub mod files;
 pub mod jobs;
 mod metadata_cache;
 mod notifications;
@@ -98,6 +99,9 @@ pub fn openapi_document(state: &AppState) -> serde_json::Value {
 pub fn router(state: AppState) -> Router {
     let (api, doc) = api(&state).split_for_parts();
     let doc = openapi::finish(doc);
+    // Uploads (E06-015) may be larger than other requests; every other body keeps axum's
+    // 2 MiB extractor limit.
+    let body_limit = MAX_BODY_BYTES.max(state.files().max_bytes().saturating_add(64 * 1024));
     let document: std::sync::Arc<str> = serde_json::to_string_pretty(&doc)
         .unwrap_or_default()
         .into();
@@ -125,7 +129,7 @@ pub fn router(state: AppState) -> Router {
             telemetry::metrics::track,
         ))
         .with_state(state)
-        .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
+        .layer(RequestBodyLimitLayer::new(body_limit))
         .layer(security_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(security_header(header::X_FRAME_OPTIONS, "DENY"))
         .layer(security_header(header::REFERRER_POLICY, "no-referrer"))
@@ -188,7 +192,22 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
         .metadata_cache_ttl(config.metadata_cache_ttl)
         .outbound(config.outbound.clone())
         .environment(config.environment.clone())
+        .files(match &config.files {
+            Some(files) => files.clone(),
+            None => {
+                tracing::warn!(
+                    "file storage is not configured: uploads go to a temporary directory (set RUSTAPEX_STORAGE)"
+                );
+                files::FileStore::temporary()
+            }
+        })
         .build();
+    tracing::info!(
+        storage = state.files().storage().kind(),
+        scanner = state.files().scanner().name(),
+        max_bytes = state.files().max_bytes(),
+        "file storage"
+    );
     tracing::info!(
         environment = %config.environment.name,
         deploy_approval = config.environment.deploy_approval,

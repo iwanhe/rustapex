@@ -23,6 +23,7 @@ rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.4.0" }
 rustapex-mail = { path = "crates/rustapex-mail", version = "0.4.0" }
 rustapex-webhooks = { path = "crates/rustapex-webhooks", version = "0.4.0" }
 rustapex-server = { path = "crates/rustapex-server", version = "0.4.0" }
+rustapex-storage = { path = "crates/rustapex-storage", version = "0.4.0" }
 rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.4.0" }
 
 # External crates

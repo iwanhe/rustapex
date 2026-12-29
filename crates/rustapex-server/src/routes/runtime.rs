@@ -64,6 +64,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(super::report_settings::router())
         .merge(super::form::router())
         .merge(super::grid::router())
+        .merge(super::files::router())
         .merge(super::lov::router())
         .merge(super::workflow::router())
 }
