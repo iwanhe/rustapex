@@ -17,8 +17,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::Permission;
 use rustapex_webhooks::{EVENT_TYPES, NewWebhook, WebhookError, WebhookPatch};
 use serde::Deserialize;
@@ -30,17 +29,16 @@ use crate::error::{ApiError, ApiResult};
 use crate::security::RequestContext;
 use crate::state::AppState;
 use crate::store;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/{slug}/webhooks", get(list).post(create))
-        .route(
-            "/{slug}/webhooks/{id}",
-            get(detail).patch(update).delete(remove),
-        )
-        .route("/{slug}/webhooks/{id}/rotate-secret", post(rotate))
-        .route("/{slug}/webhooks/{id}/ping", post(ping))
-        .route("/{slug}/webhooks/{id}/deliveries", get(deliveries))
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(detail, update, remove))
+        .routes(routes!(rotate))
+        .routes(routes!(ping))
+        .routes(routes!(deliveries))
 }
 
 fn webhook_error(e: WebhookError) -> ApiError {
@@ -63,6 +61,16 @@ fn webhook_id(id: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| ApiError::NotFound("webhook not found".to_owned()))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/webhooks",
+    tag = "webhooks",
+    operation_id = "webhooks_list",
+    summary = "Webhooks of an application",
+    description = "Needs `apps:read`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Webhooks", body = Object)),
+    security(("api_token" = ["apps:read", "webhooks:manage"]), ("session" = [])),
+)]
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
@@ -75,6 +83,17 @@ async fn list(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/webhooks",
+    tag = "webhooks",
+    operation_id = "webhooks_create",
+    summary = "Register a webhook; the signing secret is returned once",
+    description = "Needs `apps:write`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 201, description = "Created", body = Object)),
+    security(("api_token" = ["apps:write", "webhooks:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn create(
     State(state): State<AppState>,
     caller: Caller,
@@ -94,6 +113,16 @@ async fn create(
     ))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/webhooks/{id}",
+    tag = "webhooks",
+    operation_id = "webhooks_detail",
+    summary = "One webhook",
+    description = "Needs `apps:read`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Webhook", body = Object)),
+    security(("api_token" = ["apps:read", "webhooks:manage"]), ("session" = [])),
+)]
 async fn detail(
     State(state): State<AppState>,
     caller: Caller,
@@ -108,6 +137,17 @@ async fn detail(
     Ok(Json(json!({ "webhook": hook })))
 }
 
+#[utoipa::path(
+    patch,
+    path = "/{slug}/webhooks/{id}",
+    tag = "webhooks",
+    operation_id = "webhooks_update",
+    summary = "Change a webhook",
+    description = "Needs `apps:write`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Updated", body = Object)),
+    security(("api_token" = ["apps:write", "webhooks:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn update(
     State(state): State<AppState>,
     caller: Caller,
@@ -124,6 +164,16 @@ async fn update(
     Ok(Json(json!({ "webhook": hook })))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/{slug}/webhooks/{id}",
+    tag = "webhooks",
+    operation_id = "webhooks_remove",
+    summary = "Delete a webhook",
+    description = "Needs `apps:write`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 204, description = "Deleted")),
+    security(("api_token" = ["apps:write", "webhooks:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn remove(
     State(state): State<AppState>,
     caller: Caller,
@@ -139,6 +189,16 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/webhooks/{id}/rotate-secret",
+    tag = "webhooks",
+    operation_id = "webhooks_rotate",
+    summary = "Rotate the signing secret; the new one is returned once",
+    description = "Needs `apps:write`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "New secret", body = Object)),
+    security(("api_token" = ["apps:write", "webhooks:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn rotate(
     State(state): State<AppState>,
     caller: Caller,
@@ -154,6 +214,16 @@ async fn rotate(
     Ok(Json(json!({ "secret": secret })))
 }
 
+#[utoipa::path(
+    post,
+    path = "/{slug}/webhooks/{id}/ping",
+    tag = "webhooks",
+    operation_id = "webhooks_ping",
+    summary = "Queue a test delivery",
+    description = "Needs `apps:write`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 202, description = "Queued", body = Object)),
+    security(("api_token" = ["apps:write", "webhooks:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn ping(
     State(state): State<AppState>,
     caller: Caller,
@@ -174,6 +244,16 @@ struct DeliveriesQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/webhooks/{id}/deliveries",
+    tag = "webhooks",
+    operation_id = "webhooks_deliveries",
+    summary = "Recent deliveries and their results",
+    description = "Needs `apps:read`, `webhooks:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Deliveries", body = Object)),
+    security(("api_token" = ["apps:read", "webhooks:manage"]), ("session" = [])),
+)]
 async fn deliveries(
     State(state): State<AppState>,
     caller: Caller,

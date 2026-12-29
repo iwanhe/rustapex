@@ -33,8 +33,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
-use axum::{Extension, Json as Body, Router};
+use axum::{Extension, Json as Body};
 use rustapex_data::validate::{RuleSet, invalid_value_message, item_label, not_in_list_message};
 use rustapex_data::{DataError, FormAccess, Record};
 use rustapex_db::DatabaseAdapter;
@@ -55,11 +54,13 @@ use crate::metadata_cache::PublishedApp;
 use crate::page_state::{self, PageState, StateKey};
 use crate::security::RequestContext;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub(super) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/apps/{slug}/page/state", get(page_state))
-        .route("/apps/{slug}/page/submit", post(submit))
+pub(super) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(page_state))
+        .routes(routes!(submit))
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +69,16 @@ struct StateQuery {
     key: Option<String>,
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/page/state",
+    tag = "runtime",
+    operation_id = "runtime_page_state",
+    summary = "Item values of a page (and the record for a key)",
+    params(("path" = Option<String>, Query, description = "Page path"), ("key" = Option<String>, Query, description = "Primary key of the record")),
+    responses((status = 200, description = "Page state", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn page_state(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -162,6 +173,16 @@ struct SubmitRequest {
     items: Map<String, Json>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/page/submit",
+    tag = "runtime",
+    operation_id = "runtime_submit",
+    summary = "Submit a page: validations, processes, branch",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Submitted", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn submit(
     State(state): State<AppState>,
     Path(slug): Path<String>,

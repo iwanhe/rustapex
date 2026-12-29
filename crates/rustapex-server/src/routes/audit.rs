@@ -15,8 +15,7 @@
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use axum::{Extension, Json, Router, middleware};
+use axum::{Extension, Json, middleware};
 use rustapex_auth::Permission;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -31,16 +30,18 @@ use crate::security::RequestContext;
 use crate::security::audit::{SecurityEvent, record};
 use crate::state::AppState;
 use crate::store;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 /// Most rows one page returns.
 const MAX_PAGE: i64 = 200;
 /// Most rows one export returns; narrow the filters for more.
 pub const MAX_EXPORT_ROWS: i64 = 10_000;
 
-pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
-        .route("/", get(list))
-        .route("/export", get(export))
+pub fn router(state: AppState) -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(export))
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
@@ -206,6 +207,17 @@ async fn query(state: &AppState, r: &Resolved, limit: i64) -> ApiResult<Vec<Audi
         .map_err(Into::into)
 }
 
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "audit",
+    operation_id = "audit_list",
+    summary = "Audit log entries",
+    description = "Needs `apps:read`, `audit:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("application" = Option<String>, Query, description = "Application slug"), ("actor" = Option<String>, Query, description = "Username"), ("action" = Option<String>, Query, description = "Action"), ("object_type" = Option<String>, Query, description = "Object type"), ("from" = Option<String>, Query, description = "From (date or RFC 3339)"), ("to" = Option<String>, Query, description = "Until (date or RFC 3339)"), ("before" = Option<String>, Query, description = "Entries before this cursor"), ("limit" = Option<String>, Query, description = "Most rows to return")),
+    responses((status = 200, description = "Entries", body = Object)),
+    security(("api_token" = ["apps:read", "audit:read"]), ("session" = [])),
+)]
 async fn list(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -290,6 +302,17 @@ fn csv(entries: &[AuditEntry]) -> String {
     out
 }
 
+#[utoipa::path(
+    get,
+    path = "/export",
+    tag = "audit",
+    operation_id = "audit_export",
+    summary = "Export audit entries as CSV",
+    description = "Needs `apps:read`, `audit:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    params(("application" = Option<String>, Query, description = "Application slug"), ("actor" = Option<String>, Query, description = "Username"), ("action" = Option<String>, Query, description = "Action"), ("object_type" = Option<String>, Query, description = "Object type"), ("from" = Option<String>, Query, description = "From (date or RFC 3339)"), ("to" = Option<String>, Query, description = "Until (date or RFC 3339)")),
+    responses((status = 200, description = "CSV", content_type = "text/csv", body = String)),
+    security(("api_token" = ["apps:read", "audit:read"]), ("session" = [])),
+)]
 async fn export(
     State(state): State<AppState>,
     Caller(caller): Caller,

@@ -16,8 +16,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{delete, get};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::{AuthError, NewApiToken, Permission};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,13 +27,15 @@ use crate::error::{ApiError, ApiResult};
 use crate::routes::auth::auth_error;
 use crate::security::RequestContext;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 const DEFAULT_LIFETIME_DAYS: u64 = 90;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/tokens", get(list).post(create))
-        .route("/tokens/{id}", delete(revoke))
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list, create))
+        .routes(routes!(revoke))
 }
 
 async fn caller(state: &AppState, headers: &HeaderMap) -> ApiResult<Principal> {
@@ -43,6 +44,15 @@ async fn caller(state: &AppState, headers: &HeaderMap) -> ApiResult<Principal> {
         .ok_or_else(|| ApiError::AuthenticationRequired("sign in first".to_owned()))
 }
 
+#[utoipa::path(
+    get,
+    path = "/tokens",
+    tag = "tokens",
+    operation_id = "tokens_list",
+    summary = "The caller's personal API tokens (never their secrets)",
+    responses((status = 200, description = "Tokens", body = Object)),
+    security(("api_token" = []), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let me = caller(&state, &headers).await?;
     let tokens = state.tokens().list(me.user.id).await.map_err(auth_error)?;
@@ -59,6 +69,16 @@ struct CreateRequest {
     expires_in_days: Option<u64>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/tokens",
+    tag = "tokens",
+    operation_id = "tokens_create",
+    summary = "Create a personal API token; the secret is returned once",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 201, description = "Token created, with its secret", body = Object)),
+    security(("api_token" = []), ("session" = [], "csrf" = [])),
+)]
 async fn create(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,
@@ -112,6 +132,15 @@ async fn create(
     ))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/tokens/{id}",
+    tag = "tokens",
+    operation_id = "tokens_revoke",
+    summary = "Revoke one of the caller's tokens",
+    responses((status = 204, description = "Revoked")),
+    security(("api_token" = []), ("session" = [], "csrf" = [])),
+)]
 async fn revoke(
     State(state): State<AppState>,
     Extension(ctx): Extension<RequestContext>,

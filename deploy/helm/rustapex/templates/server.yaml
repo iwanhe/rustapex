@@ -20,6 +20,12 @@ spec:
       labels:
         {{- include "rustapex.labels" . | nindent 8 }}
         app.kubernetes.io/component: server
+      {{- if and .Values.server.metrics.enabled .Values.server.metrics.annotations }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.server.metrics.port | quote }}
+        prometheus.io/path: /metrics
+      {{- end }}
     spec:
       serviceAccountName: {{ include "rustapex.serviceAccount" . }}
       automountServiceAccountToken: false
@@ -38,6 +44,10 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.server.port }}
+            {{- if .Values.server.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.server.metrics.port }}
+            {{- end }}
           env:
             - name: RUSTAPEX_BIND
               value: {{ printf "0.0.0.0:%v" .Values.server.port | quote }}
@@ -49,6 +59,10 @@ spec:
               value: {{ .Values.deployApproval | quote }}
             - name: RUSTAPEX_TRUSTED_PROXIES
               value: {{ .Values.server.trustedProxies | quote }}
+            {{- if .Values.server.metrics.enabled }}
+            - name: RUSTAPEX_METRICS_BIND
+              value: {{ printf "0.0.0.0:%v" .Values.server.metrics.port | quote }}
+            {{- end }}
             {{- if .Values.bootstrap.username }}
             - name: RUSTAPEX_BOOTSTRAP_ADMIN_USERNAME
               value: {{ .Values.bootstrap.username | quote }}
@@ -123,3 +137,8 @@ spec:
     - name: http
       port: {{ .Values.server.port }}
       targetPort: http
+    {{- if .Values.server.metrics.enabled }}
+    - name: metrics
+      port: {{ .Values.server.metrics.port }}
+      targetPort: metrics
+    {{- end }}

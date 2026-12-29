@@ -27,10 +27,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use axum::Json as Body;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::routing::get;
-use axum::{Json as Body, Router};
 use rustapex_data::{
     DEFAULT_LOV_ROWS, DataError, LovAccess, LovEntry, LovPage, LovScope, MAX_LOV_ROWS,
     MAX_LOV_SEARCH,
@@ -45,11 +44,23 @@ use super::runtime::{Viewer, load, open_page};
 use crate::error::{ApiError, ApiResult};
 use crate::queries::{PlannedQuery, plan};
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub(super) fn router() -> Router<AppState> {
-    Router::new().route("/apps/{slug}/page/lov", get(lov))
+pub(super) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(lov))
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/page/lov",
+    tag = "runtime",
+    operation_id = "runtime_lov",
+    summary = "Values of a list of values item",
+    params(("path" = Option<String>, Query, description = "Page path"), ("item" = Option<String>, Query, description = "Item name"), ("search" = Option<String>, Query, description = "Search text"), ("limit" = Option<String>, Query, description = "Most values to return")),
+    responses((status = 200, description = "Values", body = Object)),
+    security((), ("session" = [])),
+)]
 async fn lov(
     State(state): State<AppState>,
     Path(slug): Path<String>,

@@ -13,8 +13,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::{AuthError, Permission};
 use serde_json::{Value, json};
 
@@ -23,14 +22,25 @@ use crate::error::{ApiError, ApiResult};
 use crate::security::RequestContext;
 use crate::state::AppState;
 use crate::store;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new().route("/{slug}/roles", get(list)).route(
-        "/{slug}/roles/{role}/users/{username}",
-        put(assign).delete(unassign),
-    )
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(assign, unassign))
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/roles",
+    tag = "roles",
+    operation_id = "roles_list",
+    summary = "Application roles and their holders",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Roles", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
     let app_id = store::application_id(state.pool(), ws, &slug).await?;
@@ -42,6 +52,16 @@ async fn list(State(state): State<AppState>, Path(slug): Path<String>) -> ApiRes
     Ok(Json(json!({ "slug": slug, "roles": roles })))
 }
 
+#[utoipa::path(
+    put,
+    path = "/{slug}/roles/{role}/users/{username}",
+    tag = "roles",
+    operation_id = "roles_assign",
+    summary = "Give a user an application role",
+    description = "Needs `apps:write`, `roles:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Already assigned", body = Object), (status = 201, description = "Assigned", body = Object)),
+    security(("api_token" = ["apps:write", "roles:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn assign(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -69,6 +89,16 @@ async fn assign(
     ))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/{slug}/roles/{role}/users/{username}",
+    tag = "roles",
+    operation_id = "roles_unassign",
+    summary = "Take an application role from a user",
+    description = "Needs `apps:write`, `roles:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 204, description = "Removed")),
+    security(("api_token" = ["apps:write", "roles:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn unassign(
     State(state): State<AppState>,
     Caller(caller): Caller,

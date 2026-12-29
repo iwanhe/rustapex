@@ -1,0 +1,19 @@
+{{- if and .Values.server.metrics.enabled .Values.server.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "rustapex.fullname" . }}
+  labels:
+    {{- include "rustapex.labels" . | nindent 4 }}
+    {{- with .Values.server.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "rustapex.selector" (dict "root" . "component" "server") | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.server.metrics.serviceMonitor.interval }}
+{{- end }}

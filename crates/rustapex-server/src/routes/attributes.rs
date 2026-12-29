@@ -15,8 +15,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::{AuthError, Permission};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,12 +26,13 @@ use crate::error::{ApiError, ApiResult};
 use crate::security::RequestContext;
 use crate::state::AppState;
 use crate::store;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new().route("/{slug}/attributes", get(list)).route(
-        "/{slug}/attributes/{name}/users/{username}",
-        put(set).delete(remove),
-    )
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(set, remove))
 }
 
 fn attribute_error(e: AuthError) -> ApiError {
@@ -59,6 +59,16 @@ async fn declared(state: &AppState, slug: &str) -> ApiResult<Vec<String>> {
         .unwrap_or_default())
 }
 
+#[utoipa::path(
+    get,
+    path = "/{slug}/attributes",
+    tag = "attributes",
+    operation_id = "attributes_list",
+    summary = "User attributes for row policies",
+    description = "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 200, description = "Attributes", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
 async fn list(State(state): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
     let ws = store::default_workspace(state.pool()).await?;
     let app_id = store::application_id(state.pool(), ws, &slug).await?;
@@ -80,6 +90,17 @@ struct Values {
     values: Vec<String>,
 }
 
+#[utoipa::path(
+    put,
+    path = "/{slug}/attributes/{name}/users/{username}",
+    tag = "attributes",
+    operation_id = "attributes_set",
+    summary = "Set a user's attribute value",
+    description = "Needs `apps:write`, `roles:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Set", body = Object)),
+    security(("api_token" = ["apps:write", "roles:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn set(
     State(state): State<AppState>,
     Caller(caller): Caller,
@@ -115,6 +136,16 @@ async fn set(
     })))
 }
 
+#[utoipa::path(
+    delete,
+    path = "/{slug}/attributes/{name}/users/{username}",
+    tag = "attributes",
+    operation_id = "attributes_remove",
+    summary = "Remove a user's attribute value",
+    description = "Needs `apps:write`, `roles:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+    responses((status = 204, description = "Removed")),
+    security(("api_token" = ["apps:write", "roles:manage"]), ("session" = [], "csrf" = [])),
+)]
 async fn remove(
     State(state): State<AppState>,
     Caller(caller): Caller,

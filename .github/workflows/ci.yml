@@ -42,6 +42,10 @@ jobs:
         run: cargo test --workspace --locked
       - name: Validate example metadata
         run: cargo run --locked -q -p rustapex-cli -- app validate examples/*/app.yaml
+      - name: Validate the benchmark applications (E01-010)
+        run: |
+          python3 tests/perf/seed.py --write "$RUNNER_TEMP/bench" --apps 2 --pages 100
+          cargo run --locked -q -p rustapex-cli -- app validate "$RUNNER_TEMP"/bench/*.json
       - name: Release build
         run: cargo build --workspace --release --locked
 
@@ -346,6 +350,27 @@ jobs:
         run: |
           kind load docker-image "$SERVER_IMAGE" "$WEB_IMAGE" --name rustapex
           tests/helm/install.sh
+      - name: Performance smoke test (E01-010)
+        run: |
+          set -euo pipefail
+          set -a; source .env; set +a
+          # Small datasets, one concurrency level: the NFR-001 thresholds must hold.
+          APPS=10 PAGES=20 ROWS=100000 DURATION=20s VUS_LEVELS=50 RESULTS=perf-results \
+            tests/perf/docker-bench.sh
+          cat perf-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          # The thresholds are enforced: an impossible target fails the run.
+          if APPS=2 PAGES=2 ROWS=100 DURATION=3s VUS_LEVELS=2 TARGET_MS=0.001 RESULTS=perf-negative \
+            tests/perf/docker-bench.sh > perf-negative.log 2>&1; then
+            echo "::error::k6 passed a 0.001 ms target"; cat perf-negative.log; exit 1
+          fi
+      - name: Performance results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-smoke
+          path: perf-results/
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Playwright report and traces
         if: failure()
         uses: actions/upload-artifact@v7

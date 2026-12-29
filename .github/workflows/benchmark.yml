@@ -1,0 +1,78 @@
+# Performance benchmark (E01-010, NFR-001; method in docs/BENCHMARKS.md).
+#
+# The full run: 100 applications × 100 pages, report datasets of 100, 10k and 1M rows, 50 and
+# 100 concurrent users. It runs on demand, and for every version tag a maintainer pushes; for a
+# tag it attaches the results to that version's GitHub release once the Release workflow has
+# created it. CI runs a short smoke version on every pull request (compose job).
+name: Benchmark
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Duration of each concurrency level
+        default: 60s
+      vus_levels:
+        description: Concurrent users, space-separated
+        default: "50 100"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Benchmark (100 × 100 pages, 1M rows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Generate secrets
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "RUSTAPEX_BOOTSTRAP_API_TOKEN=rpx_$(openssl rand -hex 32)"
+          } > .env
+      - name: Build the server image and start PostgreSQL
+        run: |
+          docker compose -f deploy/compose/compose.yaml --env-file .env build server
+          docker compose -f deploy/compose/compose.yaml --env-file .env up -d --wait postgres
+      - name: Run the benchmark
+        env:
+          DURATION: ${{ inputs.duration || '60s' }}
+          VUS_LEVELS: ${{ inputs.vus_levels || '50 100' }}
+        run: |
+          set -a; source .env; set +a
+          RESULTS=perf-results tests/perf/docker-bench.sh
+      - name: Summary
+        if: always()
+        run: cat perf-results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-${{ github.ref_name }}
+          path: perf-results/
+          retention-days: 90
+      - name: Attach the results to the release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The Release workflow creates the release; wait for it (up to 45 minutes).
+          for _ in $(seq 90); do
+            gh release view "$TAG" > /dev/null 2>&1 && break
+            sleep 30
+          done
+          cp perf-results/summary.md "benchmark-${TAG#v}.md"
+          gh release upload "$TAG" "benchmark-${TAG#v}.md" --clobber
+      - name: Tear down
+        if: always()
+        run: docker compose -f deploy/compose/compose.yaml --env-file .env down -v

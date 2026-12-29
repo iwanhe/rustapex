@@ -75,6 +75,29 @@ All notable changes to this project are documented here. The format follows
   and `deployApproval`, and `helm test`. CI installs it on kind, tests, signs in and upgrades it
   (`tests/helm/install.sh`).
 
+- Metrics and traces (E02-007, #64, ADR-0036): `RUSTAPEX_METRICS_BIND` serves Prometheus
+  metrics on an internal address: `http_server_request_duration_seconds` per method, route
+  template and status (a bucket at the 300 ms target), requests in flight, the platform database
+  pool, the metadata cache and build info. `OTEL_EXPORTER_OTLP_ENDPOINT` exports OpenTelemetry
+  spans over OTLP/HTTP; requests continue an incoming `traceparent`. A Grafana dashboard and the
+  Compose profile `observability` (Prometheus, Grafana, Jaeger); the Helm chart opens the metrics
+  port, with scrape annotations or a `ServiceMonitor`.
+- Performance benchmark (E01-010, #71, ADR-0036): `tests/perf` (k6) seeds datasets of 100, 10k
+  and 1M rows and 100 applications × 100 pages, and loads them with 50 and 100 users. NFR-001
+  (p95 < 300 ms excluding database work) is a threshold: about 10 ms measured at 100 users.
+  CI runs a smoke version on every pull request; the Benchmark workflow attaches the full
+  results to each release. See `docs/BENCHMARKS.md`.
+- OpenAPI document of the platform and runtime API (E11-006, #162, ADR-0036): 72 operations
+  built from the handlers (`utoipa`), served at `GET /api/v1/openapi.json` and committed as
+  `docs/api/openapi.json`, with security schemes for API tokens (scopes), sessions and CSRF.
+  Routes are added only together with their operation; CI validates the document against the
+  OpenAPI 3.1 schema and fails on an undocumented route or a stale committed copy.
+
+### Changed
+
+- Request logs record the path (`path`) instead of the full URI: query strings can hold search
+  text. Each request span also has `request_id`, `http.route` and `http.response.status_code`.
+
 ### Security
 
 - New permission and token scope `apps:deploy` (ADMIN only): deploying runs SQL against application

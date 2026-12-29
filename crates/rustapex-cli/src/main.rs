@@ -169,6 +169,10 @@ struct ServerArgs {
     #[arg(long, env = "RUSTAPEX_OUTBOUND_PRIVATE_HOSTS", default_value = "")]
     outbound_private_hosts: String,
     /// Seconds before an outbound request is abandoned (1–60).
+    /// Internal address for Prometheus metrics (`GET /metrics`), e.g. `0.0.0.0:9464`. Keep it
+    /// off the public network; empty serves no metrics.
+    #[arg(long, env = "RUSTAPEX_METRICS_BIND", default_value = "")]
+    metrics_bind: String,
     #[arg(long, env = "RUSTAPEX_OUTBOUND_TIMEOUT_SECONDS", default_value_t = 10)]
     outbound_timeout_seconds: u64,
 }
@@ -595,7 +599,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 LogFormatArg::Pretty => LogFormat::Pretty,
                 LogFormatArg::Json => LogFormat::Json,
             };
-            rustapex_server::init_tracing(log_format);
+            let _telemetry = rustapex_server::init_tracing(log_format);
             if args.admin_token.as_deref().is_some_and(|t| !t.is_empty()) {
                 tracing::warn!(
                     "RUSTAPEX_ADMIN_TOKEN is no longer used and is ignored: sign in, or use a personal API token (see ADR-0012)"
@@ -664,6 +668,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 )
                 .map_err(anyhow::Error::msg)
                 .context("RUSTAPEX_ENVIRONMENT")?,
+                metrics_bind: metrics_bind(&args.metrics_bind)?,
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -1533,6 +1538,17 @@ fn role_path(slug: &str, role: &str, username: &str) -> String {
     )
 }
 
+/// `RUSTAPEX_METRICS_BIND`: empty serves no metrics, anything else must be `host:port`.
+fn metrics_bind(value: &str) -> anyhow::Result<Option<SocketAddr>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value.parse().map(Some).with_context(|| {
+        format!("RUSTAPEX_METRICS_BIND: `{value}` is not an address like 0.0.0.0:9464")
+    })
+}
+
 /// Email settings from the environment: none without an SMTP URL; an SMTP URL needs a sender.
 fn mail_config(
     url: Option<String>,
@@ -1583,6 +1599,18 @@ fn public_url(url: Option<String>) -> anyhow::Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn metrics_bind_is_off_when_empty_and_checked_otherwise() {
+        assert_eq!(super::metrics_bind("").unwrap(), None);
+        assert_eq!(super::metrics_bind("  ").unwrap(), None);
+        assert_eq!(
+            super::metrics_bind("0.0.0.0:9464").unwrap(),
+            Some("0.0.0.0:9464".parse().unwrap())
+        );
+        assert!(super::metrics_bind("localhost").is_err());
+        assert!(super::metrics_bind("0.0.0.0:99999").is_err());
+    }
+
     #[test]
     fn outbound_settings_are_checked() {
         let p = super::outbound_policy("", "", 10).unwrap();

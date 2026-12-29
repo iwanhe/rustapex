@@ -38,8 +38,20 @@ datasourcesSecret: ""
 server:
   replicas: 1
   port: 8080
-  # Other RUSTAPEX_* settings (see docs/DEPLOYMENT.md), e.g. RUSTAPEX_PUBLIC_URL.
+  # Other RUSTAPEX_* settings (see docs/DEPLOYMENT.md), e.g. RUSTAPEX_PUBLIC_URL, or the
+  # OpenTelemetry trace export: OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   env: {}
+  # Prometheus metrics (`GET /metrics`) on a separate port that only the cluster reaches.
+  metrics:
+    enabled: true
+    port: 9464
+    # Adds prometheus.io/scrape annotations to the server pods.
+    annotations: true
+    # A ServiceMonitor for the Prometheus Operator (monitoring.coreos.com/v1).
+    serviceMonitor:
+      enabled: false
+      interval: 30s
+      labels: {}
   # Addresses whose X-Forwarded-For is believed (comma-separated IPs/CIDRs): the pod network
   # of the web app, e.g. 10.244.0.0/16. Empty: client addresses are the direct peers.
   trustedProxies: ""

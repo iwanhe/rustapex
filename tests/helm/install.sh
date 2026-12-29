@@ -62,6 +62,17 @@ environment=$(curl -fsS -b /tmp/rx-cookies http://127.0.0.1:18090/api/v1/environ
 echo "$environment" | grep -q '"name":"production"' || { echo "::error::unexpected environment: $environment" >&2; exit 1; }
 echo "$environment" | grep -q '"deploy_approval":"required"' || { echo "::error::approval not required: $environment" >&2; exit 1; }
 
+# Prometheus metrics on the separate metrics port (E02-007), with the requests above.
+kubectl -n "$ns" port-forward "svc/$release-rustapex-server" 19464:9464 > /dev/null 2>&1 &
+metrics_forward=$!
+trap 'kill $forward $metrics_forward 2>/dev/null || true' EXIT
+for _ in $(seq 30); do curl -fs http://127.0.0.1:19464/metrics > /tmp/rx-metrics && break; sleep 1; done
+grep -q 'http_server_request_duration_seconds_count{method="POST",route="/api/v1/auth/login",status="200"}' /tmp/rx-metrics \
+   || { echo "::error::no login latency in /metrics" >&2; head -40 /tmp/rx-metrics >&2; exit 1; }
+# The public port does not serve them.
+status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18090/metrics)
+[ "$status" = 404 ] || { echo "::error::/metrics answered $status on the public port" >&2; exit 1; }
+
 # An upgrade runs the migration job again (idempotent) and keeps the server ready.
 install --set server.replicas=2
 kubectl -n "$ns" rollout status "deploy/$release-rustapex-server" --timeout=180s

@@ -216,7 +216,7 @@ DEVELOPER and application users get `403`.
 
 | ID | Requirement | Target | Status |
 |---|---|---|---|
-| NFR-001 | Runtime performance | p95 < 300 ms excluding DB workload | ☐ benchmark |
+| NFR-001 | Runtime performance | p95 < 300 ms excluding DB workload | ✅ measured (E01-010, [BENCHMARKS](BENCHMARKS.md)): metadata requests p95 ≈ 10 ms at 100 concurrent users over 100 apps × 100 pages; enforced in CI by a k6 smoke run, full run per release |
 | NFR-002 | Metadata load | Cache application definitions | ✅ per-replica cache, notified on publish, TTL-bounded; benchmark in CI (E04-010, ADR-0016) |
 | NFR-003 | Availability | 99.9 % deployment target | ☐ |
 | NFR-004 | Security | OWASP ASVS-oriented controls | ◐ |
@@ -225,10 +225,10 @@ DEVELOPER and application users get `403`.
 | NFR-007 | Portability | Docker | ✅ |
 | NFR-008 | Database support | PostgreSQL MVP | ✅ |
 | NFR-009 | Oracle support | Adapter, future release | ☐ |
-| NFR-010 | Observability | Logs, metrics, tracing | ◐ structured logs, request IDs |
+| NFR-010 | Observability | Logs, metrics, tracing | ✅ structured logs, request IDs; Prometheus metrics on an internal port (latency per route template, pool, cache); OpenTelemetry traces over OTLP/HTTP with `traceparent`; Grafana dashboard (E02-007, ADR-0036) |
 | NFR-011 | Testability | Unit, integration, E2E | ◐ unit + integration + compose smoke |
 | NFR-012 | Accessibility | WCAG 2.1 AA | ◐ semantic markup |
-| NFR-013 | API documentation | OpenAPI | ◐ OpenAPI 3.1 per application REST API (E11-001); platform API not yet |
+| NFR-013 | API documentation | OpenAPI | ✅ OpenAPI 3.1 per application REST API (E11-001); platform and runtime API at `/api/v1/openapi.json` and `docs/api/openapi.json`, built from the handlers, checked complete in CI (E11-006, ADR-0036) |
 | NFR-014 | Metadata portability | YAML/JSON | ✅ |
 | NFR-015 | Upgradeability | Versioned metadata migrations | ✅ migration chain 1.0 → 1.4 with golden tests, `rustapex app migrate` (E03-010) |
 
@@ -238,8 +238,8 @@ Performance targets must be measured with benchmarks, not claimed.
 
 | Epic | Scope | WP-00 status |
 |---|---|---|
-| E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning, browser E2E tests (P0); release pipeline, SBOM (P1) | ✅ P0 done; Playwright suite in the compose job (E01-009); release pipeline with multi-arch images, CLI binaries, CycloneDX SBOMs and keyless signatures (E01-007/008, [ADR-0035](adr/0035-release-pipeline-and-helm-chart.md)); Helm chart installed on kind in CI (E01-011) |
-| E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done |
+| E01 Repository & DevOps | monorepo, Rust + Next.js workspaces, Compose, CI, security scanning, browser E2E tests (P0); release pipeline, SBOM (P1) | ✅ P0 done; Playwright suite in the compose job (E01-009); release pipeline with multi-arch images, CLI binaries, CycloneDX SBOMs and keyless signatures (E01-007/008, [ADR-0035](adr/0035-release-pipeline-and-helm-chart.md)); Helm chart installed on kind in CI (E01-011); k6 performance benchmark (E01-010) |
+| E02 Platform core | config, shared errors, UUID identity, logging/tracing, health, readiness (P0); metrics (P1) | ✅ P0 done; metrics and trace export (E02-007) |
 | E03 Metadata | app/page/region/component/item/action schemas, validation, versioning, YAML import/export (P0); schema migration (P1) | ✅ P0 done; schema migration chain and `rustapex app migrate` ✅ (E03-010) |
 | E04 Runtime | app/page resolver, routing, layout + region renderer, component registry, navigation, error pages (P0); item binding (P0, Phase 1); cache (P1) | ◐ item binding, validation and submit pipeline ✅ (E04-007/011/012); status pages 401/403/404/5xx with request id ✅ (E04-009); metadata cache ✅ (E04-010); Purchase Request reference app ✅ (E04-014) |
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |

@@ -40,8 +40,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Extension, Json};
 use rustapex_auth::UserStatus;
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{Page, RegionType, Workflow};
@@ -61,26 +60,19 @@ use crate::error::{ApiError, ApiResult};
 use crate::page_state;
 use crate::security::RequestContext;
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub(super) fn router() -> Router<AppState> {
-    Router::new()
-        .route("/apps/{slug}/inbox", get(inbox))
-        .route("/apps/{slug}/tasks/{task}/decision", post(decide))
-        .route("/apps/{slug}/workflows/{workflow}/submit", post(submit))
-        .route("/apps/{slug}/workflows/{workflow}/cancel", post(cancel))
-        .route(
-            "/apps/{slug}/page/workflow",
-            get(page_workflows).post(page_action),
-        )
-        .route("/apps/{slug}/page/workflow/history", get(page_history))
-        .route(
-            "/apps/{slug}/delegations",
-            get(list_delegations).post(create_delegation),
-        )
-        .route(
-            "/apps/{slug}/delegations/{id}/revoke",
-            post(revoke_delegation),
-        )
+pub(super) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(inbox))
+        .routes(routes!(decide))
+        .routes(routes!(submit))
+        .routes(routes!(cancel))
+        .routes(routes!(page_workflows, page_action))
+        .routes(routes!(page_history))
+        .routes(routes!(list_delegations, create_delegation))
+        .routes(routes!(revoke_delegation))
 }
 
 type Context = Option<Extension<RequestContext>>;
@@ -235,6 +227,15 @@ fn outcome_body(def: &ApplicationDefinition, o: &Outcome) -> Value {
     })
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/inbox",
+    tag = "workflow",
+    operation_id = "workflow_inbox",
+    summary = "The viewer's open approval tasks",
+    responses((status = 200, description = "Tasks", body = Object)),
+    security(("session" = [])),
+)]
 async fn inbox(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -261,6 +262,16 @@ struct DecisionBody {
     comment: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/tasks/{task}/decision",
+    tag = "workflow",
+    operation_id = "workflow_decide",
+    summary = "Approve, reject or return a task",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Decided", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn decide(
     State(state): State<AppState>,
     Path((slug, task_id)): Path<(String, String)>,
@@ -308,6 +319,16 @@ struct RecordBody {
     comment: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/workflows/{workflow}/submit",
+    tag = "workflow",
+    operation_id = "workflow_submit",
+    summary = "Start a workflow for a record",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Started", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn submit(
     State(state): State<AppState>,
     Path((slug, workflow_id)): Path<(String, String)>,
@@ -336,6 +357,16 @@ async fn submit(
     Ok(Json(outcome_body(def, &outcome)))
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/workflows/{workflow}/cancel",
+    tag = "workflow",
+    operation_id = "workflow_cancel",
+    summary = "Cancel the running workflow of a record",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Cancelled", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn cancel(
     State(state): State<AppState>,
     Path((slug, workflow_id)): Path<(String, String)>,
@@ -523,6 +554,16 @@ struct PageQuery {
     path: String,
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/page/workflow",
+    tag = "workflow",
+    operation_id = "workflow_page_workflows",
+    summary = "Workflows of a page and the state of the open record",
+    params(("path" = Option<String>, Query, description = "Page path")),
+    responses((status = 200, description = "Workflows", body = Object)),
+    security(("session" = [])),
+)]
 async fn page_workflows(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -568,6 +609,16 @@ struct PageActionBody {
     comment: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/page/workflow",
+    tag = "workflow",
+    operation_id = "workflow_page_action",
+    summary = "Submit or cancel a workflow from a page",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Done", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn page_action(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -617,6 +668,16 @@ struct HistoryQuery {
     region: String,
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/page/workflow/history",
+    tag = "workflow",
+    operation_id = "workflow_page_history",
+    summary = "Workflow history of the open record",
+    params(("path" = Option<String>, Query, description = "Page path"), ("region" = Option<String>, Query, description = "Region id")),
+    responses((status = 200, description = "History", body = Object)),
+    security(("session" = [])),
+)]
 async fn page_history(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -708,6 +769,15 @@ fn delegation_entry(d: &Delegation, viewer: &str, now: OffsetDateTime) -> Value 
     })
 }
 
+#[utoipa::path(
+    get,
+    path = "/apps/{slug}/delegations",
+    tag = "workflow",
+    operation_id = "workflow_list_delegations",
+    summary = "The viewer's delegations",
+    responses((status = 200, description = "Delegations", body = Object)),
+    security(("session" = [])),
+)]
 async fn list_delegations(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -742,6 +812,16 @@ struct DelegationBody {
     comment: Option<String>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/delegations",
+    tag = "workflow",
+    operation_id = "workflow_create_delegation",
+    summary = "Delegate approvals to another user for a period",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 201, description = "Created", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn create_delegation(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -784,6 +864,15 @@ async fn create_delegation(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/apps/{slug}/delegations/{id}/revoke",
+    tag = "workflow",
+    operation_id = "workflow_revoke_delegation",
+    summary = "Revoke a delegation",
+    responses((status = 200, description = "Revoked", body = Object)),
+    security(("session" = [], "csrf" = [])),
+)]
 async fn revoke_delegation(
     State(state): State<AppState>,
     Path((slug, id)): Path<(String, String)>,

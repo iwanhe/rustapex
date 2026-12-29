@@ -1,26 +1,43 @@
 //! Liveness (`/health`) and readiness (`/ready`) probes.
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
-use axum::{Json, Router};
 use rustapex_db::DatabaseAdapter;
 use serde_json::{Value, json};
 
 use crate::state::AppState;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/health", get(health))
-        .route("/ready", get(ready))
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(health))
+        .routes(routes!(ready))
 }
 
 /// Liveness: the process is up and serving HTTP. Never touches the database.
+#[utoipa::path(
+    get,
+    path = "/health",
+    tag = "health",
+    operation_id = "health_health",
+    summary = "Liveness: the process is up (never touches the database)",
+    responses((status = 200, description = "Up", body = Object)),
+)]
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "version": rustapex_core::VERSION }))
 }
 
 /// Readiness: the database answers and every embedded migration has been applied.
+#[utoipa::path(
+    get,
+    path = "/ready",
+    tag = "health",
+    operation_id = "health_ready",
+    summary = "Readiness: database reachable and all migrations applied",
+    responses((status = 200, description = "Ready", body = Object), (status = 503, description = "Not ready", body = Object)),
+)]
 async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let database = match state.db().health_check().await {
         Ok(h) => {
