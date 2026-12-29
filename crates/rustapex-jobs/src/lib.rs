@@ -27,7 +27,7 @@ use serde_json::Value as Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub use queue::{Backoff, JobQueue, MAX_PAYLOAD_BYTES, NewJob, SYSTEM_ACTOR};
+pub use queue::{Backoff, JobQueue, MAX_PAYLOAD_BYTES, NewJob, SYSTEM_ACTOR, enqueue_in};
 pub use schedule::Schedule;
 pub use worker::{JobHandler, Ran, Worker};
 

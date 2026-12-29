@@ -132,6 +132,22 @@ struct ServerArgs {
     /// Days to keep succeeded jobs before the daily prune deletes them (dead jobs are kept).
     #[arg(long, env = "RUSTAPEX_JOBS_RETENTION_DAYS", default_value_t = 30)]
     jobs_retention_days: u64,
+    /// SMTP server for email notifications: smtp://host:port (add ?tls=required for STARTTLS)
+    /// or smtps://host:port. Unset: no email is sent.
+    #[arg(long, env = "RUSTAPEX_SMTP_URL")]
+    smtp_url: Option<String>,
+    /// SMTP user name (needs an encrypted connection).
+    #[arg(long, env = "RUSTAPEX_SMTP_USERNAME")]
+    smtp_username: Option<String>,
+    /// SMTP password (needs an encrypted connection). Never logged.
+    #[arg(long, env = "RUSTAPEX_SMTP_PASSWORD", hide_env_values = true)]
+    smtp_password: Option<String>,
+    /// Sender of notification emails, `Name <address>` or `address`.
+    #[arg(long, env = "RUSTAPEX_MAIL_FROM")]
+    mail_from: Option<String>,
+    /// Public address of the web app, for links in emails (https://apps.example.com).
+    #[arg(long, env = "RUSTAPEX_PUBLIC_URL")]
+    public_url: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -431,6 +447,13 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     args.workflow_sweep_seconds,
                 ),
                 job_workers: args.job_workers,
+                mail: mail_config(
+                    args.smtp_url.clone(),
+                    args.smtp_username.clone(),
+                    args.smtp_password.clone(),
+                    args.mail_from.clone(),
+                )?,
+                public_url: public_url(args.public_url.clone())?,
                 jobs_retention: std::time::Duration::from_secs(
                     args.jobs_retention_days.saturating_mul(86_400),
                 ),
@@ -1033,8 +1056,86 @@ fn role_path(slug: &str, role: &str, username: &str) -> String {
     )
 }
 
+/// Email settings from the environment: none without an SMTP URL; an SMTP URL needs a sender.
+fn mail_config(
+    url: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    from: Option<String>,
+) -> anyhow::Result<Option<rustapex_mail::MailConfig>> {
+    let blank = |v: Option<String>| v.filter(|s| !s.trim().is_empty());
+    let Some(smtp_url) = blank(url) else {
+        return Ok(None);
+    };
+    let from = blank(from).ok_or_else(|| {
+        anyhow::anyhow!("RUSTAPEX_SMTP_URL is set but RUSTAPEX_MAIL_FROM (the sender) is not")
+    })?;
+    Ok(Some(rustapex_mail::MailConfig {
+        smtp_url,
+        from,
+        username: blank(username),
+        password: blank(password),
+    }))
+}
+
+/// The web app's public address: http(s), without a trailing slash.
+fn public_url(url: Option<String>) -> anyhow::Result<Option<String>> {
+    match url.filter(|s| !s.trim().is_empty()) {
+        None => Ok(None),
+        Some(u) if u.starts_with("https://") || u.starts_with("http://") => {
+            Ok(Some(u.trim_end_matches('/').to_owned()))
+        }
+        Some(u) => anyhow::bail!("RUSTAPEX_PUBLIC_URL `{u}` must start with https:// or http://"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn email_settings_need_a_sender_and_links_need_http() {
+        let some = |v: &str| Some(v.to_owned());
+        assert!(
+            super::mail_config(None, None, None, None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            super::mail_config(some("  "), None, None, some("a@b.c"))
+                .unwrap()
+                .is_none()
+        );
+        let c = super::mail_config(
+            some("smtp://smtp.gmail.com:587?tls=required"),
+            some("iwan@example.com"),
+            some("pw"),
+            some("RustAPEX <iwan@example.com>"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(c.username.as_deref(), Some("iwan@example.com"));
+        assert!(super::mail_config(some("smtp://mailpit:1025"), None, None, None).is_err());
+        assert!(
+            super::mail_config(
+                some("smtp://mailpit:1025"),
+                some(""),
+                some(""),
+                some("a@b.c")
+            )
+            .unwrap()
+            .unwrap()
+            .username
+            .is_none()
+        );
+        assert_eq!(
+            super::public_url(some("https://apps.example.com/"))
+                .unwrap()
+                .as_deref(),
+            Some("https://apps.example.com")
+        );
+        assert!(super::public_url(some("")).unwrap().is_none());
+        assert!(super::public_url(some("apps.example.com")).is_err());
+    }
+
     use super::{bootstrap_admin, bootstrap_api_token};
 
     #[test]

@@ -8,6 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Email notifications (E11-005, #61, ADR-0027):
+  - **New crate `rustapex-mail`.** Plain-text email over SMTP (`lettre`, rustls).
+  - **Approval requests.** When a workflow task is created or escalated, the engine enqueues
+    `mail.approval_request` in the same transaction. The job emails the task's users, the
+    holders of its role and their active delegates. The message gives application, workflow,
+    step, key, requester, due date and the inbox link. No HTML and no record data.
+  - **Delivery record.** `notification_deliveries` records every recipient once, sent or
+    skipped (no address, disabled), so retries do not duplicate (migration
+    `20261229000002_notification_deliveries`).
+  - **Configuration.** `RUSTAPEX_SMTP_URL`, `RUSTAPEX_SMTP_USERNAME`, `RUSTAPEX_SMTP_PASSWORD`,
+    `RUSTAPEX_MAIL_FROM`, `RUSTAPEX_PUBLIC_URL`. Credentials are refused without TLS or inside
+    the URL. DEPLOYMENT has a Google Workspace setup.
+  - **Docker Compose.** The stack includes Mailpit (`127.0.0.1:8025`), the default mail target.
+  - **Demo.** The demo users get `@example.test` addresses.
+  - **Browser test.** `15-email-notification` reads the email through Mailpit's API.
+
 - Background jobs (E11-004, #60, ADR-0026):
   - **New crate `rustapex-jobs`.** A PostgreSQL queue (migration `20261229000001_background_jobs`).
   - **Claiming.** Workers claim due jobs with `for update skip locked` under a lease, so each

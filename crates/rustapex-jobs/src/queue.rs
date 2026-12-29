@@ -141,54 +141,10 @@ impl JobQueue {
     /// Refused (`Invalid`): a kind that is not 1–100 of `a-z 0-9 . _ -`, a payload over
     /// [`MAX_PAYLOAD_BYTES`], `max_attempts` outside 1–100, an empty or over-long key.
     pub async fn enqueue(&self, job: NewJob) -> Result<Option<Job>, JobError> {
-        if !valid_kind(&job.kind) {
-            return Err(JobError::Invalid(format!(
-                "job kind `{}` must be 1-100 of a-z, 0-9, `.`, `_`, `-`",
-                job.kind
-            )));
-        }
-        if serde_json::to_vec(&job.payload).map_or(usize::MAX, |v| v.len()) > MAX_PAYLOAD_BYTES {
-            return Err(JobError::Invalid(format!(
-                "a job payload is at most {MAX_PAYLOAD_BYTES} bytes"
-            )));
-        }
-        if !(1..=100).contains(&job.max_attempts) {
-            return Err(JobError::Invalid(
-                "max_attempts must be between 1 and 100".to_owned(),
-            ));
-        }
-        if job
-            .dedupe_key
-            .as_deref()
-            .is_some_and(|k| k.is_empty() || k.len() > 200)
-        {
-            return Err(JobError::Invalid(
-                "a dedupe key is 1-200 characters".to_owned(),
-            ));
-        }
         let mut tx = self.pool.begin().await?;
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "insert into jobs (id, kind, payload, max_attempts, run_at, dedupe_key)
-             values ($1, $2, $3, $4, coalesce($5, now()), $6)
-             on conflict (dedupe_key) where dedupe_key is not null do nothing
-             returning {JOB_COLUMNS}"
-        )))
-        .bind(rustapex_core::new_id())
-        .bind(&job.kind)
-        .bind(&job.payload)
-        .bind(job.max_attempts)
-        .bind(job.run_at)
-        .bind(&job.dedupe_key)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(row) = row else {
-            tx.rollback().await?;
-            return Ok(None);
-        };
-        let job = job_from_row(&row)?;
-        event(&mut tx, job.id, 0, "enqueued", None, None).await?;
+        let added = enqueue_in(&mut tx, job).await?;
         tx.commit().await?;
-        Ok(Some(job))
+        Ok(added)
     }
 
     /// Claims the next due job of one of `kinds` for `worker` under a lease of `lease`, or
@@ -397,6 +353,60 @@ impl JobQueue {
             })
             .collect()
     }
+}
+
+/// Adds a job inside the caller's transaction, so it exists exactly when the caller's change
+/// commits (an outbox): a workflow task and its notification, say. Same rules as
+/// [`JobQueue::enqueue`].
+pub async fn enqueue_in(
+    tx: &mut Transaction<'_, Postgres>,
+    job: NewJob,
+) -> Result<Option<Job>, JobError> {
+    if !valid_kind(&job.kind) {
+        return Err(JobError::Invalid(format!(
+            "job kind `{}` must be 1-100 of a-z, 0-9, `.`, `_`, `-`",
+            job.kind
+        )));
+    }
+    if serde_json::to_vec(&job.payload).map_or(usize::MAX, |v| v.len()) > MAX_PAYLOAD_BYTES {
+        return Err(JobError::Invalid(format!(
+            "a job payload is at most {MAX_PAYLOAD_BYTES} bytes"
+        )));
+    }
+    if !(1..=100).contains(&job.max_attempts) {
+        return Err(JobError::Invalid(
+            "max_attempts must be between 1 and 100".to_owned(),
+        ));
+    }
+    if job
+        .dedupe_key
+        .as_deref()
+        .is_some_and(|k| k.is_empty() || k.len() > 200)
+    {
+        return Err(JobError::Invalid(
+            "a dedupe key is 1-200 characters".to_owned(),
+        ));
+    }
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "insert into jobs (id, kind, payload, max_attempts, run_at, dedupe_key)
+         values ($1, $2, $3, $4, coalesce($5, now()), $6)
+         on conflict (dedupe_key) where dedupe_key is not null do nothing
+         returning {JOB_COLUMNS}"
+    )))
+    .bind(rustapex_core::new_id())
+    .bind(&job.kind)
+    .bind(&job.payload)
+    .bind(job.max_attempts)
+    .bind(job.run_at)
+    .bind(&job.dedupe_key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let job = job_from_row(&row)?;
+    event(tx, job.id, 0, "enqueued", None, None).await?;
+    Ok(Some(job))
 }
 
 /// The trail entry (and, for a dead job, the audit entry) after a failed attempt.

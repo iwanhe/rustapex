@@ -895,11 +895,8 @@ async fn overdue_tasks_are_escalated_by_the_background_job(pool: PgPool) {
 
     // The job the server schedules every sweep interval, run by its worker (E11-004).
     let state = rustapex_server::AppState::new(demo.pool.clone());
-    let worker = rustapex_server::jobs::worker(
-        &state,
-        std::time::Duration::from_secs(60),
-        std::time::Duration::from_secs(86_400),
-    );
+    let worker =
+        rustapex_server::jobs::worker(&state, &rustapex_server::jobs::JobOptions::default());
     state
         .jobs()
         .enqueue(rustapex_jobs::NewJob::new(
@@ -908,15 +905,240 @@ async fn overdue_tasks_are_escalated_by_the_background_job(pool: PgPool) {
         ))
         .await
         .unwrap();
-    let ran = worker.run_once().await.unwrap();
-    assert!(
-        matches!(ran, rustapex_jobs::Ran::Succeeded(ref j) if j.kind == "workflow.escalate_overdue"),
-        "{ran:?}"
-    );
+    // Also due: the approval request email of the submit (mail is not configured here).
+    let mut ran = Vec::new();
+    loop {
+        match worker.run_once().await.unwrap() {
+            rustapex_jobs::Ran::Idle => break,
+            rustapex_jobs::Ran::Succeeded(j) => ran.push(j.kind),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    ran.sort();
+    assert_eq!(ran, ["mail.approval_request", "workflow.escalate_overdue"]);
     // The example's step has no escalate_to: the task is marked, still rina's.
     let t = &demo.inbox(&rina).await[0];
     assert_eq!(
         (t["overdue"].clone(), t["escalated"].clone()),
         (json!(true), json!(true))
     );
+}
+
+// --- email notifications (E11-005) -----------------------------------------------------------
+
+impl Demo {
+    async fn email(&self, username: &str, address: &str) {
+        sqlx::query(
+            "update platform_users set email = $2, display_name = initcap($1) where username = $1",
+        )
+        .bind(username)
+        .bind(address)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// Runs every due job with `mailer`, until none is left.
+    async fn run_jobs(
+        &self,
+        mailer: Option<std::sync::Arc<rustapex_mail::MemoryMailer>>,
+    ) -> Vec<rustapex_jobs::Ran> {
+        let state = rustapex_server::AppState::new(self.pool.clone());
+        let options = rustapex_server::jobs::JobOptions {
+            mailer: mailer.map(|m| m as std::sync::Arc<dyn rustapex_mail::Mailer>),
+            public_url: Some("https://apps.example.test/".to_owned()),
+            ..rustapex_server::jobs::JobOptions::default()
+        };
+        let worker = rustapex_server::jobs::worker(&state, &options);
+        let mut ran = Vec::new();
+        loop {
+            match worker.run_once().await.unwrap() {
+                rustapex_jobs::Ran::Idle => return ran,
+                other => ran.push(other),
+            }
+        }
+    }
+
+    async fn deliveries(&self) -> Vec<(String, String, String, String)> {
+        sqlx::query_as(
+            "select username, reason, status, coalesce(detail, '') from notification_deliveries
+              order by created_at, username",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn approvers_and_their_delegates_are_emailed_once(pool: PgPool) {
+    use std::sync::Arc;
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    demo.user("wawan", &["APPROVER"]).await; // no email address
+    demo.user("sari", &["APPROVER"]).await; // disabled below
+    demo.user("dewi", &["APP_USER"]).await; // rina's delegate
+    let fina = demo.user("fina", &["FINANCE"]).await;
+    for (u, a) in [
+        ("agus", "agus@example.test"),
+        ("rina", "rina@example.test"),
+        ("sari", "sari@example.test"),
+        ("dewi", "dewi@example.test"),
+        ("fina", "fina@example.test"),
+    ] {
+        demo.email(u, a).await;
+    }
+    sqlx::query("update platform_users set status = 'disabled' where username = 'sari'")
+        .execute(&demo.pool)
+        .await
+        .unwrap();
+    let r = demo
+        .post(
+            &format!("{API}/delegations"),
+            &rina,
+            json!({ "delegate": "dewi", "starts_at": at(-time::Duration::hours(1)), "ends_at": at(time::Duration::days(3)) }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json);
+
+    // Submitting creates the task and, in the same transaction, its notification job.
+    let key = demo.request(75_000_000).await;
+    demo.submit(&agus, &key).await;
+    let queued: Vec<(String, Value)> =
+        sqlx::query_as("select kind, payload from jobs where kind = 'mail.approval_request'")
+            .fetch_all(&demo.pool)
+            .await
+            .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].1["reason"], "assigned");
+
+    // dewi's mail fails first: the job is retried and only dewi is mailed again.
+    let mailer = Arc::new(rustapex_mail::MemoryMailer::new());
+    mailer.fail_for("dewi@example.test");
+    let ran = demo.run_jobs(Some(mailer.clone())).await;
+    assert!(
+        matches!(ran.as_slice(), [rustapex_jobs::Ran::Failed(_)]),
+        "{ran:?}"
+    );
+    let to =
+        |m: &rustapex_mail::MemoryMailer| m.sent().iter().map(|e| e.to.clone()).collect::<Vec<_>>();
+    assert_eq!(to(&mailer), ["rina@example.test"]);
+    mailer.heal("dewi@example.test");
+    sqlx::query("update jobs set run_at = now() where status = 'queued'")
+        .execute(&demo.pool)
+        .await
+        .unwrap();
+    let ran = demo.run_jobs(Some(mailer.clone())).await;
+    assert!(
+        matches!(ran.as_slice(), [rustapex_jobs::Ran::Succeeded(_)]),
+        "{ran:?}"
+    );
+    assert_eq!(to(&mailer), ["rina@example.test", "dewi@example.test"]);
+
+    let sent = mailer.sent();
+    let to_rina = &sent[0];
+    assert_eq!(
+        to_rina.subject,
+        format!("[Purchase Request] Approval needed: Purchase Request Approval {key}")
+    );
+    assert!(to_rina.text.contains("Hello Rina,"), "{}", to_rina.text);
+    assert!(to_rina.text.contains("Step:         Department approval"));
+    assert!(to_rina.text.contains("Submitted by: agus"));
+    assert!(
+        to_rina.text.contains("Due:          "),
+        "the example's step has an sla"
+    );
+    assert!(
+        to_rina
+            .text
+            .contains("https://apps.example.test/apps/purchase-request/inbox")
+    );
+    assert!(sent[1].text.contains("as the delegate of rina"));
+    let mut d = demo.deliveries().await;
+    d.sort();
+    assert_eq!(
+        d,
+        [
+            (
+                "dewi".into(),
+                "assigned".into(),
+                "sent".into(),
+                String::new()
+            ),
+            (
+                "rina".into(),
+                "assigned".into(),
+                "sent".into(),
+                String::new()
+            ),
+            (
+                "sari".into(),
+                "assigned".into(),
+                "skipped".into(),
+                "no active account".into()
+            ),
+            (
+                "wawan".into(),
+                "assigned".into(),
+                "skipped".into(),
+                "no email address".into()
+            ),
+        ]
+    );
+
+    // The department approves: the finance task notifies finance.
+    let task = demo.inbox(&rina).await[0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    demo.decide(&rina, &task, "approve", None).await;
+    demo.run_jobs(Some(mailer.clone())).await;
+    assert_eq!(to(&mailer).last().unwrap(), "fina@example.test");
+    assert!(
+        mailer
+            .sent()
+            .last()
+            .unwrap()
+            .text
+            .contains("Step:         Finance review")
+    );
+    assert_eq!(demo.inbox(&fina).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn no_email_when_mail_is_off_or_the_task_is_already_decided(pool: PgPool) {
+    use std::sync::Arc;
+    let demo = Demo::new(pool, APP).await;
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let rina = demo.user("rina", &["APPROVER"]).await;
+    demo.email("rina", "rina@example.test").await;
+
+    // Without email settings the job succeeds and records nothing.
+    let key = demo.request(1_000_000).await;
+    demo.submit(&agus, &key).await;
+    let ran = demo.run_jobs(None).await;
+    assert!(
+        matches!(ran.as_slice(), [rustapex_jobs::Ran::Succeeded(_)]),
+        "{ran:?}"
+    );
+    assert!(demo.deliveries().await.is_empty());
+
+    // Decided before the job ran: nobody is asked any more.
+    let other = demo.request(2_000_000).await;
+    demo.submit(&agus, &other).await;
+    let task = demo
+        .inbox(&rina)
+        .await
+        .into_iter()
+        .find(|t| t["key"] == other.as_str())
+        .unwrap()["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    demo.decide(&rina, &task, "approve", None).await;
+    let mailer = Arc::new(rustapex_mail::MemoryMailer::new());
+    demo.run_jobs(Some(mailer.clone())).await;
+    assert!(mailer.sent().is_empty());
+    assert!(demo.deliveries().await.is_empty());
 }

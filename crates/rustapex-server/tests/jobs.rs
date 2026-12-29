@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use rustapex_jobs::{JobStatus, NewJob, Ran};
-use rustapex_server::jobs::{ESCALATE_OVERDUE, PRUNE, worker};
+use rustapex_server::jobs::{ESCALATE_OVERDUE, JobOptions, PRUNE, worker};
 use rustapex_server::{AppState, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -147,20 +147,19 @@ async fn platform_users_read_jobs_and_their_trail(pool: PgPool) {
 #[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
 async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
     let state = AppState::new(pool.clone());
-    let w = worker(
-        &state,
-        Duration::from_secs(60),
-        Duration::from_secs(30 * 86_400),
+    let w = worker(&state, &JobOptions::default());
+    assert_eq!(
+        w.kinds(),
+        [
+            PRUNE.to_owned(),
+            "mail.approval_request".to_owned(),
+            ESCALATE_OVERDUE.to_owned()
+        ]
     );
-    assert_eq!(w.kinds(), [PRUNE.to_owned(), ESCALATE_OVERDUE.to_owned()]);
     let now = OffsetDateTime::now_utc();
     // Escalation every minute and the daily prune; a second replica adds nothing.
     assert_eq!(w.tick_schedules(now).await.unwrap(), 2);
-    let other = worker(
-        &state,
-        Duration::from_secs(60),
-        Duration::from_secs(30 * 86_400),
-    );
+    let other = worker(&state, &JobOptions::default());
     assert_eq!(other.tick_schedules(now).await.unwrap(), 0);
     let mut ran = Vec::new();
     loop {
@@ -180,7 +179,13 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
     assert_eq!(done.len(), 2);
 
     // A zero sweep interval schedules no escalation from this replica, only the prune.
-    let quiet = worker(&state, Duration::ZERO, Duration::from_secs(86_400));
+    let quiet = worker(
+        &state,
+        &JobOptions {
+            sweep_every: Duration::ZERO,
+            ..JobOptions::default()
+        },
+    );
     let tomorrow = now + time::Duration::days(1);
     assert_eq!(quiet.tick_schedules(tomorrow).await.unwrap(), 1);
 }
