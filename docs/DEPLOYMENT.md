@@ -51,6 +51,15 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_METADATA_CACHE_TTL_MS` | `5000` | How long a replica trusts a cached published definition before checking its checksum. Publishes reach every replica at once through PostgreSQL notifications; this is the bound when one is lost. `0` disables the cache ([ADR-0016](adr/0016-runtime-metadata-cache.md)). |
 | `RUSTAPEX_METRICS_BIND` | empty | Internal address for Prometheus metrics, e.g. `0.0.0.0:9464` (see Observability). Empty: no metrics. Never publish it. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | OTLP/HTTP collector for traces, e.g. `http://otel-collector:4318`; empty exports nothing. The other standard `OTEL_*` variables apply (`OTEL_SERVICE_NAME`, default `rustapex`). |
+| `RUSTAPEX_STORAGE` | `local` | Where uploaded files of file items go: `local` (a directory) or `s3` (an S3-compatible bucket). See *File storage*. |
+| `RUSTAPEX_STORAGE_PATH` | `data/files` (`/var/lib/rustapex/files` in the image) | Directory of `local` storage; share it between replicas (a volume) or use S3. |
+| `RUSTAPEX_S3_ENDPOINT`, `RUSTAPEX_S3_BUCKET`, `RUSTAPEX_S3_REGION` | —, —, `us-east-1` | S3 storage: endpoint (`https://s3.eu-central-1.amazonaws.com`, `http://minio:9000`), bucket and region. |
+| `RUSTAPEX_S3_ACCESS_KEY_ID`, `RUSTAPEX_S3_SECRET_ACCESS_KEY` | — | S3 credentials (never logged). |
+| `RUSTAPEX_S3_PATH_STYLE`, `RUSTAPEX_S3_PREFIX` | `true`, empty | `true`: `endpoint/bucket/key` (MinIO); `false`: `bucket.endpoint/key` (AWS). Objects are stored under the prefix. |
+| `RUSTAPEX_UPLOAD_MAX_BYTES` | `10485760` | Largest upload (10 MiB); a file item's `max_size_mb` can only lower it. Above 10 MiB, also raise the web app's Server Action limit (`apps/web/next.config.ts`). |
+| `RUSTAPEX_CLAMAV_ADDR` | empty | ClamAV daemon (`host:3310`) that scans every upload. When set and unreachable, uploads are refused. |
+| `RUSTAPEX_FILE_LINK_SECRET` | random per process | Secret (32 bytes or more) that signs download links. Set the same value on every replica, or links from one replica fail on another. |
+| `RUSTAPEX_FILE_LINK_TTL_SECONDS` | `300` | How long a download link is valid (30 s – 24 h). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
 ### Email (Google Workspace)
@@ -115,6 +124,32 @@ datasource must be reachable at publish time (otherwise 503 `datasource_unavaila
 
 Check connectivity with `GET /api/v1/applications/{slug}/datasources` (platform role ADMIN or DEVELOPER), which reports each
 datasource as `ok` (with database name and server version) or `unavailable` — never the secret value.
+
+### File storage
+
+File items (schema 1.5, [ADR-0037](adr/0037-editable-grids-and-file-storage.md)) store their files
+outside the application tables; a row keeps only the file's id. Every upload is checked on the
+server: its size against `RUSTAPEX_UPLOAD_MAX_BYTES` and the item's limit, its type from its
+content (programs, HTML, SVG and XML are always refused), and, with `RUSTAPEX_CLAMAV_ADDR`, by
+ClamAV. Downloads go through RustAPEX with a signed link that expires, and are always saved as an
+attachment.
+
+- **Local** (default): a directory. The Compose stack mounts the `files` volume at
+  `/var/lib/rustapex/files`; the Helm chart uses `server.files.existingClaim` or a pod-local
+  directory. With more than one replica the directory must be shared, or use S3.
+- **S3 or MinIO**: a private bucket; RustAPEX signs every request (Signature Version 4) and the
+  bucket is never exposed to browsers.
+
+```bash
+RUSTAPEX_STORAGE=s3
+RUSTAPEX_S3_ENDPOINT=http://minio:9000        # or https://s3.<region>.amazonaws.com
+RUSTAPEX_S3_BUCKET=rustapex-files
+RUSTAPEX_S3_PATH_STYLE=true                    # false for AWS virtual-hosted style
+RUSTAPEX_S3_ACCESS_KEY_ID=…
+RUSTAPEX_S3_SECRET_ACCESS_KEY=…
+RUSTAPEX_FILE_LINK_SECRET=$(openssl rand -hex 32)   # the same on every replica
+RUSTAPEX_CLAMAV_ADDR=clamav:3310               # optional virus scanning
+```
 
 ### Web app
 

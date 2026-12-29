@@ -24,7 +24,7 @@ const page = (regions: Region[], extra: Partial<Page> = {}): Page => ({
 describe("component registry", () => {
   it("covers every allowlisted region type of schema v1", () => {
     expect(Object.keys(componentRegistry).sort()).toEqual(
-      ["alert", "breadcrumb", "container", "form", "interactive_report", "region", "report", "workflow_history"].sort(),
+      ["alert", "breadcrumb", "container", "editable_grid", "form", "interactive_report", "region", "report", "workflow_history"].sort(),
     );
   });
 

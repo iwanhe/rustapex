@@ -12,7 +12,8 @@ COPY examples examples
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p rustapex-cli \
- && cp target/release/rustapex /usr/local/bin/rustapex
+ && cp target/release/rustapex /usr/local/bin/rustapex \
+ && mkdir -p /out/var/lib/rustapex/files
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 LABEL org.opencontainers.image.title="rustapex" \
@@ -21,8 +22,11 @@ LABEL org.opencontainers.image.title="rustapex" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /usr/local/bin/rustapex /usr/local/bin/rustapex
 COPY examples /opt/rustapex/examples
+# Uploaded files with the default local storage (E06-015); mount a volume here, or use S3.
+COPY --from=build --chown=65532:65532 /out/var/lib/rustapex /var/lib/rustapex
 ENV RUSTAPEX_BIND=0.0.0.0:8080 \
-    RUSTAPEX_LOG_FORMAT=json
+    RUSTAPEX_LOG_FORMAT=json \
+    RUSTAPEX_STORAGE_PATH=/var/lib/rustapex/files
 EXPOSE 8080
 USER nonroot
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \

@@ -369,6 +369,8 @@ pub(super) async fn links(
                 "name": file.name,
                 "size": file.size_bytes,
                 "content_type": file.content_type,
+                "expires": link.expires,
+                "signature": link.signature,
                 "url": format!(
                     "/api/v1/runtime/apps/{slug}/files/{id}?expires={}&signature={}",
                     link.expires, link.signature

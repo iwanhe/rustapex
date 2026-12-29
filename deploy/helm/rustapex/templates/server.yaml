@@ -106,9 +106,20 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: files
+              mountPath: /var/lib/rustapex/files
       volumes:
         - name: tmp
           emptyDir: {}
+        # Uploaded files with local storage (E06-015): a claim shared by every replica, or a
+        # directory that lives as long as the pod. Use S3 storage (server.env) otherwise.
+        - name: files
+          {{- if .Values.server.files.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.server.files.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

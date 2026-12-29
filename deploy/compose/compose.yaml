@@ -68,6 +68,17 @@ services:
       # OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 with that profile.
       RUSTAPEX_METRICS_BIND: 0.0.0.0:9464
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      # Uploaded files (E06-015): the `files` volume by default; RUSTAPEX_STORAGE=s3 with the
+      # RUSTAPEX_S3_* settings for an S3-compatible bucket such as MinIO (docs/DEPLOYMENT.md).
+      RUSTAPEX_STORAGE: ${RUSTAPEX_STORAGE:-local}
+      RUSTAPEX_S3_ENDPOINT: ${RUSTAPEX_S3_ENDPOINT:-}
+      RUSTAPEX_S3_BUCKET: ${RUSTAPEX_S3_BUCKET:-}
+      RUSTAPEX_S3_ACCESS_KEY_ID: ${RUSTAPEX_S3_ACCESS_KEY_ID:-}
+      RUSTAPEX_S3_SECRET_ACCESS_KEY: ${RUSTAPEX_S3_SECRET_ACCESS_KEY:-}
+      RUSTAPEX_CLAMAV_ADDR: ${RUSTAPEX_CLAMAV_ADDR:-}
+      RUSTAPEX_FILE_LINK_SECRET: ${RUSTAPEX_FILE_LINK_SECRET:-}
+    volumes:
+      - files:/var/lib/rustapex/files
     ports:
       - "127.0.0.1:${RUSTAPEX_PORT:-8080}:8080"
     depends_on:
@@ -163,3 +174,4 @@ networks:
 
 volumes:
   pgdata:
+  files:

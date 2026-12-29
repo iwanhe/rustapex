@@ -7,10 +7,12 @@ import { PageRenderer, type ReportView } from "@/components/renderer/page-render
 import { RuntimeChrome } from "@/components/renderer/runtime-chrome";
 import { WorkflowPanel } from "@/components/renderer/workflow-panel";
 import type { FormBinding } from "@/components/renderer/form-region";
+import type { GridView } from "@/components/renderer/editable-grid";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import {
   ApiError,
   getAppShell,
+  getGrid,
   getPageState,
   getPageWorkflows,
   getRegionRows,
@@ -27,9 +29,11 @@ import { historyView, type HistoryView } from "@/lib/workflow-history";
 
 import {
   resetReportSettingsAction,
+  saveGridAction,
   saveReportSettingsAction,
   searchLovAction,
   submitPageAction,
+  uploadFileAction,
   workflowAction,
 } from "./actions";
 
@@ -92,8 +96,10 @@ async function bindForm(
     rules: state.validation_rules,
     lovs: state.lovs ?? {},
     lovParents: state.lov_parents ?? {},
+    files: state.files ?? {},
     filter,
     locale,
+    upload: uploadFileAction,
     submit: submitPageAction,
     searchLov: searchLovAction,
   };
@@ -206,13 +212,12 @@ async function Runtime({
   }
 
   const app = { ...current.application, inbox_path: shell.application.inbox_path ?? null };
-  // The open record's approval trail (E09-007): after the form binding, which opened the record.
-  const histories = await loadHistories(
-    slug,
-    current.page,
-    app.settings?.locale ?? undefined,
-    app.settings?.timezone ?? undefined,
-  );
+  // The open record's approval trail (E09-007) and its rows in editable grids (E06-010):
+  // after the form binding, which opened the record.
+  const [histories, grids] = await Promise.all([
+    loadHistories(slug, current.page, app.settings?.locale ?? undefined, app.settings?.timezone ?? undefined),
+    loadGrids(slug, current.page, session !== null),
+  ]);
   const pagePaths = Object.fromEntries(shell.pages.map((p) => [p.id, p.path]));
   // Approval of the open record (E09-004): only in applications with workflows, on a form page
   // bound to a saved record.
@@ -233,6 +238,7 @@ async function Runtime({
           form,
           reports,
           histories,
+          grids,
           // Signed-in users keep their own settings of interactive reports (E06-013).
           reportSettings: session ? { save: saveReportSettingsAction, reset: resetReportSettingsAction } : undefined,
         }}
@@ -288,4 +294,27 @@ async function loadHistories(
 
 function historyRegions(regions: Region[] | undefined): Region[] {
   return (regions ?? []).flatMap((r) => [...(r.type === "workflow_history" ? [r] : []), ...historyRegions(r.regions)]);
+}
+
+/** Each editable grid's columns and rows; one that fails shows its own message, not the whole page. */
+async function loadGrids(slug: string, page: Page, signedIn: boolean): Promise<Record<string, GridView>> {
+  const views = await Promise.all(
+    gridRegions(page.regions).map(async (region): Promise<[string, GridView]> => {
+      try {
+        const data = await getGrid(slug, region.id, page.path);
+        return [region.id, { data, save: signedIn ? saveGridAction : undefined }];
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) throw error;
+        if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
+          console.error("grid rows failed", region.id, error);
+        }
+        return [region.id, { error: "The rows could not be loaded." }];
+      }
+    }),
+  );
+  return Object.fromEntries(views);
+}
+
+function gridRegions(regions: Region[] | undefined): Region[] {
+  return (regions ?? []).flatMap((r) => [...(r.type === "editable_grid" ? [r] : []), ...gridRegions(r.regions)]);
 }

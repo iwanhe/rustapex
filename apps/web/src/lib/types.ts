@@ -137,8 +137,30 @@ export interface PageState {
   lovs?: Record<string, LovPage>;
   /** Items whose list depends on other items the viewer can change (#122): item → parents. */
   lov_parents?: Record<string, string[]>;
+  /** The file of each visible file item that holds one, by qualified name (E06-015). */
+  files?: Record<string, FileLink>;
   revision: number;
 }
+
+/** A stored file of a file item, with a short-lived signed download link (E06-015). */
+export interface FileLink {
+  id: string;
+  name: string;
+  size: number;
+  content_type: string;
+  expires: number;
+  signature: string;
+}
+
+/** Outcome of an upload, as returned by the server action to the form. */
+export type UploadOutcome =
+  | { ok: true; id: string; name: string; size: number; content_type: string }
+  | { ok: false; message: string };
+
+/** Outcome of saving an editable grid's batch (E06-010). */
+export type GridSaveOutcome =
+  | { ok: true; inserted: number; updated: number; deleted: number }
+  | { ok: false; errors: ItemError[]; message: string };
 
 /** `GET …/regions/{id}/rows`: one page of a report region (E06-009). */
 export interface ReportRows {
@@ -165,6 +187,8 @@ export interface ItemError {
   item: string;
   validation: string;
   message: string;
+  /** Editable grids: the batch entry the error belongs to (E06-010). */
+  row?: { change: "insert" | "update" | "delete"; index: number };
 }
 
 /** Outcome of a page submit, as returned by the server action to the form. */
@@ -174,6 +198,7 @@ export type SubmitOutcome =
       operation: "create" | "update" | "delete" | "cancel" | "none";
       key: string | null;
       items: ItemValues | null;
+      files?: Record<string, FileLink>;
       redirect: string | null;
     }
   | { ok: false; errors: ItemError[]; message: string };

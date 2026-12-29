@@ -21,6 +21,8 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Approval request emails, caught by the stack's Mailpit (Phase 3) | job `mail.approval_request` |
 | REST API with an OpenAPI document, under the same roles and row policies; the status stays the workflow's (Phase 3) | `rest_api`, `/api/v1/rest/purchase-request` |
 | Custom endpoint: requests and amounts per department and status, by status and date (Phase 3) | endpoint `request_totals`, `/v1/request_totals` |
+| Editable grid: the request's lines added, changed and deleted inline, saved in one transaction (Phase 4) | region `request_lines`, table `purchase_request_lines` |
+| File item: a PDF or picture attachment checked by content and size, downloaded with a signed link (Phase 4) | item `attachment`, column `attachment_id` |
 
 ## Run it
 
@@ -73,7 +75,13 @@ Open <http://localhost:3000/apps/purchase-request>.
    press **Export CSV**. rina cannot open it.
 8. Sign in as **hana**: the same report shows HR's requests only, and the link to one of andi's
    requests answers *not found*. rina and fajar see every department.
-9. Sign out: the old session cookie no longer works.
+9. As **andi**, open a saved request. Under **Lines**, press **Add row**, fill in an item, a
+   quantity and a unit, change a quantity in another row and press **Delete** on a third, then
+   **Save rows**: all of it is saved in one transaction, or nothing when a row is not valid (the
+   error shows on its cell). Choose a PDF under **Attachment** and **Save**: opened again, the
+   request offers the file as a download. A file named `.pdf` that is really HTML or a program is
+   refused, and so is one over 5 MB.
+10. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).

@@ -107,7 +107,7 @@ export function newApplication(input: NewApplicationInput): Definition {
   if (input.timezone) settings.timezone = input.timezone;
   if (input.locale) settings.locale = input.locale;
   return {
-    schema_version: "1.4",
+    schema_version: "1.5",
     application: {
       id: input.id,
       name: input.name,

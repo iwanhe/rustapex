@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-shared";
 import type { AuditPage } from "./audit";
 import type { Definition, MetadataIssue } from "./builder/definition";
+import type { GridBatch, GridData } from "./grid";
 import type { Page } from "./metadata.generated";
 import type { ReportQuery, ReportSettings } from "./report-view";
 import type {
@@ -18,6 +19,8 @@ import type {
   WorkflowHistory,
   PageState,
   ReportRows,
+  GridSaveOutcome,
+  UploadOutcome,
   RuntimePageEntry,
   SubmitOutcome,
   TaskDecision,
@@ -442,8 +445,94 @@ export async function submitPage(
     operation: json.operation as Extract<SubmitOutcome, { ok: true }>["operation"],
     key: (json.key as string | null) ?? null,
     items: (json.items as Extract<SubmitOutcome, { ok: true }>["items"]) ?? null,
+    files: (json.files as Extract<SubmitOutcome, { ok: true }>["files"]) ?? {},
     redirect: (json.redirect as string | null) ?? null,
   };
+}
+
+// --- editable grids (E06-010) and files (E06-015) ------------------------------------------
+
+const gridPath = (slug: string, regionId: string) =>
+  `/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/grid`;
+
+/** An editable grid's columns and rows; the master is the record the page state opened. */
+export async function getGrid(slug: string, regionId: string, path: string): Promise<GridData> {
+  return request(`${gridPath(slug, regionId)}?${new URLSearchParams({ path }).toString()}`, { session: true });
+}
+
+/** Saves a grid's batch in one transaction; validation errors come back with their rows. */
+export async function saveGrid(
+  slug: string,
+  regionId: string,
+  csrfToken: string,
+  body: GridBatch & { path: string },
+): Promise<GridSaveOutcome> {
+  const res = await send(gridPath(slug, regionId), {
+    method: "POST",
+    session: true,
+    body,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  const json = (await res.json().catch(() => null)) as (ErrorBody & Record<string, unknown>) | null;
+  if (res.status === 422 && json?.error?.code === "validation_failed") {
+    return { ok: false, errors: json.error.items ?? [], message: json.error.message ?? "Some rows are not valid." };
+  }
+  if (!res.ok || json === null) throw failureFrom(res, json);
+  return {
+    ok: true,
+    inserted: Number(json.inserted ?? 0),
+    updated: Number(json.updated ?? 0),
+    deleted: Number(json.deleted ?? 0),
+  };
+}
+
+/** Sends a file's bytes for a file item; the server checks its size, type and content. */
+export async function uploadFile(
+  slug: string,
+  csrfToken: string,
+  target: { path: string; item: string; name: string },
+  bytes: ArrayBuffer,
+): Promise<UploadOutcome> {
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    ...(await forwardedHeaders(true)),
+    "content-type": "application/octet-stream",
+    "x-csrf-token": csrfToken,
+  };
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl()}/api/v1/runtime/apps/${enc(slug)}/files?${new URLSearchParams(target).toString()}`, {
+      method: "POST",
+      headers,
+      body: bytes,
+      cache: "no-store",
+      redirect: "manual",
+    });
+  } catch {
+    throw new ApiError(502, "server_unreachable", `RustAPEX server is not reachable at ${baseUrl()}`, null);
+  }
+  const json = (await res.json().catch(() => null)) as (ErrorBody & Record<string, unknown>) | null;
+  if (res.status === 422 && json?.error?.code === "validation_failed") {
+    return { ok: false, message: json.error.items?.[0]?.message ?? json.error.message ?? "The file was refused." };
+  }
+  if (!res.ok || json === null) throw failureFrom(res, json);
+  return {
+    ok: true,
+    id: String(json.id),
+    name: String(json.name),
+    size: Number(json.size),
+    content_type: String(json.content_type),
+  };
+}
+
+/** A stored file through its signed link; the server checks the link, not the session. */
+export async function downloadFile(slug: string, id: string, expires: string, signature: string): Promise<Response> {
+  const query = new URLSearchParams({ expires, signature });
+  const res = await send(`/api/v1/runtime/apps/${enc(slug)}/files/${enc(id)}?${query.toString()}`, {
+    extraHeaders: { accept: "*/*" },
+  });
+  if (!res.ok) throw await failure(res);
+  return res;
 }
 
 // --- workflow (E09-003) ------------------------------------------------------------------

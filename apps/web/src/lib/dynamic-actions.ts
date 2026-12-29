@@ -186,7 +186,9 @@ export function browserSteps(page: Page, event: "change" | "click" | "load", tar
 
 /** Every item of the page, in page order. */
 export function pageItems(page: Page): Item[] {
-  const walk = (regions: Region[]): Item[] => regions.flatMap((r) => [...(r.items ?? []), ...walk(r.regions ?? [])]);
+  // An editable grid's items are its columns, bound per row: not page items (E06-010).
+  const walk = (regions: Region[]): Item[] =>
+    regions.flatMap((r) => [...(r.type === "editable_grid" ? [] : (r.items ?? [])), ...walk(r.regions ?? [])]);
   return walk(page.regions ?? []);
 }
 
