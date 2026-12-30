@@ -12,7 +12,8 @@ test("the dashboard draws charts, KPIs, cards in tabs and a dialog from the view
   await signIn(hana, "hana", DASHBOARD);
   await expect(hana.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
   await expect(hana.getByRole("region", { name: "Waiting for approval" }).locator("[data-kpi-value]")).toHaveText(/^\d+$/);
-  await expect(hana.getByRole("region", { name: "Approved amount (IDR)" }).locator("[data-kpi-value]")).toHaveText(/^[\d.]+$/);
+  // The demo data has no approved HR request: a sum over no rows shows a dash, not 0.
+  await expect(hana.getByRole("region", { name: "Approved amount (IDR)" }).locator("[data-kpi-value]")).toHaveText(/^([\d.]+|—)$/);
 
   const byStatus = hana.getByRole("region", { name: "Requests by status" });
   await expect(byStatus.getByRole("img")).toBeVisible();
@@ -44,6 +45,8 @@ test("the dashboard draws charts, KPIs, cards in tabs and a dialog from the view
   await signIn(rina, "rina", DASHBOARD);
   const all = rina.getByRole("region", { name: "Amount by department" }).getByRole("rowheader");
   await expect(all).toHaveCount(6);
+  // IT has approved requests: the figure is a sum with Indonesian grouping (999G999G999G990).
+  await expect(rina.getByRole("region", { name: "Approved amount (IDR)" }).locator("[data-kpi-value]")).toHaveText(/^\d{1,3}(\.\d{3})+$/);
 });
 
 test("the runtime takes the chosen theme's tokens (E12-002)", async ({ page }) => {
