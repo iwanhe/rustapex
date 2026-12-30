@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { issuesByInspectorField, TAB_LABELS, type Editor, type InspectorField, type InspectorTab, type Option } from "@/lib/builder/inspector";
 import type { ActionState } from "@/lib/builder/state";
@@ -40,6 +40,11 @@ const input =
  * schema before saving, and refused fields show their message next to them.
  */
 export function InspectorPanel({ data, canWrite, tabHref, state, pending, action, hidden }: Props) {
+  // A new form for every answer of the server: React resets a form after its action, and a
+  // select keeps only the default it was first rendered with, so a refused edit would come
+  // back with its selects reset instead of showing what was sent.
+  const [answer, setAnswer] = useState({ state, n: 0 });
+  if (answer.state !== state) setAnswer({ state, n: answer.n + 1 });
   if (!data) {
     return (
       <section aria-labelledby="inspector-title" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -82,7 +87,7 @@ export function InspectorPanel({ data, canWrite, tabHref, state, pending, action
         <p className="mt-2 text-xs text-amber-800">{data.discoveryNote}</p>
       )}
       <form
-        key={`${data.ref}-${data.tab}`}
+        key={`${data.ref}-${data.tab}-${answer.n}`}
         action={action}
         aria-label={`${TAB_LABELS[data.tab]} properties of ${data.label}`}
         className="mt-3 flex flex-col gap-3"

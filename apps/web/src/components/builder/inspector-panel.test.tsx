@@ -114,6 +114,32 @@ describe("InspectorPanel (E08-007)", () => {
     expect(screen.getByText("Too long.")).toBeTruthy();
   });
 
+  it("shows a refused select's value after an edit, not the one it was first drawn with (#131)", () => {
+    const props = (state: ActionState) => ({
+      data: data(),
+      canWrite: true,
+      tabHref: (tab: InspectorTab) => `/designer?sel=item:amount&tab=${tab}`,
+      pending: false,
+      action: () => {},
+      hidden: () => null,
+      state,
+    });
+    const { rerender } = render(<InspectorPanel {...props(IDLE)} />);
+    const type = () => (screen.getByRole("combobox", { name: /Type/ }) as HTMLSelectElement).value;
+    expect(type()).toBe("number");
+    rerender(
+      <InspectorPanel
+        {...props({
+          status: "error",
+          message: "Refused.",
+          issues: [{ kind: "inspector", path: "label", message: "Refused." }],
+          values: { op: "set_properties", "f.label": "", "f.type": "text" },
+        })}
+      />,
+    );
+    expect(type()).toBe("text");
+  });
+
   it("lets a reader look without editing", () => {
     panel({ canWrite: false });
     expect((screen.getByRole("textbox", { name: "Label" }) as HTMLInputElement).disabled).toBe(true);
