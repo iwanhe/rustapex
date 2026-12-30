@@ -16,7 +16,9 @@ signed yet; that remains for later.
 ## Decision
 
 1. **A maintainer's tag is the only trigger.** `.github/workflows/release.yml` publishes when a
-   tag `v<semver>` is pushed; nothing else creates tags or releases. Before building it checks
+   tag `v<semver>` is pushed; nothing else creates tags. The tag may come from Git or from
+   publishing a release on GitHub; the workflow creates the release, or attaches the files to
+   the one that exists and keeps the maintainer's text (`scripts/release/publish.sh`). Before building it checks
    that the tag, the workspace version in `Cargo.toml` and the chart's `version`/`appVersion` are
    equal and that `CHANGELOG.md` has a `## [<version>]` section, which becomes the release notes
    (`scripts/release/prepare.sh`). A version with a suffix (`0.5.0-rc.1`) is a pre-release and
