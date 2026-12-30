@@ -1,0 +1,9 @@
+{ "page": { "id": "dashboard", "page_number": 30, "name": "Dashboard", "path": "/dashboard",
+    "regions": [ { "id": "filters", "type": "region", "items": [
+      { "name": "department", "type": "text" } ] } ] },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": ["status"],
+             "filters": [ { "column": "department", "operator": "equals", "bind": "P30_DEPARTMENT" } ],
+             "group_by": ["status"],
+             "aggregates": [ { "function": "count", "as": "requests" },
+                             { "function": "sum", "column": "amount", "as": "total_amount" } ] } }

@@ -371,7 +371,7 @@ async fn purchase_request_phase_1_acceptance(pool: PgPool) {
         &("andi".into(), "record".into())
     );
 
-    // The requester sees the CREATE button and both menu entries.
+    // The requester sees the CREATE button and all three menu entries.
     let list = demo
         .get(&format!("{API}/page?path=/requests"), Some(&andi))
         .await;
@@ -385,7 +385,7 @@ async fn purchase_request_phase_1_acceptance(pool: PgPool) {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
     );
 
     // Approvers and finance see the report, but neither the form page nor its button/link.
@@ -403,11 +403,50 @@ async fn purchase_request_phase_1_acceptance(pool: PgPool) {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(pages, ["request_list"], "no link to the form page");
+        assert_eq!(
+            pages,
+            ["request_list", "dashboard"],
+            "no link to the form page"
+        );
         let menu = &shell.json["application"]["navigation"]["items"];
-        assert_eq!(menu.as_array().unwrap().len(), 1, "{menu}");
+        assert_eq!(menu.as_array().unwrap().len(), 2, "{menu}");
         assert_eq!(demo.rows(viewer, "total=true").await["total"], 40);
     }
+
+    // The dashboard (schema 1.6): the same figures through the row policies. Approvers bypass
+    // the department policy and count every request; a requester of HR only HR's.
+    let counted = |reply: &Value| -> i64 {
+        reply["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row[1].as_i64().unwrap())
+            .sum()
+    };
+    let chart = format!("{API}/regions/requests_by_status/rows");
+    let all = demo.get(&chart, Some(&rina)).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.json);
+    assert_eq!(counted(&all.json), 40, "{}", all.json);
+    let dina = demo.user("dina", &["APP_USER"]).await;
+    sqlx::query(
+        "delete from user_attributes where value <> 'HR'
+            and user_id = (select id from platform_users where username = 'dina')",
+    )
+    .execute(&demo.pool)
+    .await
+    .unwrap();
+    let hr: i64 =
+        sqlx::query_scalar("select count(*) from purchase_requests where department = 'HR'")
+            .fetch_one(&demo.pool)
+            .await
+            .unwrap();
+    let own = demo.get(&chart, Some(&dina)).await;
+    assert_eq!(counted(&own.json), hr, "{}", own.json);
+    assert!(hr < 40);
+    assert_eq!(
+        demo.get(API, Some(&rina)).await.json["application"]["theme"]["id"],
+        "harbor"
+    );
 
     // AC-08: 403 on the form page and on a direct API call, each a security audit event.
     let before = demo.audit("access_denied").await.len();

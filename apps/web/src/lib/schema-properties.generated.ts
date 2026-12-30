@@ -507,6 +507,7 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
       },
       "select": {
         "required": true,
+        "description": "Columns read. With `aggregates` or `group_by` (schema 1.6), every selected column must be grouped; it may be empty when only aggregates are read.",
         "type": "array",
         "element": {
           "required": true,
@@ -516,7 +517,6 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "pattern": "^[a-z_][a-z0-9_]*$",
           "maxLength": 63
         },
-        "minItems": 1,
         "uniqueItems": true
       },
       "filters": {
@@ -524,12 +524,68 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "description": "Conditions combined with AND.",
         "type": "array",
         "shape": "query_filter"
+      },
+      "group_by": {
+        "required": false,
+        "description": "Columns the rows are grouped by (schema 1.6).",
+        "type": "array",
+        "element": {
+          "required": true,
+          "description": "Database column or table name (unquoted identifier).",
+          "type": "string",
+          "format": "column_name",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "uniqueItems": true
+      },
+      "aggregates": {
+        "required": false,
+        "description": "Aggregated output columns (schema 1.6), after the selected ones; at most 10.",
+        "type": "array",
+        "shape": "query_builder.aggregates[]"
       }
     },
     "required": [
       "type",
       "source",
       "select"
+    ],
+    "when": []
+  },
+  "query_builder.aggregates[]": {
+    "properties": {
+      "function": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "count",
+          "sum",
+          "avg",
+          "min",
+          "max"
+        ]
+      },
+      "column": {
+        "required": false,
+        "description": "The column aggregated; `count` without one counts rows.",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "as": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "function",
+      "as"
     ],
     "when": []
   },
@@ -698,7 +754,12 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "breadcrumb",
           "alert",
           "workflow_history",
-          "editable_grid"
+          "editable_grid",
+          "chart",
+          "kpi",
+          "cards",
+          "tabs",
+          "modal"
         ]
       },
       "title": {
@@ -766,6 +827,30 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "type": "object",
         "shape": "region.grid"
       },
+      "chart": {
+        "required": false,
+        "description": "Chart regions only (schema 1.6, E06-011): how the rows are drawn. The first rows of the source, in its order, are the points.",
+        "type": "object",
+        "shape": "region.chart"
+      },
+      "kpi": {
+        "required": false,
+        "description": "KPI regions only (schema 1.6, E06-011): one figure from the first row of the source.",
+        "type": "object",
+        "shape": "region.kpi"
+      },
+      "cards": {
+        "required": false,
+        "description": "Cards regions only (schema 1.6, E06-014): each row of the source as a card.",
+        "type": "object",
+        "shape": "region.cards"
+      },
+      "modal": {
+        "required": false,
+        "description": "Modal regions only (schema 1.6, E06-014): the button that opens the dialog with the child regions.",
+        "type": "object",
+        "shape": "region.modal"
+      },
       "items": {
         "required": false,
         "type": "array",
@@ -786,6 +871,101 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
     "required": [
       "id",
       "type"
+    ],
+    "when": []
+  },
+  "region.cards": {
+    "properties": {
+      "title_column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "body_column": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "badge_column": {
+        "required": false,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "meta_columns": {
+        "required": false,
+        "description": "At most 4 further columns, shown small.",
+        "type": "array",
+        "element": {
+          "required": true,
+          "description": "Database column or table name (unquoted identifier).",
+          "type": "string",
+          "format": "column_name",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "title_column"
+    ],
+    "when": []
+  },
+  "region.chart": {
+    "properties": {
+      "type": {
+        "required": true,
+        "type": "enum",
+        "enum": [
+          "bar",
+          "line",
+          "pie"
+        ]
+      },
+      "label_column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "value_columns": {
+        "required": true,
+        "description": "One series per column, at most 5 (a pie chart takes one).",
+        "type": "array",
+        "element": {
+          "required": true,
+          "description": "Database column or table name (unquoted identifier).",
+          "type": "string",
+          "format": "column_name",
+          "pattern": "^[a-z_][a-z0-9_]*$",
+          "maxLength": 63
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      },
+      "max_points": {
+        "required": false,
+        "description": "Most points drawn (default 50).",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      }
+    },
+    "required": [
+      "type",
+      "label_column",
+      "value_columns"
     ],
     "when": []
   },
@@ -820,6 +1000,49 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "type": "integer",
         "minimum": 1,
         "maximum": 1000
+      }
+    },
+    "required": [],
+    "when": []
+  },
+  "region.kpi": {
+    "properties": {
+      "value_column": {
+        "required": true,
+        "description": "Database column or table name (unquoted identifier).",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "caption_column": {
+        "required": false,
+        "description": "A column whose value is shown under the figure, e.g. a period.",
+        "type": "string",
+        "format": "column_name",
+        "pattern": "^[a-z_][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "format_mask": {
+        "required": false,
+        "description": "Number format mask of the figure.",
+        "type": "string",
+        "maxLength": 50
+      }
+    },
+    "required": [
+      "value_column"
+    ],
+    "when": []
+  },
+  "region.modal": {
+    "properties": {
+      "open_label": {
+        "required": false,
+        "type": "string",
+        "format": "label",
+        "minLength": 1,
+        "maxLength": 200
       }
     },
     "required": [],

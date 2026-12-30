@@ -97,8 +97,8 @@ describe("palette (E08-004)", () => {
   it("offers every type of the active schema under its category", () => {
     const entries = paletteEntries();
     const of = (category: string) => entries.filter((e) => e.category === category).map((e) => e.type);
-    expect(of("Layout")).toEqual(["container", "region", "breadcrumb", "alert", "workflow_history"]);
-    expect(of("Data")).toEqual(["form", "report", "interactive_report", "editable_grid"]);
+    expect(of("Layout")).toEqual(["container", "region", "breadcrumb", "alert", "workflow_history", "tabs", "modal"]);
+    expect(of("Data")).toEqual(["form", "report", "interactive_report", "editable_grid", "chart", "kpi", "cards"]);
     expect(of("Items")).toEqual([...SCHEMA_ENUMS.item]);
     expect(entries.filter((e) => e.category === "Actions")).toHaveLength(
       SCHEMA_ENUMS.button.length + SCHEMA_ENUMS.validation.length + SCHEMA_ENUMS.dynamic_action.length,

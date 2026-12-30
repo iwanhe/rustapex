@@ -25,6 +25,9 @@ pub struct ApplicationDefinition {
     /// REST API (schema 1.4, E11-001).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rest_api: Option<RestApi>,
+    /// Themes (schema 1.6, E12-002): tokens only, chosen with `application.settings.theme`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<Theme>,
 }
 
 /// The application's REST API (E11-001, ADR-0031).
@@ -183,6 +186,14 @@ pub struct RowCondition {
 }
 
 impl ApplicationDefinition {
+    /// The theme `application.settings.theme` names (schema 1.6, E12-002); `None` for the
+    /// built-in `default` look.
+    #[must_use]
+    pub fn theme(&self) -> Option<&Theme> {
+        let id = self.application.settings.as_ref()?.theme.as_deref()?;
+        self.themes.iter().find(|t| t.id == id)
+    }
+
     /// The page opened at the application root: `home_page` if set, otherwise the first page.
     #[must_use]
     pub fn home_page(&self) -> Option<&Page> {
@@ -416,6 +427,18 @@ pub struct Region {
     /// Editable grid regions (schema 1.5, E06-010): how the grid edits its table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridOptions>,
+    /// Chart regions (schema 1.6, E06-011): how the source's rows are drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartOptions>,
+    /// KPI regions (schema 1.6, E06-011): the figure read from the source's first row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kpi: Option<KpiOptions>,
+    /// Cards regions (schema 1.6, E06-014): which columns make up a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<CardsOptions>,
+    /// Modal regions (schema 1.6, E06-014): the button that opens the dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modal: Option<ModalOptions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -460,6 +483,16 @@ pub enum RegionType {
     /// Rows of a table edited in place and saved in one transaction (schema 1.5, E06-010).
     /// Its items are the grid's columns; they are not page items.
     EditableGrid,
+    /// A bar, line or pie chart of a source's rows (schema 1.6, E06-011).
+    Chart,
+    /// One figure from a source's first row (schema 1.6, E06-011).
+    Kpi,
+    /// A source's rows as cards (schema 1.6, E06-014).
+    Cards,
+    /// Child regions shown one at a time; each child is a tab (schema 1.6, E06-014).
+    Tabs,
+    /// Child regions in a dialog opened by a button (schema 1.6, E06-014).
+    Modal,
 }
 
 impl RegionType {
@@ -468,9 +501,151 @@ impl RegionType {
     pub fn requires_source(self) -> bool {
         matches!(
             self,
-            Self::Form | Self::Report | Self::InteractiveReport | Self::EditableGrid
+            Self::Form
+                | Self::Report
+                | Self::InteractiveReport
+                | Self::EditableGrid
+                | Self::Chart
+                | Self::Kpi
+                | Self::Cards
         )
     }
+
+    /// Read-only components whose rows come from the report endpoint (a page of the source,
+    /// in its order, under the viewer's row policies).
+    #[must_use]
+    pub fn reads_rows(self) -> bool {
+        matches!(
+            self,
+            Self::Report | Self::InteractiveReport | Self::Chart | Self::Kpi | Self::Cards
+        )
+    }
+
+    /// Components introduced by schema 1.6.
+    #[must_use]
+    pub fn since_1_6(self) -> bool {
+        matches!(
+            self,
+            Self::Chart | Self::Kpi | Self::Cards | Self::Tabs | Self::Modal
+        )
+    }
+}
+
+/// How a chart region draws its rows (schema 1.6, E06-011).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartOptions {
+    #[serde(rename = "type")]
+    pub kind: ChartType,
+    pub label_column: String,
+    pub value_columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_points: Option<u32>,
+}
+
+impl ChartOptions {
+    /// Default and upper bound of [`Self::max_points`].
+    pub const DEFAULT_MAX_POINTS: u32 = 50;
+    pub const MAX_POINTS: u32 = 500;
+
+    #[must_use]
+    pub fn point_limit(&self) -> u32 {
+        self.max_points.unwrap_or(Self::DEFAULT_MAX_POINTS)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartType {
+    Bar,
+    Line,
+    Pie,
+}
+
+/// The figure of a KPI region (schema 1.6, E06-011).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KpiOptions {
+    pub value_column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_mask: Option<String>,
+}
+
+/// The columns of a card (schema 1.6, E06-014).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardsOptions {
+    pub title_column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta_columns: Vec<String>,
+}
+
+impl CardsOptions {
+    /// Every column a card shows, title first.
+    pub fn columns(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.title_column)
+            .chain(self.body_column.iter())
+            .chain(self.badge_column.iter())
+            .chain(self.meta_columns.iter())
+    }
+}
+
+/// The button of a modal region (schema 1.6, E06-014).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModalOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_label: Option<String>,
+}
+
+/// A theme (schema 1.6, E12-002): colour, font and radius tokens. No CSS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theme {
+    pub id: String,
+    pub name: String,
+    pub colors: ThemeColors,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<ThemeFont>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<ThemeRadius>,
+}
+
+/// Colours of a theme as `#rrggbb`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeColors {
+    pub primary: String,
+    pub on_primary: String,
+    pub background: String,
+    pub surface: String,
+    pub text: String,
+    pub muted: String,
+    pub border: String,
+    pub danger: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeFont {
+    System,
+    Serif,
+    Monospace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeRadius {
+    None,
+    Small,
+    Medium,
+    Large,
 }
 
 /// How an editable grid edits its table (schema 1.5, E06-010).
@@ -622,9 +797,55 @@ impl SqlDialect {
 #[serde(deny_unknown_fields)]
 pub struct QueryBuilder {
     pub source: QueryTable,
+    #[serde(default)]
     pub select: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<QueryFilter>,
+    /// Grouping columns (schema 1.6, E06-011).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_by: Vec<String>,
+    /// Aggregated output columns (schema 1.6, E06-011), after the selected ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aggregates: Vec<Aggregate>,
+}
+
+impl QueryBuilder {
+    /// The query's output columns, in order: the selected ones, then the aggregates.
+    #[must_use]
+    pub fn output_columns(&self) -> Vec<String> {
+        self.select
+            .iter()
+            .cloned()
+            .chain(self.aggregates.iter().map(|a| a.alias.clone()))
+            .collect()
+    }
+
+    /// Whether the query groups its rows (schema 1.6).
+    #[must_use]
+    pub fn is_aggregate(&self) -> bool {
+        !self.group_by.is_empty() || !self.aggregates.is_empty()
+    }
+}
+
+/// `function(column) as alias` in a query builder (schema 1.6, E06-011).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aggregate {
+    pub function: AggregateFunction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    #[serde(rename = "as")]
+    pub alias: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregateFunction {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

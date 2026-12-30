@@ -164,15 +164,16 @@ async fn access(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Paged rows of a report region. Query: `page`, `page_size`, `sort` (comma list, `-` for
-/// descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte), `q` (search),
-/// `columns` (comma list of the columns to return, E06-013), `total`.
+/// Paged rows of a report, chart, KPI or cards region. Query: `page`, `page_size`, `sort` (comma
+/// list, `-` for descending), repeated `filter=column:op:value` (`op`: eq, contains, gte, lte),
+/// `q` (search), `columns` (comma list of the columns to return, E06-013), `total`. A chart reads
+/// its first `max_points` rows and a KPI its first row, in the source's order (schema 1.6).
 #[utoipa::path(
     get,
     path = "/apps/{slug}/regions/{region}/rows",
     tag = "runtime",
     operation_id = "runtime_region_rows",
-    summary = "Rows of a report region (paged, sorted, filtered)",
+    summary = "Rows of a report, chart, KPI or cards region (paged, sorted, filtered)",
     params(("page" = Option<String>, Query, description = "Page number"), ("page_size" = Option<String>, Query, description = "Rows per page"), ("sort" = Option<String>, Query, description = "Columns, `-` for descending"), ("filter" = Option<String>, Query, description = "column:operator:value"), ("q" = Option<String>, Query, description = "Search text"), ("total" = Option<String>, Query, description = "Count all rows"), ("columns" = Option<String>, Query, description = "Columns to return")),
     responses((status = 200, description = "Rows", body = Object)),
     security((), ("session" = [])),
@@ -185,7 +186,7 @@ async fn region_rows(
 ) -> ApiResult<Json<Value>> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
     let (page, region) = report_region(&record, &viewer, &region_id)?;
-    let request = report_request(&params)?;
+    let request = display_request(region, report_request(&params)?);
     let result = run_report(&state, &record, &viewer, page, region, request).await?;
     let rows: Vec<Vec<Value>> = result
         .rows
@@ -205,6 +206,26 @@ async fn region_rows(
     })))
 }
 
+/// Charts and KPIs draw a fixed slice of their source (schema 1.6, E06-011): the first page of
+/// `max_points` rows (one for a KPI) in the source's own order, with no viewer filters.
+fn display_request(
+    region: &Region,
+    mut request: rustapex_data::ReportRequest,
+) -> rustapex_data::ReportRequest {
+    let size = match (region.kind, &region.chart) {
+        (RegionType::Chart, Some(chart)) => chart.point_limit(),
+        (RegionType::Kpi, _) => 1,
+        _ => return request,
+    };
+    request.page = 1;
+    request.page_size = Some(size);
+    request.filters.clear();
+    request.search = None;
+    request.sort.clear();
+    request.include_total = false;
+    request
+}
+
 /// The report region `region_id` and its page, if the viewer may see both.
 pub(super) fn report_region<'a>(
     record: &'a PublishedApp,
@@ -220,10 +241,8 @@ pub(super) fn report_region<'a>(
     if !viewer.may(page.authorization.as_ref()) || !region_visible(page, region_id, viewer) {
         return Err(viewer.denied("region"));
     }
-    if !matches!(
-        region.kind,
-        RegionType::Report | RegionType::InteractiveReport
-    ) {
+    // Reports, charts, KPIs and cards read rows the same way (schema 1.6, ADR-0038).
+    if !region.kind.reads_rows() {
         return Err(ApiError::NotFound(format!(
             "region `{region_id}` is not a report"
         )));
@@ -519,6 +538,8 @@ fn shell(def: &ApplicationDefinition, viewer: &Viewer) -> Value {
         "version": app.version,
         "description": app.description,
         "settings": app.settings,
+        // The chosen theme's tokens (schema 1.6, E12-002); null for the built-in look.
+        "theme": def.theme(),
         "navigation": navigation,
         "home_path": def.home_page().map(|p| p.path.clone()),
         // The workflow inbox (E09-003) for signed-in viewers of applications with workflows.

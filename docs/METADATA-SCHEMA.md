@@ -37,13 +37,14 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.4"          # required, quoted; "1.0" to "1.3" are still accepted
+schema_version: "1.6"          # required, quoted; "1.0" to "1.5" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
 workflows: [ … ]               # optional, schema 1.2
 row_policies: [ … ]            # optional, schema 1.3
 rest_api: { resources: [ … ], endpoints: [ … ] }   # optional, schema 1.4
+themes: [ … ]                  # optional, schema 1.6
 ```
 
 ### `application`
@@ -56,7 +57,7 @@ rest_api: { resources: [ … ], endpoints: [ … ] }   # optional, schema 1.4
 | `version` | semver | Your release number, e.g. `1.0.0`. |
 | `description` | text | Optional. |
 | `home_page` | page id | Defaults to the first page. |
-| `settings` | `{theme, timezone, locale}` | e.g. `Asia/Jakarta`, `id-ID`. `timezone` must be an IANA name exactly as the tz database spells it (`Asia/Jakarta`, `UTC`; not `WIB`, `+07:00` or `asia/jakarta`). |
+| `settings` | `{theme, timezone, locale}` | `theme` is `default` or (schema 1.6) the id of one of `themes`. e.g. `Asia/Jakarta`, `id-ID`. `timezone` must be an IANA name exactly as the tz database spells it (`Asia/Jakarta`, `UTC`; not `WIB`, `+07:00` or `asia/jakarta`). |
 | `security` | `{authentication, roles[], user_attributes[]}` | `authentication` defaults to **true**. Roles are `UPPER_SNAKE`. `user_attributes` (schema 1.3) names what administrators set per user for row policies. |
 | `navigation` | `{type, items[]}` | `side_menu` \| `top_menu` \| `none`; items `{label, page, icon?}`. |
 
@@ -100,9 +101,14 @@ share one connection pool.
 | `interactive_report` | Report with search/filter/sort | **yes** |
 | `workflow_history` | Approval trail of the page's record for one `workflow` (schema 1.2) | no |
 | `editable_grid` | Rows of a table edited in place and saved in one transaction (schema 1.5) | **yes** (a table) |
+| `chart` | Bar, line or pie chart of the source's rows (schema 1.6) | **yes** |
+| `kpi` | One figure from the source's first row (schema 1.6) | **yes** |
+| `cards` | The source's rows as cards (schema 1.6) | **yes** |
+| `tabs` | Child `regions`, one tab each, labelled by their `title` (schema 1.6) | no |
+| `modal` | Child `regions` in a dialog opened by a button (schema 1.6) | no |
 
 Common fields: `id`, `title`, `text`, `column` (1–3 for multi-column layouts), `authorization`,
-`items`, `buttons`, `regions` (containers only).
+`items`, `buttons`, `regions` (containers, tabs and modals only).
 
 `source` (table source):
 
@@ -117,7 +123,7 @@ source:
   page_size: 25
 ```
 
-A **query source** (schema **1.1**, report and interactive report regions only) reads from a
+A **query source** (schema **1.1**, report, interactive report, chart, KPI and cards regions only) reads from a
 query instead of a table ([ADR-0015](adr/0015-query-sources.md)). The query is either SQL text in
 an explicit dialect or the cross-database `query_builder`:
 
@@ -264,6 +270,106 @@ needs a form region with a table source on the page; its record is the master. A
 at least one of insert, update and delete. A save is one transaction: every row is validated
 (masks, `required`, lists), locked and checked against the version it was read at; one failing
 row saves nothing and the error names its row and column.
+
+#### Dashboards: charts, KPIs and cards (schema 1.6)
+
+`chart`, `kpi` and `cards` regions read their rows like a report: from a table or query source,
+under the viewer's authorization and row policies, with page items bound from the page state
+([ADR-0038](adr/0038-dashboards-layout-regions-and-themes.md)). They take no items or buttons.
+A **query builder** can aggregate for them:
+
+```yaml
+- id: requests_by_status
+  type: chart
+  title: Requests by status
+  source:
+    datasource: primary
+    query:
+      type: query_builder
+      source: { table: purchase_requests }
+      select: [status]                 # every selected column must be in group_by
+      group_by: [status]
+      aggregates:                      # count, sum, avg, min, max; at most 10
+        - { function: count, as: requests }          # count without a column counts rows
+        - { function: sum, column: amount, as: total }
+    order_by: [{ column: status }]
+  chart:
+    type: bar                          # bar, line or pie
+    label_column: status
+    value_columns: [requests, total]   # 1 to 5 series; a pie draws one
+    max_points: 20                     # first rows drawn, 1 to 500 (default 50)
+- id: approved_amount
+  type: kpi
+  title: Approved amount
+  source: { datasource: primary, query: { type: query_builder, source: { table: purchase_requests },
+            select: [], aggregates: [{ function: sum, column: amount, as: total }] } }
+  kpi:
+    value_column: total
+    caption_column: period             # optional, shown under the figure
+    format_mask: 999G999G990           # a number mask
+- id: recent
+  type: cards
+  title: Recent
+  source: { datasource: primary, table: purchase_requests,
+            columns: [request_number, description, status, amount], page_size: 6 }
+  cards:
+    title_column: request_number
+    body_column: description           # optional
+    badge_column: status               # optional
+    meta_columns: [amount]             # optional, at most 4
+```
+
+Every column an options object names must be read by the source: a query builder's output columns
+(`select`, then the aggregates' `as`) or a table source's `columns` when listed. A chart reads its
+first `max_points` rows and a KPI its first row, in the source's `order_by`; requests cannot page,
+filter or sort them. Cards page like a report. `chart`, `kpi`, `cards` and `modal` options belong
+to their own region type only.
+
+#### Tabs and modals (schema 1.6)
+
+```yaml
+- id: request_tabs
+  type: tabs
+  title: Requests                      # the tab list's accessible name
+  regions:                             # one tab each; every child needs a title, its label
+    - { id: recent, type: cards, title: Recent, … }
+    - { id: notes, type: region, title: Notes, text: … }
+- id: help
+  type: modal
+  title: About these figures           # required: the dialog's accessible name
+  modal: { open_label: About }         # the button's label (default: the title)
+  regions:
+    - { id: help_text, type: region, text: … }
+```
+
+Tabs and modals hold at least one region and take no source, items or buttons; a modal cannot hold
+another modal. Child regions keep their own `authorization`.
+
+### Themes (schema 1.6)
+
+A theme is tokens, never CSS. `application.settings.theme` chooses one by id, or `default` for the
+built-in look.
+
+```yaml
+themes:
+  - id: harbor                         # not `default`; unique; at most 20 themes
+    name: Harbor
+    colors:                            # all eight, each `#rrggbb`
+      primary: "#0b5394"               # buttons, the active menu entry, chart series 1
+      on_primary: "#ffffff"            # text on primary and danger
+      background: "#f4f7fa"
+      surface: "#ffffff"               # panels and cards
+      text: "#13212e"
+      muted: "#4a5867"                 # secondary text
+      border: "#cbd5df"
+      danger: "#b3261e"                # errors and destructive buttons
+    font: system                       # system, serif or monospace
+    radius: medium                     # none, small, medium or large
+```
+
+Validation checks WCAG 2.2 AA contrast (at least 4.5:1) for every text pair the runtime draws:
+`text` and `muted` on `background` and on `surface`, `on_primary` on `primary` and on `danger`,
+and `danger` on `surface`.
 
 ### Items
 
@@ -654,7 +760,7 @@ changes meaning is **breaking** and gets a new version together with a migration
 - can be rolled back.
 
 The chain lives in `rustapex_metadata::migrate` (E03-010): one step per version (1.0 → 1.1 →
-1.2 → 1.3 → 1.4 → 1.5), each working on the raw document. `migrate` checks the document in its own version
+1.2 → 1.3 → 1.4 → 1.5 → 1.6), each working on the raw document. `migrate` checks the document in its own version
 first and in the latest version last, refuses a chain that changed any `id`, and returns a report
 of the applied steps with their breaking changes (none so far). Golden tests
 (`crates/rustapex-metadata/tests/golden`) upgrade a document of every older version and compare
@@ -675,5 +781,8 @@ migration (`rustapex_metadata::upgrade`) only rewrites `schema_version`. Query s
 valid 1.2 document, `upgrade` only rewrites `schema_version`, and workflows and `workflow_history`
 regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and `security.user_attributes`
 in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and schema **1.5** adds
-`editable_grid` regions and `file` items. New applications from the Builder start at 1.5. TypeScript types for the web app are
+`editable_grid` regions and `file` items. Schema **1.6** adds `chart`, `kpi`, `cards`, `tabs` and
+`modal` regions, aggregate query builders and `themes`; its migration also resets a
+`settings.theme` other than `default`, which named nothing before (the look stays the same). New
+applications from the Builder start at 1.6. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

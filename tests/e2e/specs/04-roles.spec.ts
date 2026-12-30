@@ -9,9 +9,11 @@ for (const user of ["rina", "fajar"]) {
     // Neither the button, the menu entry nor the row links lead to the form page.
     await expect(page.getByRole("link", { name: "New Request" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: /^Open / })).toHaveCount(0);
-    // The menu: the report page, plus the approver inbox of an application with workflows (E09-003).
+    // The menu: the report page and the dashboard, plus the approver inbox of an application
+    // with workflows (E09-003).
     await expect(page.getByRole("navigation", { name: "Application" }).getByRole("link")).toHaveText([
       "Requests",
+      "Dashboard",
       "Inbox",
     ]);
 

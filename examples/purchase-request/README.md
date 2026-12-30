@@ -23,6 +23,8 @@ metadata (`app.yaml`) on top of an ordinary PostgreSQL table (`schema.sql`).
 | Custom endpoint: requests and amounts per department and status, by status and date (Phase 3) | endpoint `request_totals`, `/v1/request_totals` |
 | Editable grid: the request's lines added, changed and deleted inline, saved in one transaction (Phase 4) | region `request_lines`, table `purchase_request_lines` |
 | File item: a PDF or picture attachment checked by content and size, downloaded with a signed link (Phase 4) | item `attachment`, column `attachment_id` |
+| Dashboard: KPIs and bar and pie charts from aggregate queries, cards in tabs, a dialog, all under the row policies (Phase 4) | page `dashboard` |
+| Theme: colour, font and radius tokens checked for contrast (Phase 4) | `themes`, `application.settings.theme` |
 
 ## Run it
 
@@ -81,7 +83,12 @@ Open <http://localhost:3000/apps/purchase-request>.
    error shows on its cell). Choose a PDF under **Attachment** and **Save**: opened again, the
    request offers the file as a download. A file named `.pdf` that is really HTML or a program is
    refused, and so is one over 5 MB.
-10. Sign out: the old session cookie no longer works.
+10. As **hana**, open **Dashboard**. The KPIs, the bar chart and the pie chart count HR's
+    requests only; as **rina** the pie shows every department. Switch between the **Recent** and
+    **Notes** tabs with the mouse or the arrow keys, and open **About these figures**: the dialog
+    keeps the focus until you close it or press Escape. The blue buttons and menu come from the
+    `harbor` theme; set `settings.theme: default` and publish again to see the built-in look.
+11. Sign out: the old session cookie no longer works.
 
 The same scenario runs in CI as an API test (`crates/rustapex-server/tests/purchase_request.rs`)
 and in the browser (`tests/e2e`).

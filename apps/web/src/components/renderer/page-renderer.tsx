@@ -24,8 +24,10 @@ import type { HistoryView } from "@/lib/workflow-history";
 
 import { namedValues } from "@/lib/dynamic-actions";
 
+import { CardsRegion, ChartRegion, KpiRegion } from "./dashboard-regions";
 import { EditableGrid, type GridView } from "./editable-grid";
 import { EditableForm, type FormBinding } from "./form-region";
+import { ModalLayout, TabsLayout } from "./layout-regions";
 import { ActionRegion, PageActions } from "./page-actions";
 import { ReportSettingsControls, type ReportSettingsActions } from "./report-settings";
 import { WorkflowHistoryRegion } from "./workflow-history-region";
@@ -49,8 +51,10 @@ export interface RenderContext {
   page: Page;
   /** Page state of the page's form region, when the page is bound (E04-007). */
   form?: FormBinding;
-  /** Rows of the page's report regions, by region id (E06-009). */
+  /** Rows of the page's report, chart, KPI and cards regions, by region id (E06-009). */
   reports?: Record<string, ReportView>;
+  /** The application's locale, for number masks of KPI figures (schema 1.6). */
+  locale?: string | null;
   /** Saving interactive report settings (E06-013): the runtime, for signed-in users only. */
   reportSettings?: ReportSettingsActions;
   /** The open record's approval trail, by workflow history region id (E09-007). */
@@ -106,6 +110,13 @@ export const componentRegistry: Record<Region["type"], RegionComponent> = {
   interactive_report: ReportRegion,
   workflow_history: HistoryRegion,
   editable_grid: GridRegion,
+  chart: ({ region, ctx }) => <ChartRegion region={region} view={ctx.reports?.[region.id]} />,
+  kpi: ({ region, ctx }) => <KpiRegion region={region} view={ctx.reports?.[region.id]} locale={ctx.locale} />,
+  cards: ({ region, ctx }) => (
+    <CardsRegion region={region} view={ctx.reports?.[region.id]} base={pageHref(ctx, ctx.page.path)} />
+  ),
+  tabs: TabsRegion,
+  modal: ModalRegion,
 };
 
 /** Whether the page's dynamic actions run (E04-006): the runtime only, not the designer or preview. */
@@ -225,6 +236,38 @@ function ContainerRegion({ region, ctx }: { region: Region; ctx: RenderContext }
       ))}
       <Buttons region={region} ctx={ctx} />
     </div>
+  );
+}
+
+/** Child regions, one tab each, labelled by their titles (schema 1.6, E06-014). */
+function TabsRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  const panels = (region.regions ?? []).map((child) => ({
+    id: child.id,
+    label: child.title ?? humanize(child.id),
+    node: <RegionRenderer region={child} ctx={ctx} />,
+  }));
+  if (panels.length === 0) return null;
+  return <TabsLayout id={region.id} label={region.title ?? humanize(region.id)} panels={panels} />;
+}
+
+/**
+ * Child regions in a dialog behind a button (schema 1.6, E06-014). The Page Designer shows the
+ * children in place, so they can be selected and edited.
+ */
+function ModalRegion({ region, ctx }: { region: Region; ctx: RenderContext }) {
+  const title = region.title ?? humanize(region.id);
+  const children = (region.regions ?? []).map((child) => <RegionRenderer key={child.id} region={child} ctx={ctx} />);
+  if (ctx.designer) {
+    return (
+      <Panel region={region}>
+        <div className="flex flex-col gap-4">{children}</div>
+      </Panel>
+    );
+  }
+  return (
+    <ModalLayout id={region.id} title={title} openLabel={region.modal?.open_label ?? title}>
+      {children}
+    </ModalLayout>
   );
 }
 
@@ -740,9 +783,9 @@ function ItemField({ item, qualified }: { item: Item; qualified: string }) {
 }
 
 const buttonStyles: Record<NonNullable<Button["style"]>, string> = {
-  primary: "bg-slate-900 text-white hover:bg-slate-700",
+  primary: "bg-primary text-on-primary hover:opacity-90",
   secondary: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
-  danger: "bg-rose-600 text-white hover:bg-rose-500",
+  danger: "bg-danger text-on-primary hover:opacity-90",
 };
 
 function Buttons({ region, ctx }: { region: Region; ctx: RenderContext }) {

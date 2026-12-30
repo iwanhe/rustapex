@@ -96,6 +96,11 @@ export const LAYOUT: Record<ComponentKind, [string, InspectorTab][]> = {
     ["row_link", "behavior"],
     // Editable grids (schema 1.5): shown and kept as they are until they get an editor.
     ["grid", "behavior"],
+    // Dashboards and modals (schema 1.6): shown and kept as they are until they get an editor.
+    ["chart", "appearance"],
+    ["kpi", "appearance"],
+    ["cards", "appearance"],
+    ["modal", "behavior"],
     ["authorization", "security"],
   ],
   item: [

@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::mask::FormatMask;
 use crate::model::{
-    ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ConditionOperator,
-    DynamicAction, Item, ItemType, Lov, Page, Query, QuerySource, Region, RegionSource, RegionType,
-    RestEndpoint, Validation, ValidationType, Workflow, WorkflowAssignee, WorkflowCondition,
-    WorkflowNext, WorkflowSla, WorkflowStep, WorkflowStepType,
+    ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ChartType, ConditionOperator,
+    DynamicAction, Item, ItemType, Lov, Page, Query, QueryBuilder, QuerySource, Region,
+    RegionSource, RegionType, RestEndpoint, Validation, ValidationType, Workflow, WorkflowAssignee,
+    WorkflowCondition, WorkflowNext, WorkflowSla, WorkflowStep, WorkflowStepType,
 };
 use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
@@ -68,6 +68,7 @@ impl Checker<'_> {
             .map(|s| s.roles.iter().map(String::as_str).collect())
             .unwrap_or_default();
         self.check_roles_declared(&declared_roles);
+        self.themes();
 
         for (name, ds) in &self.def.datasources {
             if !ds
@@ -469,6 +470,7 @@ impl Checker<'_> {
         self.workflow_history(page, region, &rbase);
         self.editable_grid(page, region, &rbase);
         self.file_items(region, &rbase);
+        self.display_region(region, &rbase);
         match &region.source {
             None if region.kind.requires_source() => {
                 self.push(
@@ -557,10 +559,15 @@ impl Checker<'_> {
                 }
             }
         }
-        if !region.regions.is_empty() && region.kind != crate::model::RegionType::Container {
+        if !region.regions.is_empty()
+            && !matches!(
+                region.kind,
+                RegionType::Container | RegionType::Tabs | RegionType::Modal
+            )
+        {
             self.push(
                 format!("{rbase}/regions"),
-                "only container regions may have child regions",
+                "only container, tabs and modal regions may have child regions",
             );
         }
 
@@ -663,14 +670,11 @@ impl Checker<'_> {
                 "query sources need `schema_version: \"1.1\"`",
             );
         }
-        if !matches!(
-            region.kind,
-            RegionType::Report | RegionType::InteractiveReport
-        ) {
+        if !region.kind.reads_rows() {
             self.push(
                 format!("{path}/query"),
                 format!(
-                    "a `{:?}` region cannot use a query source; only report regions can (forms need a table)",
+                    "a `{:?}` region cannot use a query source; only report, chart, KPI and cards regions can (forms need a table)",
                     region.kind
                 ),
             );
@@ -679,6 +683,7 @@ impl Checker<'_> {
         // Output columns, when the metadata knows them (query builder).
         let known_columns =
             self.query(Binds::Page(page), &source.datasource, &source.query, &qpath);
+        let known_columns = known_columns.as_deref();
         if let Some(columns) = known_columns {
             let unknown = |c: &String| !columns.contains(c);
             if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
@@ -803,14 +808,14 @@ impl Checker<'_> {
     /// A query (region source or list of values): valid SQL in the datasource's dialect or a
     /// valid builder, and every bind names an item on `page` or is `:APP_USER`. Returns the
     /// output columns when the metadata knows them (query builder).
-    fn query<'q>(
+    fn query(
         &mut self,
         page: Binds<'_>,
         datasource: &str,
-        query: &'q Query,
+        query: &Query,
         qpath: &str,
-    ) -> Option<&'q [String]> {
-        let mut known_columns: Option<&'q [String]> = None;
+    ) -> Option<Vec<String>> {
+        let mut known_columns: Option<Vec<String>> = None;
         match query {
             Query::Sql(sql) => {
                 if let Some(ds) = self.def.datasources.get(datasource)
@@ -834,7 +839,8 @@ impl Checker<'_> {
                 }
             }
             Query::QueryBuilder(builder) => {
-                known_columns = Some(&builder.select);
+                self.aggregates(builder, qpath);
+                known_columns = Some(builder.output_columns());
                 for (i, filter) in builder.filters.iter().enumerate() {
                     let fpath = format!("{qpath}/filters/{i}");
                     match (filter.operator.takes_operand(), &filter.bind, &filter.value) {
@@ -1773,6 +1779,376 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Schema 1.6: dashboards (E06-011), layout regions (E06-014) and themes (E12-002).
+impl Checker<'_> {
+    fn before_1_6(&self) -> bool {
+        matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5"
+        )
+    }
+
+    /// Aggregate query builders (schema 1.6): every selected column is grouped, every
+    /// function but `count` names a column, and output column names are unique.
+    fn aggregates(&mut self, builder: &QueryBuilder, qpath: &str) {
+        if builder.is_aggregate() && self.before_1_6() {
+            self.push(
+                qpath,
+                "`group_by` and `aggregates` need `schema_version: \"1.6\"`",
+            );
+        }
+        if builder.select.is_empty() && builder.aggregates.is_empty() {
+            self.push(
+                format!("{qpath}/select"),
+                "select at least one column (or, from schema 1.6, an aggregate)",
+            );
+        }
+        if builder.is_aggregate() {
+            for (i, column) in builder.select.iter().enumerate() {
+                if !builder.group_by.contains(column) {
+                    self.push(
+                        format!("{qpath}/select/{i}"),
+                        format!("column `{column}` is selected but not in `group_by`"),
+                    );
+                }
+            }
+        }
+        if builder.aggregates.len() > 10 {
+            self.push(
+                format!("{qpath}/aggregates"),
+                "a query reads at most 10 aggregates",
+            );
+        }
+        let mut names: HashSet<&str> = builder.select.iter().map(String::as_str).collect();
+        for (i, a) in builder.aggregates.iter().enumerate() {
+            let apath = format!("{qpath}/aggregates/{i}");
+            if a.column.is_none() && a.function != crate::model::AggregateFunction::Count {
+                self.push(
+                    format!("{apath}/column"),
+                    format!("`{:?}` needs a column", a.function).to_lowercase(),
+                );
+            }
+            if !names.insert(a.alias.as_str()) {
+                self.push(
+                    format!("{apath}/as"),
+                    format!("output column `{}` is named twice", a.alias),
+                );
+            }
+        }
+    }
+
+    /// The columns a region's rows carry, when the metadata names them: a table source's
+    /// listed columns or a query builder's output columns.
+    fn region_columns(region: &Region) -> Option<Vec<String>> {
+        match region.source.as_ref()? {
+            RegionSource::Table(t) if !t.columns.is_empty() => Some(t.columns.clone()),
+            RegionSource::Table(_) => None,
+            RegionSource::Query(q) => match &q.query {
+                Query::QueryBuilder(b) => Some(b.output_columns()),
+                Query::Sql(_) => None,
+            },
+        }
+    }
+
+    /// Charts, KPIs, cards, tabs and modals: their options belong to their type only, name
+    /// columns the source reads, and the regions show data only (no items or buttons).
+    fn display_region(&mut self, region: &Region, rbase: &str) {
+        let kind = region.kind;
+        let own = [
+            ("chart", region.chart.is_some(), RegionType::Chart),
+            ("kpi", region.kpi.is_some(), RegionType::Kpi),
+            ("cards", region.cards.is_some(), RegionType::Cards),
+            ("modal", region.modal.is_some(), RegionType::Modal),
+        ];
+        for (name, present, owner) in own {
+            if present && kind != owner {
+                self.push(
+                    format!("{rbase}/{name}"),
+                    format!("only {name} regions may have `{name}` options"),
+                );
+            }
+        }
+        if !kind.since_1_6() {
+            return;
+        }
+        if self.before_1_6() {
+            self.push(
+                format!("{rbase}/type"),
+                format!("`{kind:?}` regions need `schema_version: \"1.6\"`").to_lowercase(),
+            );
+        }
+        let reads = matches!(
+            kind,
+            RegionType::Chart | RegionType::Kpi | RegionType::Cards
+        );
+        if reads && !region.items.is_empty() {
+            self.push(
+                format!("{rbase}/items"),
+                "this region shows data and takes no items",
+            );
+        }
+        if reads && !region.buttons.is_empty() {
+            self.push(
+                format!("{rbase}/buttons"),
+                "this region shows data and takes no buttons",
+            );
+        }
+        let known = Self::region_columns(region);
+        let column = |checker: &mut Self, path: String, name: &str| {
+            if let Some(cols) = &known
+                && !cols.iter().any(|c| c == name)
+            {
+                checker.push(
+                    path,
+                    format!("column `{name}` is not read by the region source"),
+                );
+            }
+        };
+        match kind {
+            RegionType::Chart => {
+                let Some(chart) = &region.chart else {
+                    self.push(
+                        format!("{rbase}/chart"),
+                        "a chart region needs `chart` options",
+                    );
+                    return;
+                };
+                column(
+                    self,
+                    format!("{rbase}/chart/label_column"),
+                    &chart.label_column,
+                );
+                for (i, c) in chart.value_columns.iter().enumerate() {
+                    column(self, format!("{rbase}/chart/value_columns/{i}"), c);
+                }
+                if chart.value_columns.is_empty() {
+                    self.push(
+                        format!("{rbase}/chart/value_columns"),
+                        "a chart needs at least one value column",
+                    );
+                }
+                if chart.value_columns.len() > 5 {
+                    self.push(
+                        format!("{rbase}/chart/value_columns"),
+                        "a chart draws at most 5 value columns",
+                    );
+                }
+                if chart.kind == ChartType::Pie && chart.value_columns.len() > 1 {
+                    self.push(
+                        format!("{rbase}/chart/value_columns"),
+                        "a pie chart draws one value column",
+                    );
+                }
+                if chart
+                    .max_points
+                    .is_some_and(|n| n == 0 || n > crate::model::ChartOptions::MAX_POINTS)
+                {
+                    self.push(
+                        format!("{rbase}/chart/max_points"),
+                        format!(
+                            "`max_points` is between 1 and {}",
+                            crate::model::ChartOptions::MAX_POINTS
+                        ),
+                    );
+                }
+            }
+            RegionType::Kpi => {
+                let Some(kpi) = &region.kpi else {
+                    self.push(format!("{rbase}/kpi"), "a KPI region needs `kpi` options");
+                    return;
+                };
+                column(self, format!("{rbase}/kpi/value_column"), &kpi.value_column);
+                if let Some(c) = &kpi.caption_column {
+                    column(self, format!("{rbase}/kpi/caption_column"), c);
+                }
+                if let Some(mask) = &kpi.format_mask {
+                    match FormatMask::parse(mask) {
+                        Ok(FormatMask::Number(_)) => {}
+                        Ok(other) => self.push(
+                            format!("{rbase}/kpi/format_mask"),
+                            format!("a KPI figure takes a number mask, not a {other}"),
+                        ),
+                        Err(e) => self.push(format!("{rbase}/kpi/format_mask"), e.to_string()),
+                    }
+                }
+            }
+            RegionType::Cards => {
+                let Some(cards) = &region.cards else {
+                    self.push(
+                        format!("{rbase}/cards"),
+                        "a cards region needs `cards` options",
+                    );
+                    return;
+                };
+                if cards.meta_columns.len() > 4 {
+                    self.push(
+                        format!("{rbase}/cards/meta_columns"),
+                        "a card shows at most 4 meta columns",
+                    );
+                }
+                let mut seen = HashSet::new();
+                for c in cards.columns() {
+                    column(self, format!("{rbase}/cards"), c);
+                    if !seen.insert(c.as_str()) {
+                        self.push(
+                            format!("{rbase}/cards"),
+                            format!("column `{c}` is shown twice on a card"),
+                        );
+                    }
+                }
+            }
+            RegionType::Tabs | RegionType::Modal => {
+                if region.source.is_some() {
+                    self.push(
+                        format!("{rbase}/source"),
+                        "tabs and modal regions only hold other regions and take no source",
+                    );
+                }
+                if !region.items.is_empty() || !region.buttons.is_empty() {
+                    self.push(
+                        format!("{rbase}/items"),
+                        "tabs and modal regions only hold other regions: put items and buttons in a child region",
+                    );
+                }
+                if region.regions.is_empty() {
+                    self.push(
+                        format!("{rbase}/regions"),
+                        format!(
+                            "a {} region needs at least one child region",
+                            if kind == RegionType::Tabs {
+                                "tabs"
+                            } else {
+                                "modal"
+                            }
+                        ),
+                    );
+                }
+                if kind == RegionType::Tabs {
+                    for child in &region.regions {
+                        if child.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                            self.push(
+                                format!("{rbase}/regions[{}]/title", child.id),
+                                "each tab is a child region with a `title`, its label",
+                            );
+                        }
+                    }
+                }
+                if kind == RegionType::Modal
+                    && region.title.as_deref().is_none_or(|t| t.trim().is_empty())
+                {
+                    self.push(
+                        format!("{rbase}/title"),
+                        "a modal region needs a `title`: the dialog's accessible name",
+                    );
+                }
+                // A dialog inside a dialog traps keyboard users; tabs inside a modal are fine.
+                if kind == RegionType::Modal {
+                    let mut stack: Vec<&Region> = region.regions.iter().collect();
+                    while let Some(r) = stack.pop() {
+                        if r.kind == RegionType::Modal {
+                            self.push(
+                                format!("{rbase}/regions[{}]", r.id),
+                                "a modal region cannot hold another modal region",
+                            );
+                        }
+                        stack.extend(r.regions.iter());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Themes (schema 1.6, E12-002): unique ids, `settings.theme` names one (or `default`),
+    /// and every text colour pair meets WCAG AA contrast (4.5:1).
+    fn themes(&mut self) {
+        let themes = &self.def.themes;
+        if !themes.is_empty() && self.before_1_6() {
+            self.push("/themes", "themes need `schema_version: \"1.6\"`");
+        }
+        if themes.len() > 20 {
+            self.push("/themes", "an application has at most 20 themes");
+        }
+        let mut ids = HashSet::new();
+        for (i, theme) in themes.iter().enumerate() {
+            let base = format!("/themes/{i}");
+            if theme.id == "default" {
+                self.push(format!("{base}/id"), "`default` is the built-in theme's id");
+            }
+            if !ids.insert(theme.id.as_str()) {
+                self.push(
+                    format!("{base}/id"),
+                    format!("duplicate theme id `{}`", theme.id),
+                );
+            }
+            let c = &theme.colors;
+            let fields = [
+                ("primary", &c.primary),
+                ("on_primary", &c.on_primary),
+                ("background", &c.background),
+                ("surface", &c.surface),
+                ("text", &c.text),
+                ("muted", &c.muted),
+                ("border", &c.border),
+                ("danger", &c.danger),
+            ];
+            let mut parsed = HashMap::new();
+            for (name, value) in fields {
+                match crate::color::Rgb::parse(value) {
+                    Some(rgb) => {
+                        parsed.insert(name, rgb);
+                    }
+                    None => self.push(
+                        format!("{base}/colors/{name}"),
+                        format!("`{value}` is not a colour; use `#rrggbb`"),
+                    ),
+                }
+            }
+            // Text pairs the runtime draws (ADR-0038).
+            let pairs = [
+                ("text", "background"),
+                ("text", "surface"),
+                ("muted", "background"),
+                ("muted", "surface"),
+                ("on_primary", "primary"),
+                ("danger", "surface"),
+                ("on_primary", "danger"),
+            ];
+            for (fg, bg) in pairs {
+                let (Some(f), Some(b)) = (parsed.get(fg), parsed.get(bg)) else {
+                    continue;
+                };
+                let ratio = crate::color::contrast(*f, *b);
+                if ratio < crate::color::AA_TEXT {
+                    self.push(
+                        format!("{base}/colors/{fg}"),
+                        format!(
+                            "`{fg}` on `{bg}` has a contrast of {ratio:.2}:1; WCAG AA needs at least 4.5:1"
+                        ),
+                    );
+                }
+            }
+        }
+        if self.before_1_6() {
+            return;
+        }
+        if let Some(theme) = self
+            .def
+            .application
+            .settings
+            .as_ref()
+            .and_then(|s| s.theme.as_deref())
+            && theme != "default"
+            && !ids.contains(theme)
+        {
+            self.push(
+                "/application/settings/theme",
+                format!("unknown theme `{theme}`: use `default` or the id of one of `themes`"),
+            );
         }
     }
 }

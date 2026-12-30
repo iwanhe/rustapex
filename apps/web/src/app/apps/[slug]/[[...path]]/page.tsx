@@ -105,10 +105,14 @@ async function bindForm(
   };
 }
 
-/** Report regions with a table or query source (#123), nested ones included. */
+/** Regions that read rows like a report, nested ones included: reports (#123), and the charts,
+ * KPIs and cards of dashboards (schema 1.6, E06-011/E06-014). */
+const ROW_REGIONS: ReadonlySet<Region["type"]> = new Set(["report", "interactive_report", "chart", "kpi", "cards"]);
+
+/** Report-like regions with a table or query source, nested ones included. */
 function reportRegions(regions: Region[] | undefined): Region[] {
   return (regions ?? []).flatMap((region) => [
-    ...((region.type === "report" || region.type === "interactive_report") && (tableSource(region) || querySource(region))
+    ...(ROW_REGIONS.has(region.type) && (tableSource(region) || querySource(region))
       ? [region]
       : []),
     ...reportRegions(region.regions),
@@ -237,6 +241,7 @@ async function Runtime({
           page: current.page,
           form,
           reports,
+          locale: app.settings?.locale ?? null,
           histories,
           grids,
           // Signed-in users keep their own settings of interactive reports (E06-013).

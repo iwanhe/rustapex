@@ -14,7 +14,7 @@
 
 use rustapex_db::{Dialect, NamedQuery, Value};
 use rustapex_metadata::model::{
-    FilterOperator, Page, Query, QueryBuilder, QueryFilter, SqlDialect, SqlQuery,
+    AggregateFunction, FilterOperator, Page, Query, QueryBuilder, QueryFilter, SqlDialect, SqlQuery,
 };
 use serde::Serialize;
 
@@ -146,12 +146,51 @@ fn render_builder(
     rules: &[RowRule],
     resolve: Resolve<'_>,
 ) -> Result<RenderedQuery, DataError> {
-    let select = builder
+    let mut columns = builder
         .select
         .iter()
         .map(|c| dialect.quote_ident(c))
-        .collect::<Result<Vec<_>, _>>()?
-        .join(", ");
+        .collect::<Result<Vec<_>, _>>()?;
+    // Aggregates (schema 1.6, E06-011): functions from a closed list, identifiers quoted.
+    for a in &builder.aggregates {
+        let function = match a.function {
+            AggregateFunction::Count => "count",
+            AggregateFunction::Sum => "sum",
+            AggregateFunction::Avg => "avg",
+            AggregateFunction::Min => "min",
+            AggregateFunction::Max => "max",
+        };
+        let argument = match (&a.column, a.function) {
+            (Some(c), _) => dialect.quote_ident(c)?,
+            (None, AggregateFunction::Count) => "*".to_owned(),
+            (None, _) => {
+                return Err(DataError::Unsupported(format!(
+                    "aggregate `{}` needs a column",
+                    a.alias
+                )));
+            }
+        };
+        columns.push(format!(
+            "{function}({argument}) as {}",
+            dialect.quote_ident(&a.alias)?
+        ));
+    }
+    if columns.is_empty() {
+        return Err(DataError::Unsupported(
+            "a query builder selects at least one column or aggregate".to_owned(),
+        ));
+    }
+    if builder.is_aggregate()
+        && let Some(c) = builder
+            .select
+            .iter()
+            .find(|c| !builder.group_by.contains(c))
+    {
+        return Err(DataError::Unsupported(format!(
+            "column `{c}` is selected by an aggregate query but not grouped"
+        )));
+    }
+    let select = columns.join(", ");
     let from = dialect.quote_qualified(builder.source.schema.as_deref(), &builder.source.table)?;
     let mut sql = format!("select {select} from {from}");
     let mut params = Vec::new();
@@ -171,6 +210,16 @@ fn render_builder(
         });
         params.push(ParamSource::Constant(c.param()));
         sql.push_str(&c.sql(dialect, None, &dialect.placeholder(params.len()))?);
+    }
+    if !builder.group_by.is_empty() {
+        let group = builder
+            .group_by
+            .iter()
+            .map(|c| dialect.quote_ident(c))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", ");
+        sql.push_str(" group by ");
+        sql.push_str(&group);
     }
     Ok(RenderedQuery { sql, params })
 }

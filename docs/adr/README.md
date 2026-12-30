@@ -42,5 +42,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0035](0035-release-pipeline-and-helm-chart.md) | Releases from a maintainer's tag, signed keylessly, and a Helm chart without a database | Accepted |
 | [0036](0036-observability-benchmark-and-platform-openapi.md) | Metrics on an internal port, OTLP traces, a k6 benchmark and an OpenAPI document built from the handlers | Accepted |
 | [0037](0037-editable-grids-and-file-storage.md) | Editable grids saved in one transaction, and files stored by reference with signed links | Accepted |
+| [0038](0038-dashboards-layout-regions-and-themes.md) | Dashboards read rows like reports, layout regions hold regions, and themes are tokens | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

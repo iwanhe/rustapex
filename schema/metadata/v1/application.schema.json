@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rustapex.dev/schema/metadata/v1/application.schema.json",
   "title": "RustAPEX Application Definition",
-  "description": "Metadata schema v1.5 (1.0 to 1.4 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
+  "description": "Metadata schema v1.6 (1.0 to 1.5 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -33,7 +33,12 @@
       "type": "array",
       "items": { "$ref": "#/$defs/row_policy" }
     },
-    "rest_api": { "$ref": "#/$defs/rest_api" }
+    "rest_api": { "$ref": "#/$defs/rest_api" },
+    "themes": {
+      "description": "Themes (schema 1.6, E12-002), at most 20: colour, typography and radius tokens, chosen with `application.settings.theme`. Tokens only: no CSS is accepted. Colour pairs must pass WCAG AA contrast (checked on validation).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/theme" }
+    }
   },
   "$defs": {
     "identifier": {
@@ -97,7 +102,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "theme": { "$ref": "#/$defs/identifier" },
+            "theme": {
+              "description": "The theme the runtime uses: `default`, or (schema 1.6) the id of one of `themes`.",
+              "$ref": "#/$defs/identifier"
+            },
             "timezone": { "type": "string", "pattern": "^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*$", "maxLength": 64 },
             "locale": { "type": "string", "pattern": "^[a-z]{2,3}(?:-[A-Z]{2})?$" }
           }
@@ -223,7 +231,12 @@
             "breadcrumb",
             "alert",
             "workflow_history",
-            "editable_grid"
+            "editable_grid",
+            "chart",
+            "kpi",
+            "cards",
+            "tabs",
+            "modal"
           ]
         },
         "title": { "$ref": "#/$defs/label" },
@@ -270,6 +283,63 @@
               "minimum": 1,
               "maximum": 1000
             }
+          }
+        },
+        "chart": {
+          "description": "Chart regions only (schema 1.6, E06-011): how the rows are drawn. The first rows of the source, in its order, are the points.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "label_column", "value_columns"],
+          "properties": {
+            "type": { "enum": ["bar", "line", "pie"] },
+            "label_column": { "$ref": "#/$defs/column_name" },
+            "value_columns": {
+              "description": "One series per column, at most 5 (a pie chart takes one).",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/column_name" }
+            },
+            "max_points": { "description": "Most points drawn (default 50).", "type": "integer", "minimum": 1, "maximum": 500 }
+          }
+        },
+        "kpi": {
+          "description": "KPI regions only (schema 1.6, E06-011): one figure from the first row of the source.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value_column"],
+          "properties": {
+            "value_column": { "$ref": "#/$defs/column_name" },
+            "caption_column": {
+              "description": "A column whose value is shown under the figure, e.g. a period.",
+              "$ref": "#/$defs/column_name"
+            },
+            "format_mask": { "description": "Number format mask of the figure.", "type": "string", "maxLength": 50 }
+          }
+        },
+        "cards": {
+          "description": "Cards regions only (schema 1.6, E06-014): each row of the source as a card.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title_column"],
+          "properties": {
+            "title_column": { "$ref": "#/$defs/column_name" },
+            "body_column": { "$ref": "#/$defs/column_name" },
+            "badge_column": { "$ref": "#/$defs/column_name" },
+            "meta_columns": {
+              "description": "At most 4 further columns, shown small.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/column_name" }
+            }
+          }
+        },
+        "modal": {
+          "description": "Modal regions only (schema 1.6, E06-014): the button that opens the dialog with the child regions.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "open_label": { "$ref": "#/$defs/label" }
           }
         },
         "items": {
@@ -374,8 +444,8 @@
           }
         },
         "select": {
+          "description": "Columns read. With `aggregates` or `group_by` (schema 1.6), every selected column must be grouped; it may be empty when only aggregates are read.",
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/column_name" }
         },
@@ -383,8 +453,63 @@
           "description": "Conditions combined with AND.",
           "type": "array",
           "items": { "$ref": "#/$defs/query_filter" }
+        },
+        "group_by": {
+          "description": "Columns the rows are grouped by (schema 1.6).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/column_name" }
+        },
+        "aggregates": {
+          "description": "Aggregated output columns (schema 1.6), after the selected ones; at most 10.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["function", "as"],
+            "properties": {
+              "function": { "enum": ["count", "sum", "avg", "min", "max"] },
+              "column": {
+                "description": "The column aggregated; `count` without one counts rows.",
+                "$ref": "#/$defs/column_name"
+              },
+              "as": { "$ref": "#/$defs/column_name" }
+            }
+          }
         }
       }
+    },
+    "theme": {
+      "description": "A theme (schema 1.6, E12-002): tokens only, no CSS.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "colors"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "name": { "$ref": "#/$defs/label" },
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primary", "on_primary", "background", "surface", "text", "muted", "border", "danger"],
+          "properties": {
+            "primary": { "$ref": "#/$defs/color" },
+            "on_primary": { "description": "Text on the primary colour.", "$ref": "#/$defs/color" },
+            "background": { "$ref": "#/$defs/color" },
+            "surface": { "description": "Panels and cards.", "$ref": "#/$defs/color" },
+            "text": { "$ref": "#/$defs/color" },
+            "muted": { "description": "Secondary text.", "$ref": "#/$defs/color" },
+            "border": { "$ref": "#/$defs/color" },
+            "danger": { "description": "Errors and destructive buttons.", "$ref": "#/$defs/color" }
+          }
+        },
+        "font": { "description": "Font family (default: system).", "enum": ["system", "serif", "monospace"] },
+        "radius": { "description": "Corner radius (default: medium).", "enum": ["none", "small", "medium", "large"] }
+      }
+    },
+    "color": {
+      "description": "A colour as `#rrggbb`.",
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
     },
     "query_filter": {
       "description": "`column operator operand`. The operand is a page item (`bind`) or a constant (`value`); both are always bound, never written into the SQL text. `is_null` and `is_not_null` take no operand.",

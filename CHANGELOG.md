@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - Metadata schema migrations (E03-010, #65, ADR-0033):
   - **Chain.** `rustapex_metadata::migrate` upgrades a document step by step (1.0 → 1.1 → 1.2 →
-    1.3 → 1.4) after checking it in its own version, keeps every object `id` (a chain that changes
+    1.3 → 1.4 → 1.5 → 1.6) after checking it in its own version, keeps every object `id` (a chain that changes
     one is refused) and reports the applied steps and their breaking changes (none so far).
     `upgrade` uses it. A newer `schema_version` is refused, never downgraded.
   - **CLI.** `rustapex app migrate <files…>` prints the upgraded document; `--write` rewrites the
@@ -119,11 +119,33 @@ All notable changes to this project are documented here. The format follows
 - Purchase Request demo 1.10.0: the request's lines in an editable grid
   (`purchase_request_lines`) and an attachment (`purchase_requests.attachment_id`), PDF or
   picture, 5 MiB at most. Run `schema.sql` again to add the table and the column.
+- Dashboards (E06-011, #52, ADR-0038, schema 1.6):
+  - **Metadata.** `chart` (bar, line, pie; `label_column`, up to 5 `value_columns`, `max_points`)
+    and `kpi` (`value_column`, `caption_column`, a number `format_mask`) regions. Query builders
+    take `group_by` and `aggregates` (`count`, `sum`, `avg`, `min`, `max`), rendered with quoted
+    identifiers and bound operands only. Every named column is checked against the source.
+  - **Runtime.** Charts and KPIs read the report rows endpoint, so authorization and row policies
+    hold; a chart always reads its first `max_points` rows and a KPI one row, whatever the request
+    asks. The web app draws charts as SVG from numbers, with an accessible name, a legend and a
+    hidden data table; no chart library.
+- Layout regions (E06-014, #53, ADR-0038, schema 1.6): `cards` (title, body, badge and up to 4 meta
+  columns; pages like a report), `tabs` (each child region a tab, WAI-ARIA keyboard pattern) and
+  `modal` (child regions in a dialog that keeps focus and closes with Escape).
+- Themes (E12-002, #70, ADR-0038, schema 1.6): `themes` with eight colours, a font and a radius,
+  chosen by `application.settings.theme`. Tokens only, no CSS; every text pair must meet WCAG AA
+  contrast to validate. The runtime applies the theme as CSS custom properties; the shell and page
+  responses carry the chosen theme as `application.theme`.
+- Purchase Request demo 1.11.0: a Dashboard page (two KPIs, a bar and a pie chart, cards in tabs
+  and a dialog), limited per department by its row policies, and the `harbor` theme. No database
+  change.
 
 ### Changed
 
-- New applications from the Builder start at schema 1.5. `Page::all_items()` no longer returns
-  the columns of editable grids.
+- New applications from the Builder start at schema 1.6. `Page::all_items()` no longer returns
+  the columns of editable grids. The 1.5 → 1.6 migration resets a `settings.theme` other than
+  `default`, which named nothing before; the look stays the same.
+- Primary and danger buttons and the active menu entry use the theme's `primary`, `on_primary`
+  and `danger` colours (the built-in look is unchanged).
 - Request logs record the path (`path`) instead of the full URI: query strings can hold search
   text. Each request span also has `request_id`, `http.route` and `http.response.status_code`.
 
