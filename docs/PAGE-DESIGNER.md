@@ -82,7 +82,7 @@ query sources stay read only.
 
 - **Move to another region.** Drag an item or a button onto another region on the canvas, or use
   *Move to region* in the component tree (the keyboard alternative). Items go into form and static
-  regions; an item that reads a column (`source`) only into another form region with a source.
+  regions (a static region's items are a filter form, live on a page without a form, ADR-0022); an item that reads a column (`source`) only into another form region with a source.
   Buttons go into any region but breadcrumbs, workflow histories, tabs, modals, charts, KPIs and
   cards. Drops the rules forbid are refused, and the server validates the result.
 - **Rename.** A region's id, an item's name and a button's name are edited in the General tab.

@@ -112,6 +112,14 @@ test("a developer moves and renames components and edits sort and steps in the i
   await expect(notice(page, "“Text” moved into “New region”.")).toBeVisible();
   await expect(page.locator('[data-designer-frame="region:region"] [data-designer-frame="item:new_text"]')).toHaveCount(1);
 
+  // And into the form again, where the runtime fills it in (a plain region's items are live
+  // only as a filter form, on a page without a form).
+  await page.goto(`${formDesigner}?sel=item%3Anew_text`);
+  await move.getByLabel("Region to move Text to").selectOption("purchase_requests_detail");
+  await move.getByRole("button", { name: "Move to region" }).click();
+  await expect(notice(page, "“Text” moved into “Purchase Requests”.")).toBeVisible();
+  await expect(inForm).toHaveCount(1);
+
   // A validation on the item, then a rename: the validation follows.
   await page.goto(`${formDesigner}?sel=item%3Anew_text`);
   await page.getByRole("button", { name: "Add required validation" }).click();
@@ -158,5 +166,7 @@ test("a developer moves and renames components and edits sort and steps in the i
   expect(first).toBeGreaterThanOrEqual(second);
 
   await page.goto(`/apps/${slug}/purchase-requests/edit`);
-  await expect(page.getByRole("region", { name: "New region" }).getByLabel("Text")).toHaveValue("Leave at the door");
+  const form = page.getByRole("form", { name: "Purchase Requests" });
+  await expect(form.getByLabel("Text")).toHaveValue("Leave at the door");
+  await expect(form.getByLabel("Text")).toBeEnabled();
 });
