@@ -33,6 +33,7 @@ component definitions and dynamic execution are not designed safely. To report a
 | File upload attack | The type is read from the content, never the name or the browser's claim; programs (PE, ELF, Mach-O, Java, `#!` scripts, WebAssembly), HTML, SVG, XML and text with markup are refused whatever the metadata accepts, and the metadata cannot accept them; size limited on the server (`RUSTAPEX_UPLOAD_MAX_BYTES`, the item's `max_size_mb`); optional ClamAV scan that refuses uploads when the scanner is unreachable; files stored under random ids (no name reaches a path or object key) in a private directory or bucket; a page submit attaches only the user's own upload for that item; downloads only with an HMAC-signed link that expires, always `attachment`, `nosniff` and `sandbox` CSP ([ADR-0037](adr/0037-editable-grids-and-file-storage.md)) | ✅ tested (E06-015) |
 | Grid batch tampering | Grid rows are scoped to the master record of the session's page state and to the viewer's row policies; the parent column, the key and protected columns cannot be written; changes the grid does not allow, unknown columns and oversized batches are refused before anything is read; every row is locked and version-checked, and the batch is all or nothing, audited per row ([ADR-0037](adr/0037-editable-grids-and-file-storage.md)) | ✅ tested (E06-010) |
 | SSRF | One guarded client for outbound requests: https only, optional host allowlist, non-public addresses refused as literals and after DNS (cloud metadata included), connection pinned to the checked address, no redirects, no proxies, timeouts ([ADR-0028](adr/0028-webhooks-and-outbound-http.md)) | ✅ tested (E11-003) |
+| Plugin overreach or data exfiltration | A plugin receives only what an administrator granted from what its manifest declares (`outbound_http`, `item_values`, `user_identity`); `plugins:manage` is ADMIN only; the endpoint must be on a host the manifest declares and pass the outbound policy; publish refuses plugin steps whose bound inputs need an ungranted permission, and the grant is read again before every request, so a revoked permission stops queued calls; requests are signed with a per-plugin secret; the plugin's answer changes no data ([ADR-0039](adr/0039-action-plugins-over-http.md)) | ✅ tested (E12-001) |
 | Webhook forgery or leakage | Standard Webhooks HMAC-SHA256 signatures with a per-webhook secret shown once; payloads hold workflow facts only, never record data; registration needs `webhooks:manage` (ADMIN) and is audited without the secret | ✅ tested (E11-003) |
 | Audit manipulation | Append-only audit table (update/delete/truncate blocked by trigger) | ✅ tested |
 | Audit trail disclosure or CSV injection | Reading needs `audit:read` (ADMIN, AUDITOR), checked on the server; values are rendered as text; CSV cells starting with `=`, `+`, `-`, `@`, tab or CR get a `'` prefix; exports are capped at 10,000 rows and audited (`audit_exported`) | ✅ tested (E07-013) |
@@ -59,6 +60,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | `audit:read` | browse and export the audit trail (Builder *Audit trail*, `GET /api/v1/audit[/export]`) | ✓ | | ✓ |
 | `apps:deploy` | deploy application packages: run their migrations and seed scripts against the application's datasources, then import and publish (`POST /api/v1/deployments`, `rustapex app deploy`) | ✓ | | |
 | `deployments:approve` | approve or reject a pending deployment or rollback another user requested, where the server requires approval (`rustapex app approve`); never one's own | ✓ | | |
+| `plugins:manage` | install, change, enable, disable and remove plugins, grant their permissions, rotate their signing secrets, read their invocations (`/api/v1/plugins`, `rustapex plugin`) | ✓ | | |
 | `data:api` | call application REST APIs (`/api/v1/rest`), within the application's roles and row policies | every user, with or without a platform role | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
@@ -84,7 +86,7 @@ API and the Builder.
 
 - `Authorization: Bearer rpx_…` (64 hex characters after the prefix, 256 bits). Only SHA-256 is
   stored; the value is shown once. Scopes `apps:read`, `apps:write`, `apps:deploy`, `deployments:approve`, `roles:manage`,
-  `webhooks:manage`, `audit:read`, `data:api` (every user may hold it; application users get only this one); default
+  `webhooks:manage`, `plugins:manage`, `audit:read`, `data:api` (every user may hold it; application users get only this one); default
   expiry 90 days, maximum 365; revocable; `last_used_at` recorded.
 - Effective permissions = token scopes ∩ the owner's current platform-role permissions. Disabled
   owners, revoked and expired tokens → `401`. A bad bearer token never falls back to the cookie.

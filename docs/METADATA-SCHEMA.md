@@ -37,7 +37,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.6"          # required, quoted; "1.0" to "1.5" are still accepted
+schema_version: "1.7"          # required, quoted; "1.0" to "1.6" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -505,7 +505,7 @@ actions:
 ```
 
 Steps: show, hide, set_value, enable, disable, refresh, navigate (target = page id), submit,
-alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dynamic-actions-and-optimistic-locking.md)):
+alert, execute_query, plugin (schema 1.7). The runtime runs them as follows ([ADR-0021](adr/0021-dynamic-actions-and-optimistic-locking.md)):
 
 - **State, not toggles.** A `condition` is tested on the value of the action's `target` item (no
   condition: it always holds). `show`/`enable` set the state to *holds*, `hide`/`disable` to *not
@@ -519,14 +519,43 @@ alert, execute_query. The runtime runs them as follows ([ADR-0021](adr/0021-dyna
   or disabled, and skips the validations of items an action hides. `submit` and `before_save`
   actions run on the server on submit. `click` actions run in the browser.
 - **Allowed steps per event** (publish refuses others): `change`/`load`: show, hide, enable,
-  disable, set_value, alert; `click`: alert, navigate, submit, refresh; `submit`/`before_save`:
-  set_value. `execute_query` is not supported: a report reads its query again when the page
+  disable, set_value, alert; `click`: alert, navigate, submit, refresh; `submit`: set_value,
+  plugin; `before_save`: set_value. `execute_query` is not supported: a report reads its query again when the page
   loads, after a filter is applied, or on a `refresh` step.
 - **Targets.** A `change` action and any action with a `condition` target an item; `click` needs a
   target. `set_value`, `enable` and `disable` target items, `refresh` a region, `navigate` a page;
   `alert` and `submit` take none. `alert` needs its message in `value`, `submit` the name of a
   button that is not `navigate` or `cancel`. `is_null`/`is_not_null` take no `value`; the other
   operators need one.
+
+#### Plugin steps (schema 1.7)
+
+A `plugin` step calls an installed action plugin after the record is saved
+([ADR-0039](adr/0039-action-plugins-over-http.md)):
+
+```yaml
+actions:
+  - id: welcome_message
+    event: submit
+    target: phone
+    condition: { operator: is_not_null }
+    execute:
+      - type: plugin
+        plugin: example.notify          # the plugin's id
+        action: send_whatsapp           # one of its actions
+        inputs:
+          to: { bind: P10_PHONE }       # a page item (needs `item_values`) or APP_USER (`user_identity`)
+          text: { value: Thank you, your request was saved. }
+```
+
+- Only in `submit` actions, at most 10 per page. The step takes `plugin`, `action` and `inputs`
+  and no `target` or `value`; other steps take none of the three. Each input is either a `bind` to
+  an item of the page (or `APP_USER`) or a constant `value`.
+- The step runs after a successful submit, only when the action's condition holds on the submitted
+  values; a plugin that fails does not undo the save.
+- Publish checks it against the plugins installed on the server: installed and enabled, the action
+  exists, the inputs are ones it takes (required ones given, constants of the right type), and the
+  plugin was granted what the bound inputs need.
 
 ### Workflows (schema 1.2)
 
@@ -760,7 +789,7 @@ changes meaning is **breaking** and gets a new version together with a migration
 - can be rolled back.
 
 The chain lives in `rustapex_metadata::migrate` (E03-010): one step per version (1.0 → 1.1 →
-1.2 → 1.3 → 1.4 → 1.5 → 1.6), each working on the raw document. `migrate` checks the document in its own version
+1.2 → 1.3 → 1.4 → 1.5 → 1.6 → 1.7), each working on the raw document. `migrate` checks the document in its own version
 first and in the latest version last, refuses a chain that changed any `id`, and returns a report
 of the applied steps with their breaking changes (none so far). Golden tests
 (`crates/rustapex-metadata/tests/golden`) upgrade a document of every older version and compare
@@ -783,6 +812,7 @@ regions require `schema_version: "1.2"`. Schema **1.3** adds `row_policies` and 
 in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and schema **1.5** adds
 `editable_grid` regions and `file` items. Schema **1.6** adds `chart`, `kpi`, `cards`, `tabs` and
 `modal` regions, aggregate query builders and `themes`; its migration also resets a
-`settings.theme` other than `default`, which named nothing before (the look stays the same). New
-applications from the Builder start at 1.6. TypeScript types for the web app are
+`settings.theme` other than `default`, which named nothing before (the look stays the same).
+Schema **1.7** adds `plugin` steps to dynamic actions; its migration only rewrites
+`schema_version`. New applications from the Builder start at 1.7. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

@@ -138,10 +138,34 @@ All notable changes to this project are documented here. The format follows
 - Purchase Request demo 1.11.0: a Dashboard page (two KPIs, a bar and a pie chart, cards in tabs
   and a dialog), limited per department by its row policies, and the `harbor` theme. No database
   change.
+- Action plugins over HTTP (E12-001, #69, ADR-0039, schema 1.7):
+  - **Manifest.** `schema/plugin/v1/plugin.schema.json`: id, semver version, the RustAPEX versions
+    it supports, permissions (`outbound_http`, `item_values`, `user_identity`), endpoint hosts and
+    actions with typed inputs. New crate `rustapex-plugins`.
+  - **Install.** `/api/v1/plugins` and `rustapex plugin list|show|install|update|enable|disable|
+    remove|rotate-secret|invocations`. An administrator grants a subset of the declared
+    permissions; the endpoint must pass the outbound policy and be on a declared host; the signing
+    secret is shown once. Migration `20261230000001_plugins` (`plugins`, `plugin_invocations`).
+  - **Metadata.** A `plugin` step in `submit` dynamic actions (`plugin`, `action`, `inputs` as
+    binds or constants), at most 10 per page. Publish checks it against the installed plugins and
+    their grants.
+  - **Runtime.** After a successful submit, each step whose condition holds is queued as a
+    `plugin.invoke` job (8 attempts) and sent as a Standard Webhooks signed request. The grant is
+    read again before each attempt; invocations are recorded with their status and attempts.
+  - **Example** `examples/plugins/notify`: WhatsApp and email actions with a Node receiver that
+    verifies signatures.
+- Page Designer (#130, ADR-0039): items and buttons move between regions by drag and drop or the
+  tree's *Move to region* form; region ids, item names and button names are renamed in the
+  inspector and every reference follows (validations, dynamic actions, cascading lists, query
+  binds, filters, plugin inputs, submit steps). Each is one undo step.
+- Inspector row editors (#131, ADR-0039): report sort, query builder columns and filters, and
+  dynamic action steps, with choices from table discovery and the page; SQL sources stay read only.
 
 ### Changed
 
-- New applications from the Builder start at schema 1.6. `Page::all_items()` no longer returns
+- New applications from the Builder start at schema 1.7 (1.6 → 1.7 only rewrites
+  `schema_version`). Items can be placed in static regions as well as form regions.
+- `Page::all_items()` no longer returns
   the columns of editable grids. The 1.5 → 1.6 migration resets a `settings.theme` other than
   `default`, which named nothing before; the look stays the same.
 - Primary and danger buttons and the active menu entry use the theme's `primary`, `on_primary`
@@ -153,6 +177,9 @@ All notable changes to this project are documented here. The format follows
 
 - New permission and token scope `apps:deploy` (ADMIN only): deploying runs SQL against application
   databases. Tokens created before this release do not have it; create a new token for CI.
+- New permission and token scope `plugins:manage` (ADMIN only): plugins receive application data.
+  A plugin gets only what an administrator granted from its manifest; a permission taken away
+  stops calls already queued.
 - New permission and token scope `deployments:approve` (ADMIN only), and protected environments
   (`RUSTAPEX_DEPLOY_APPROVAL=required`) where no single user changes an application.
 - File uploads (E06-015): the type comes from the content; programs and HTML, SVG and XML are

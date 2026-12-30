@@ -94,18 +94,22 @@ APEX style as `P{page_number}_{NAME}` (e.g. `P10_AMOUNT`).
 
 Declarative, event-driven behaviour without JavaScript. Events: click, change, submit, load,
 before_save. Actions: show, hide, set_value, enable, disable, refresh, navigate, submit, alert,
-execute_query. **Status:** schema + reference validation ✅; execution ✅ (E04-013, #49,
+execute_query, plugin. **Status:** schema + reference validation ✅; execution ✅ (E04-013, #49,
 ADR-0021): the browser runs the actions and the server repeats the state rules on submit, so a
 hidden or disabled item cannot be submitted and `set_value` results are applied on the server.
 Publish refuses steps the runtime cannot run for an event; `execute_query` is not supported,
 because a report reads its query again on page load, after a filter is applied, or on `refresh`
-(ADR-0022).
+(ADR-0022). A `plugin` step (schema 1.7, E12-001, #69,
+[ADR-0039](adr/0039-action-plugins-over-http.md)) calls an installed action plugin after a
+successful submit, with the inputs the step binds or sets; the plugin receives only what its granted
+permissions allow, and publish refuses a step the server could not run.
 
 | Event | Steps it may run | Where |
 |---|---|---|
 | `change`, `load` | show, hide, enable, disable, set_value, alert | browser, repeated on the server for show/hide/enable/disable/set_value |
 | `click` | alert, navigate, submit, refresh | browser |
-| `submit`, `before_save` | set_value | server, on submit |
+| `submit` | set_value, plugin | server, on submit; plugin steps after the save, through the job queue |
+| `before_save` | set_value | server, on submit |
 
 ```yaml
 actions:
@@ -246,9 +250,10 @@ Performance targets must be measured with benchmarks, not claimed.
 | E05 Database | adapter trait, PostgreSQL adapter, pool, datasources (E05-011), typed query binding (E05-004), transactions (E05-008), schema discovery (E05-005), identifier quoting + catalogue verification (E05-009), CRUD engine (E05-006), paging/sorting/filtering (E05-007) ✅; Oracle POC (P1) | ◐ |
 | E06 Components | container, text/number/date/select/checkbox items, button, form, report (P0); interactive grid, charts (P1) | ◐ P0 forms, reports and table LOVs with data ✅ (E06-008/009/012); interactive report ✅ (E06-013); editable grid ✅ (E06-010), file items ✅ (E06-015); charts and KPIs ✅ (E06-011), cards, tabs and modals ✅ (E06-014, [ADR-0038](adr/0038-dashboards-layout-regions-and-themes.md)); other P1 ☐ |
 | E07 Security | users, Argon2id, login/logout, sessions, RBAC, page authorization, CSRF, audit (P0); rate limiting (P1) | ✅ users, passwords, sessions, login, CSRF, security audit, rate limiting, RBAC, object authorization, API tokens |
-| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ✅ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); Page Designer palette from the schema enums (E08-004), canvas on the runtime renderer with selection (E08-005) and component tree with move/remove (E08-006) ✅ (ADR-0018); schema-driven property inspector with discovery pickers (E08-007), drag/drop with drop constraints and keyboard alternative (E08-008), draft preview at desktop/tablet/mobile width for `apps:read` roles only (E08-009) ✅ (ADR-0019); undo/redo with keyboard shortcuts (E08-011), CRUD pages generated from a table in the Builder and `rustapex app generate` (E08-012), structural and YAML diff of two revisions (E08-013) ✅ (ADR-0020) |
+| E08 Builder | app list ✅, app creation, page list, palette, canvas, tree, inspector, drag/drop, preview, save/publish (P0); undo/redo (P1) | ✅ app creation (E08-002), page list and page/menu management (E08-003), publish with confirmation, rollback, version history and read-only Metadata tab (E08-010) ✅, edits guarded by `If-Match` (ADR-0017); Page Designer palette from the schema enums (E08-004), canvas on the runtime renderer with selection (E08-005) and component tree with move/remove (E08-006) ✅ (ADR-0018); schema-driven property inspector with discovery pickers (E08-007), drag/drop with drop constraints and keyboard alternative (E08-008), draft preview at desktop/tablet/mobile width for `apps:read` roles only (E08-009) ✅ (ADR-0019); undo/redo with keyboard shortcuts (E08-011), CRUD pages generated from a table in the Builder and `rustapex app generate` (E08-012), structural and YAML diff of two revisions (E08-013) ✅ (ADR-0020); moving items and buttons between regions and renaming region, item and button ids with their references (#130), inspector row editors for report sort, query builder sources and dynamic action steps (#131) ✅ (ADR-0039) |
 | E09 Workflow | metadata, state engine, assignment, approve/reject, conditional routing, history (P1); designer (P2) | ◐ metadata, state engine, assignment and inbox ✅ |
 | E10 CLI & Deployment | init, validate, export, import, publish (P0 ✅, `init` E10-001); package, promotion, rollback (P1, rollback ✅) | ◐ P0 done; deployment packages with data-model migrations and seed scripts, `rustapex app package` / `deploy` ✅ (E10-006, ADR-0033); environments, promotion and approval for production ✅ (E10-007), Git workflow template and sample ✅ (E10-009, ADR-0034) |
+| E12 Plugins & Extensibility | plugin manifest, permissions, HTTP/webhook action plugins (P1); WASM plugins (P2) | ◐ action plugins over signed HTTP with a manifest, granted permissions and `rustapex plugin` ✅ (E12-001, [ADR-0039](adr/0039-action-plugins-over-http.md)); themes ✅ (E12-002, ADR-0038) |
 
 ## MVP acceptance criteria (Definition of Done for 0.5)
 
