@@ -145,6 +145,9 @@ test("a developer moves and renames components and edits sort and steps in the i
 
   await page.goto(`/apps/${slug}/purchase-requests`);
   const report = page.getByRole("table");
+  // Read the headers and cells only once the report has its rows (reading does not wait).
+  await expect(report.getByRole("columnheader", { name: /^Amount/ })).toBeVisible();
+  await expect(report.getByRole("row").nth(2)).toBeVisible();
   const headers = await report.getByRole("columnheader").allTextContents();
   const amount = headers.findIndex((h) => h.trim().startsWith("Amount"));
   expect(amount).toBeGreaterThanOrEqual(0);
