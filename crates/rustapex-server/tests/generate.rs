@@ -7,6 +7,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
+use rustapex_auth::{NewUser, Password, SESSION_COOKIE, UserStore};
 use rustapex_server::{AppState, StaticSecrets, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -334,4 +335,158 @@ async fn needs_apps_write_and_the_current_checksum(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
+}
+
+/// Signs in a new user with a password and answers their session cookie.
+async fn session(app: &Router, pool: &PgPool, username: &str) -> String {
+    UserStore::new(pool.clone())
+        .create(
+            &NewUser {
+                username: username.into(),
+                email: None,
+                display_name: None,
+                password: Password::new("kata-sandi-yang-panjang"),
+            },
+            "test",
+        )
+        .await
+        .unwrap();
+    let req = Request::post("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "username": username, "password": "kata-sandi-yang-panjang" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|c| c.starts_with(&format!("{SESSION_COOKIE}=")))
+        .and_then(|c| c.split(';').next())
+        .unwrap()
+        .to_owned()
+}
+
+async fn runtime(app: &Router, uri: &str, cookie: &str) -> Value {
+    let req = Request::get(uri)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    body
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn generates_a_master_detail_form_that_lists_the_records_lines(pool: PgPool) {
+    let app = app_for(pool.clone()).await;
+    sqlx::raw_sql(
+        "create table purchase_request_lines (
+            id bigint generated always as identity primary key,
+            request_id bigint not null references purchase_requests (id),
+            item varchar(100) not null,
+            quantity numeric(12, 0) not null);
+         insert into departments values ('IT', 'Information Technology');
+         insert into purchase_requests (department, description, amount)
+              values ('IT', 'Laptops', 300), ('IT', 'Desks', 100);
+         insert into purchase_request_lines (request_id, item, quantity)
+              values (1, 'Laptop', 2), (1, 'Dock', 2), (2, 'Desk', 4);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // A detail table that does not point to the table is refused, saying why (negative).
+    let (s, b) = generate(
+        &app,
+        json!({ "datasource": "primary", "connection_secret": "RUSTAPEX_DB_PRIMARY",
+                "table": "purchase_requests", "detail": "departments" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(
+        b["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no single-column foreign key"),
+        "{b}"
+    );
+    let (s, b) = generate(
+        &app,
+        json!({ "datasource": "primary", "connection_secret": "RUSTAPEX_DB_PRIMARY",
+                "table": "purchase_requests", "detail": "Lines; drop" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+
+    let (s, b) = generate(
+        &app,
+        json!({ "datasource": "primary", "connection_secret": "RUSTAPEX_DB_PRIMARY",
+                "table": "purchase_requests", "detail": "purchase_request_lines" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["detail_region"], "purchase_request_lines_report");
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/v1/applications/shop/publish",
+        "",
+        TOKEN,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+
+    // Opening a record shows its lines, and only its lines.
+    let cookie = session(&app, &pool, "ana").await;
+    let lines = |key: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let state = runtime(
+                &app,
+                &format!(
+                    "/api/v1/runtime/apps/shop/page/state?path=/purchase-requests/edit&key={key}"
+                ),
+                &cookie,
+            )
+            .await;
+            assert_eq!(state["key"], key);
+            let rows = runtime(
+                &app,
+                "/api/v1/runtime/apps/shop/regions/purchase_request_lines_report/rows",
+                &cookie,
+            )
+            .await;
+            assert_eq!(rows["columns"], json!(["id", "item", "quantity"]));
+            rows["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r[1].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(lines("1").await, ["Laptop", "Dock"]);
+    assert_eq!(lines("2").await, ["Desk"]);
+    // A new record has no lines yet.
+    runtime(
+        &app,
+        "/api/v1/runtime/apps/shop/page/state?path=/purchase-requests/edit",
+        &cookie,
+    )
+    .await;
+    let rows = runtime(
+        &app,
+        "/api/v1/runtime/apps/shop/regions/purchase_request_lines_report/rows",
+        &cookie,
+    )
+    .await;
+    assert_eq!(rows["rows"], json!([]));
 }

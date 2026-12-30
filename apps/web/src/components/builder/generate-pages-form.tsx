@@ -118,6 +118,34 @@ export function GeneratePagesForm({ slug, base, datasources, selected, tables, t
           </>
         )}
 
+        {tables && tables.length > 0 ? (
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Detail table (optional)</span>
+            <select name="detail" defaultValue="" className={input}>
+              <option value="">None</option>
+              {tables
+                .filter((t) => t.kind !== "view")
+                .map((t) => (
+                  <option key={`d-${t.schema}.${t.name}`} value={`${t.schema}.${t.name}`}>
+                    {t.schema === "public" ? t.name : `${t.schema}.${t.name}`}
+                  </option>
+                ))}
+            </select>
+            <span className="text-xs text-slate-500">
+              A table whose foreign key points to the table&apos;s key: the form page lists the open record&apos;s rows of it.
+            </span>
+          </label>
+        ) : (
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Detail table (optional)</span>
+            <input name="detail" placeholder="purchase_request_lines" className={input} />
+            <span className="text-xs text-slate-500">
+              A table in the same schema whose foreign key points to the table&apos;s key: the form page lists the open
+              record&apos;s rows of it.
+            </span>
+          </label>
+        )}
+
         <div>
           <button type="submit" disabled={pending} className={primary}>
             {pending ? "Generating…" : "Generate pages"}

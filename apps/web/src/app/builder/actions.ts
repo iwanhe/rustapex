@@ -393,6 +393,9 @@ export async function generatePagesAction(_prev: GenerateState, form: FormData):
   const picked = text(form, "table", 130);
   const [schema, table] = picked.includes(".") ? picked.split(".", 2) : [text(form, "schema", 63), picked];
   const secret = text(form, "connection_secret", 63);
+  // The detail table is in the table's schema: a picked `schema.table` keeps only the table.
+  const pickedDetail = text(form, "detail", 130);
+  const detail = pickedDetail.includes(".") ? pickedDetail.split(".", 2)[1] : pickedDetail;
   if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(base)) {
     return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
   }
@@ -401,6 +404,9 @@ export async function generatePagesAction(_prev: GenerateState, form: FormData):
   }
   if (!SQL_NAME.test(table ?? "") || (schema && !SQL_NAME.test(schema))) {
     return { status: "error", message: "Choose a table: lowercase letters, digits and underscores.", issues: [] };
+  }
+  if (detail && !SQL_NAME.test(detail)) {
+    return { status: "error", message: "Choose a detail table: lowercase letters, digits and underscores.", issues: [] };
   }
   if (secret && !SECRET.test(secret)) {
     return { status: "error", message: "The connection secret must be an environment variable named RUSTAPEX_DB_….", issues: [] };
@@ -416,13 +422,16 @@ export async function generatePagesAction(_prev: GenerateState, form: FormData):
         table: table ?? "",
         ...(schema && schema !== "public" ? { schema } : {}),
         ...(secret ? { connection_secret: secret } : {}),
+        ...(detail ? { detail } : {}),
       },
       base,
     );
     revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
     return {
       status: "ok",
-      message: `Added a report page and a form page for ${table} to draft r${result.version.revision}.`,
+      message: result.detail_region
+        ? `Added a report page and a form page for ${table}, listing each record's ${detail} rows, to draft r${result.version.revision}.`
+        : `Added a report page and a form page for ${table} to draft r${result.version.revision}.`,
       issues: [],
       reportPage: result.report_page,
       formPage: result.form_page,
