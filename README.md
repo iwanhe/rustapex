@@ -85,7 +85,7 @@ rustapex app deployments [slug]             list deployments, newest first
 rustapex app promote <slug> --from <url>    deploy here the package live on another server
 rustapex app approve|reject <id>            decide a pending deployment (approval environments)
 rustapex app environment                    the server's environment and approval policy
-rustapex app generate <slug> --table t      add report and form pages for a table to the draft
+rustapex app generate <slug> --table t      add report and form pages for a table to the draft (--detail: its detail rows)
 rustapex app list                           list applications
 rustapex app roles|assign|unassign <slug> …  application roles and assignments
 rustapex user create|list|disable|enable|reset-password|sign-out   platform users

@@ -35,7 +35,7 @@ test("a developer moves and renames components and edits sort and steps in the i
   await expect(notice(page, "Revision r1 is live.")).toBeVisible();
   await page.getByRole("link", { name: "Generate from table" }).click();
   const generate = page.getByRole("form", { name: "Generate pages" });
-  await generate.getByLabel("Table").fill("purchase_requests");
+  await generate.getByLabel("Table", { exact: true }).fill("purchase_requests");
   await generate.getByRole("button", { name: "Generate pages" }).click();
   await expect(notice(page, "Added a report page and a form page for purchase_requests to draft r2.")).toBeVisible();
 

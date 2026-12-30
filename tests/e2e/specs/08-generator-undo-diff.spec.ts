@@ -45,15 +45,15 @@ test("a developer generates CRUD pages from a table, undoes an edit and compares
 
   // Refused (negative): a secret outside RUSTAPEX_DB_*, and a table that does not exist.
   await generate.getByLabel("Connection secret").fill("DATABASE_URL");
-  await generate.getByLabel("Table").fill("purchase_requests");
+  await generate.getByLabel("Table", { exact: true }).fill("purchase_requests");
   await generate.getByRole("button", { name: "Generate pages" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "RUSTAPEX_DB_" })).toBeVisible();
   await generate.getByLabel("Connection secret").fill("RUSTAPEX_DB_PRIMARY");
-  await generate.getByLabel("Table").fill("no_such_table");
+  await generate.getByLabel("Table", { exact: true }).fill("no_such_table");
   await generate.getByRole("button", { name: "Generate pages" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "no_such_table" })).toBeVisible();
 
-  await generate.getByLabel("Table").fill("purchase_requests");
+  await generate.getByLabel("Table", { exact: true }).fill("purchase_requests");
   await generate.getByRole("button", { name: "Generate pages" }).click();
   await expect(notice(page, "Added a report page and a form page for purchase_requests to draft r2.")).toBeVisible();
   const generated = page.getByRole("region", { name: "Generated pages" });

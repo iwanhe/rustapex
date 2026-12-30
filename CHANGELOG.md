@@ -160,9 +160,22 @@ All notable changes to this project are documented here. The format follows
   binds, filters, plugin inputs, submit steps). Each is one undo step.
 - Inspector row editors (#131, ADR-0039): report sort, query builder columns and filters, and
   dynamic action steps, with choices from table discovery and the page; SQL sources stay read only.
+- Draft preview with data (#132, ADR-0040): the Builder's preview shows report rows and opens
+  records of the draft through `GET /api/v1/applications/{slug}/preview/regions/{region}/rows` and
+  `…/preview/pages/{page}/state` (`apps:read`), read with the viewer's own application roles and row
+  policies. It never writes: `POST …/preview/pages/{page}/submit` always answers
+  `403 preview_read_only` and is audited; no page state, report settings, list searches or uploads.
+- Undo and redo on the page list and in the menu editor (#133, ADR-0040), in the same per-tab
+  history as the Page Designer: a deleted page comes back with its regions and ids.
+- Master-detail pages from the CRUD generator (#134, ADR-0040): `detail` in the API,
+  `--detail` in `rustapex app generate`, *Detail table* in the Builder. The form page lists the
+  open record's detail rows, filtered by a hidden key item. Composite primary keys are still
+  refused, now saying why (forms open a row by one key column).
 
 ### Changed
 
+- The runtime binds a page's form before it reads the page's reports, so a report that reads page
+  items sees the record just opened.
 - New applications from the Builder start at schema 1.7 (1.6 → 1.7 only rewrites
   `schema_version`). Items can be placed in static regions as well as form regions.
 - `Page::all_items()` no longer returns

@@ -14,8 +14,8 @@ same validation as the CLI.
 > from the schema, with tabs, inline and server validation and table/column pickers from schema
 > discovery; palette rows and components can be dragged onto the drop zones that accept them
 > (the palette buttons and move up/down stay the keyboard alternative); the draft can be
-> previewed at desktop, tablet and mobile width by developers only (ADR-0019). Undo/redo (#40)
-> is still to come.
+> previewed at desktop, tablet and mobile width by developers only (ADR-0019), with data
+> (ADR-0040). Undo/redo covers the Designer, the page list and the menu (ADR-0020, ADR-0040).
 
 ## Layout
 
@@ -56,6 +56,17 @@ undo/redo · keyboard shortcuts · preview mode · desktop/tablet/mobile viewpor
 
 The canvas reuses the runtime `PageRenderer` and `componentRegistry` so that *what you design is
 what runs*; designer chrome (selection, drop zones) is layered on top.
+
+## Preview with data (#132)
+
+**Preview** shows the page of the draft at desktop, tablet and mobile width, with data
+(ADR-0040): reports, charts, KPIs and cards read their rows and a form page opens a record
+(`?key=`, or a row link) through the preview endpoints. Only users with `apps:read` (ADMIN,
+DEVELOPER, AUDITOR) get them, and they read as that user would in the runtime: their own
+application roles and row policies, so a region they may not see shows a message instead of rows.
+The preview never writes: Save, Delete and Submit are refused by the server (and audited), lists
+are not searched, files are not uploaded and nothing is kept, so a report that reads page items
+sees their defaults. Runtime users never see the draft.
 
 ## Property inspector
 
@@ -108,6 +119,11 @@ snapshot back as the draft through the same validated, `If-Match`-guarded save, 
 exactly the previous document. A change this tab did not make (another tab or person, the
 generator, publish) clears both stacks, so an undo never overwrites someone else's work.
 
+The page list and the menu editor record their changes in the same history (#133, ADR-0040) and
+show the same Undo and Redo buttons: a page deleted on the page list comes back with its regions
+and ids, a menu change is undone and redone, and an undo made in the Designer can be redone on the
+page list. The history is kept per browser tab and is not shared between tabs.
+
 | Shortcut | Action |
 |---|---|
 | Ctrl/⌘+Z | undo |
@@ -129,8 +145,16 @@ command line:
 
 ```bash
 rustapex app generate <slug> --table purchase_requests [--datasource primary] \
-  [--schema public] [--connection-secret RUSTAPEX_DB_PRIMARY]
+  [--schema public] [--connection-secret RUSTAPEX_DB_PRIMARY] [--detail purchase_request_lines]
 ```
+
+**Master-detail** (#134, ADR-0040): pick a *Detail table* (`--detail`), a table in the same schema
+whose single-column foreign key points to the table's key. The form page then also lists the open
+record's detail rows: a report whose query filters the link column by a hidden item that holds the
+record's key. A table without such a link, or with several, is refused with a message that says so.
+
+Tables with a primary key of several columns are refused: forms open a row by one key column. A
+foreign key of several columns gives plain items, not a list of values.
 
 ## Compare revisions (E08-013)
 
