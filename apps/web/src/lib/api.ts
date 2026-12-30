@@ -293,12 +293,16 @@ export interface GenerateRequest {
   table: string;
   schema?: string;
   connection_secret?: string;
+  /** A table (same schema) whose foreign key points to `table`'s key: master-detail (#134). */
+  detail?: string;
 }
 
 /** The pages the generator added to the draft (E08-012). */
 export interface GeneratedPages extends SavedVersion {
   report_page: string;
   form_page: string;
+  /** The form page's report of the record's detail rows, when a detail table was given. */
+  detail_region?: string | null;
   skipped: string[];
 }
 
@@ -355,17 +359,51 @@ export async function getPageState(slug: string, path: string, key?: string): Pr
   return request(`/api/v1/runtime/apps/${enc(slug)}/page/state?${query.toString()}`, { session: true });
 }
 
-/** One page of a report region's rows, with the total row count. */
-export async function getRegionRows(slug: string, regionId: string, query: ReportQuery): Promise<ReportRows> {
+/** The rows endpoints' query for a report's view. */
+function rowsQuery(query: ReportQuery): string {
   const params = new URLSearchParams({ total: "true" });
   if (query.page && query.page > 1) params.set("page", String(query.page));
   if (query.sort) params.set("sort", query.sort);
   if (query.q) params.set("q", query.q);
   for (const f of query.filters ?? []) params.append("filter", `${f.column}:${f.op}:${f.value}`);
   if (query.columns?.length) params.set("columns", query.columns.join(","));
-  return request(`/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/rows?${params.toString()}`, {
+  return params.toString();
+}
+
+/** One page of a report region's rows, with the total row count. */
+export async function getRegionRows(slug: string, regionId: string, query: ReportQuery): Promise<ReportRows> {
+  return request(`/api/v1/runtime/apps/${enc(slug)}/regions/${enc(regionId)}/rows?${rowsQuery(query)}`, {
     session: true,
   });
+}
+
+const previewPath = (slug: string) => `/api/v1/applications/${enc(slug)}/preview`;
+
+/**
+ * Rows of a report-like region of the version the Builder edits, for the draft preview (#132):
+ * read with the visitor's session, so the server checks `apps:read` and applies the visitor's
+ * own application roles and row policies.
+ */
+export async function getPreviewRows(slug: string, regionId: string, query: ReportQuery): Promise<ReportRows> {
+  return request(`${previewPath(slug)}/regions/${enc(regionId)}/rows?${rowsQuery(query)}`, { session: true });
+}
+
+/** The item values of a page of the version the Builder edits, for the draft preview (#132). */
+export async function getPreviewState(slug: string, pageId: string, key?: string): Promise<PageState> {
+  const query = key ? `?${new URLSearchParams({ key }).toString()}` : "";
+  return request(`${previewPath(slug)}/pages/${enc(pageId)}/state${query}`, { session: true });
+}
+
+/** Sends a submit from the draft preview, which the server always refuses (#132): its message. */
+export async function submitPreview(slug: string, pageId: string, csrfToken: string, body: unknown): Promise<string> {
+  const res = await send(`${previewPath(slug)}/pages/${enc(pageId)}/submit`, {
+    method: "POST",
+    session: true,
+    body,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  const json = (await res.json().catch(() => null)) as ErrorBody | null;
+  return json?.error?.message ?? "The preview does not save data.";
 }
 
 const settingsPath = (slug: string, regionId: string) =>

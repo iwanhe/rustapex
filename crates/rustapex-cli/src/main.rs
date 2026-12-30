@@ -515,6 +515,10 @@ enum AppCommand {
         /// of that name yet (e.g. RUSTAPEX_DB_PRIMARY).
         #[arg(long)]
         connection_secret: Option<String>,
+        /// A table (in the same schema) whose foreign key points to `--table`'s key: the form
+        /// page lists the open record's rows of it (master-detail).
+        #[arg(long)]
+        detail: Option<String>,
         #[command(flatten)]
         remote: RemoteArgs,
     },
@@ -1440,6 +1444,7 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             table,
             schema,
             connection_secret,
+            detail,
             remote,
         } => {
             let plain = |v: &str| {
@@ -1448,7 +1453,10 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
                     && v.bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             };
-            if !plain(&table) || schema.as_deref().is_some_and(|s| !plain(s)) {
+            if !plain(&table)
+                || schema.as_deref().is_some_and(|s| !plain(s))
+                || detail.as_deref().is_some_and(|d| !plain(d))
+            {
                 bail!("table and schema names are lowercase letters, digits and underscores");
             }
             let client = Client::new(&remote.url, remote.token.as_deref())?;
@@ -1458,6 +1466,9 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             }
             if let Some(secret) = connection_secret {
                 body["connection_secret"] = secret.into();
+            }
+            if let Some(detail) = detail {
+                body["detail"] = detail.into();
             }
             let res = client
                 .post_json(
@@ -1471,6 +1482,9 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
                 res["report_page"].as_str().unwrap_or_default(),
                 res["form_page"].as_str().unwrap_or_default()
             );
+            if let Some(region) = res["detail_region"].as_str() {
+                println!("  the form page lists the record's detail rows in `{region}`");
+            }
             for skipped in res["skipped"].as_array().into_iter().flatten() {
                 println!("  skipped {}", skipped.as_str().unwrap_or_default());
             }

@@ -3,8 +3,14 @@
 //! [`crud_pages`] adds two pages to an application document: a report page listing the
 //! table's rows, each linked to a form page that creates, updates and deletes one row, and a
 //! menu entry for the report. Items follow the column types; a single-column foreign key to a
-//! table the generator was shown becomes a table LOV. The result is a plain document: callers
-//! validate it like any other (the server does before it saves the draft).
+//! table the generator was shown becomes a table LOV. Given a detail table whose foreign key
+//! points to the table's key (#134), the form page also lists the open record's detail rows:
+//! a report whose query filters the detail table by the record's key. The result is a plain
+//! document: callers validate it like any other (the server does before it saves the draft).
+//!
+//! Forms open one row by one key column, so a table with a composite primary key is refused
+//! with that reason; a foreign key of several columns is not offered as a list of values
+//! (a list binds one value), its columns become plain items.
 //!
 //! The generator is pure: the caller reads the table (and the tables its foreign keys point
 //! to) from the datasource catalogue and passes their shape in.
@@ -48,6 +54,9 @@ pub struct CrudRequest<'a> {
     pub table: &'a TableShape,
     /// Tables the table's foreign keys point to, for their LOVs.
     pub lookups: &'a [TableShape],
+    /// A table whose single-column foreign key points to `table`'s key: its rows are listed
+    /// on the form page, for the open record (master-detail, #134).
+    pub detail: Option<&'a TableShape>,
 }
 
 /// The generated document and the ids of the two new pages.
@@ -56,6 +65,8 @@ pub struct Generated {
     pub definition: Value,
     pub report_page: String,
     pub form_page: String,
+    /// The report of detail rows on the form page, when a detail table was given.
+    pub detail_region: Option<String>,
     /// Columns left out of the form, with the reason (e.g. a type no item can edit).
     pub skipped: Vec<String>,
 }
@@ -72,8 +83,28 @@ pub enum GenerateError {
     InvalidName(String),
     #[error("table `{0}` has no primary key, so a form cannot open one of its rows")]
     NoPrimaryKey(String),
-    #[error("table `{0}` has a primary key of several columns; forms open rows by one column")]
+    #[error(
+        "table `{0}` has a primary key of several columns; forms open a row by one key column, so generate from a view or a table with a single-column key"
+    )]
     CompositePrimaryKey(String),
+    #[error(
+        "detail table `{detail}` has no single-column foreign key to `{master}`'s key `{key}`, so its rows cannot be listed for a `{master}` record"
+    )]
+    DetailNotLinked {
+        detail: String,
+        master: String,
+        key: String,
+    },
+    #[error(
+        "detail table `{detail}` has several foreign keys to `{master}` ({columns}); generate it without a detail table, or from a view with one"
+    )]
+    DetailAmbiguous {
+        detail: String,
+        master: String,
+        columns: String,
+    },
+    #[error("detail table `{0}` has no column besides its key and the link to show")]
+    DetailEmpty(String),
     #[error("table `{0}` has no column a form can edit")]
     NoEditableColumns(String),
     #[error("the application has no free page number left")]
@@ -398,13 +429,28 @@ pub fn crud_pages(
             }],
         }],
     });
-    let form = json!({
-        "id": form_id,
-        "page_number": list_number + 1,
-        "name": format!("{heading} Form"),
-        "path": form_path,
-        "type": "form",
-        "regions": [{
+    // Master-detail (#134): the open record's detail rows, read by a query that filters the
+    // detail table by the record's key, held in a hidden key item of the form.
+    let mut form_regions = Vec::new();
+    let mut detail_region = None;
+    if let Some(detail) = request.detail {
+        let (region, key_item) = detail_report(
+            detail,
+            table,
+            key,
+            request.datasource,
+            list_number + 1,
+            &item_names,
+            &region_ids,
+            [&report_region, &form_region],
+        )?;
+        items.insert(0, key_item);
+        detail_region = region.get("id").and_then(Value::as_str).map(str::to_owned);
+        form_regions.push(region);
+    }
+    form_regions.insert(
+        0,
+        json!({
             "id": form_region,
             "type": "form",
             "title": heading,
@@ -415,7 +461,15 @@ pub fn crud_pages(
                 { "name": "DELETE", "label": "Delete", "action": "delete", "style": "danger", "target_page": list_id },
                 { "name": "CANCEL", "label": "Cancel", "action": "navigate", "target_page": list_id },
             ],
-        }],
+        }),
+    );
+    let form = json!({
+        "id": form_id,
+        "page_number": list_number + 1,
+        "name": format!("{heading} Form"),
+        "path": form_path,
+        "type": "form",
+        "regions": form_regions,
     });
     root.get_mut("pages")
         .and_then(Value::as_array_mut)
@@ -442,8 +496,120 @@ pub fn crud_pages(
         definition: doc,
         report_page: list_id,
         form_page: form_id,
+        detail_region,
         skipped,
     })
+}
+
+/// The report of `detail`'s rows for the open `master` record (#134), and the hidden item that
+/// holds the record's key for its filter.
+#[allow(clippy::too_many_arguments)]
+fn detail_report(
+    detail: &TableShape,
+    master: &TableShape,
+    key: &ColumnShape,
+    datasource: &str,
+    form_number: u64,
+    item_names: &HashSet<String>,
+    region_ids: &HashSet<String>,
+    taken: [&String; 2],
+) -> Result<(Value, Value), GenerateError> {
+    for name in [&detail.schema, &detail.name] {
+        if !column_name(name) {
+            return Err(GenerateError::InvalidName(name.clone()));
+        }
+    }
+    let links: Vec<&ColumnShape> = detail
+        .columns
+        .iter()
+        .filter(|c| {
+            column_name(&c.name)
+                && c.references
+                    .as_ref()
+                    .is_some_and(|(schema, table, column)| {
+                        *schema == master.schema && *table == master.name && *column == key.name
+                    })
+        })
+        .collect();
+    let link = match links.as_slice() {
+        [] => {
+            return Err(GenerateError::DetailNotLinked {
+                detail: detail.name.clone(),
+                master: master.name.clone(),
+                key: key.name.clone(),
+            });
+        }
+        [link] => *link,
+        many => {
+            return Err(GenerateError::DetailAmbiguous {
+                detail: detail.name.clone(),
+                master: master.name.clone(),
+                columns: many
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
+    };
+    // The detail's key first (it orders the rows), then what describes a row.
+    let mut select: Vec<&ColumnShape> = detail
+        .columns
+        .iter()
+        .filter(|c| c.primary_key && column_name(&c.name))
+        .collect();
+    select.extend(detail.columns.iter().filter(|c| {
+        !c.primary_key
+            && c.name != link.name
+            && column_name(&c.name)
+            && !matches!(field(c), Field::Unsupported)
+    }));
+    select.truncate(8);
+    if select.iter().all(|c| c.primary_key) {
+        return Err(GenerateError::DetailEmpty(detail.name.clone()));
+    }
+    let order: Vec<Value> = select
+        .iter()
+        .take_while(|c| c.primary_key)
+        .map(|c| json!({ "column": c.name }))
+        .collect();
+
+    let key_item = unique(&identifier(&key.name, 63), item_names, '_');
+    let bind = format!("P{form_number}_{}", key_item.to_ascii_uppercase());
+    let mut taken_ids = region_ids.clone();
+    taken_ids.extend(taken.into_iter().cloned());
+    let id = unique(
+        &format!("{}_report", identifier(&detail.name, 50)),
+        &taken_ids,
+        '_',
+    );
+    let mut from = Map::new();
+    if detail.schema != "public" {
+        from.insert("schema".into(), json!(detail.schema));
+    }
+    from.insert("table".into(), json!(detail.name));
+    let mut source = json!({
+        "datasource": datasource,
+        "query": {
+            "type": "query_builder",
+            "source": from,
+            "select": select.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            "filters": [ { "column": link.name, "operator": "equals", "bind": bind } ],
+        },
+        "page_size": 25,
+    });
+    if !order.is_empty() {
+        source["order_by"] = json!(order);
+    }
+    let region = json!({
+        "id": id,
+        "type": "report",
+        "title": title(&detail.name),
+        "source": source,
+    });
+    // The record's key: not edited, only read by the detail report's filter.
+    let item = json!({ "name": key_item, "type": "hidden", "source": key.name });
+    Ok((region, item))
 }
 
 #[cfg(test)]
@@ -528,7 +694,126 @@ mod tests {
             connection_secret: Some("RUSTAPEX_DB_PRIMARY"),
             table,
             lookups,
+            detail: None,
         }
+    }
+
+    /// The demo's request lines: a detail table of `purchase_requests`.
+    fn lines() -> TableShape {
+        TableShape {
+            schema: "public".to_owned(),
+            name: "purchase_request_lines".to_owned(),
+            columns: vec![
+                ColumnShape {
+                    primary_key: true,
+                    has_default: true,
+                    ..col("id", "bigint")
+                },
+                ColumnShape {
+                    references: Some(("public".into(), "purchase_requests".into(), "id".into())),
+                    ..col("request_id", "bigint")
+                },
+                col("item", "character varying"),
+                col("quantity", "numeric"),
+                col("payload", "jsonb"),
+            ],
+        }
+    }
+
+    #[test]
+    fn lists_the_detail_rows_of_the_open_record_on_the_form_page() {
+        let lookups = [departments()];
+        let detail = lines();
+        let out = crud_pages(
+            &new_app(),
+            &CrudRequest {
+                detail: Some(&detail),
+                ..request(&requests(), &lookups)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out.detail_region.as_deref(),
+            Some("purchase_request_lines_report")
+        );
+        let def = crate::validate(&out.definition).unwrap().definition;
+        let form = def.page("purchase_requests_form").unwrap();
+        // The record's key is a hidden item the detail report filters by.
+        let key = &form.regions[0].items[0];
+        assert_eq!(
+            (key.name.as_str(), key.kind, key.source.as_deref()),
+            ("id", crate::model::ItemType::Hidden, Some("id"))
+        );
+        let report = &form.regions[1];
+        assert_eq!(report.kind, crate::model::RegionType::Report);
+        assert_eq!(report.title.as_deref(), Some("Purchase Request Lines"));
+        let generated = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            generated["source"]["query"],
+            json!({ "type": "query_builder", "source": { "table": "purchase_request_lines" },
+                    "select": ["id", "item", "quantity"],
+                    "filters": [ { "column": "request_id", "operator": "equals", "bind": "P11_ID" } ] })
+        );
+        assert_eq!(
+            generated["source"]["order_by"],
+            json!([ { "column": "id" } ])
+        );
+        // Without a detail table, the key stays out of the form.
+        let plain = crud_pages(&new_app(), &request(&requests(), &lookups)).unwrap();
+        let def = crate::validate(&plain.definition).unwrap().definition;
+        let form = def.page("purchase_requests_form").unwrap();
+        assert_eq!(form.regions.len(), 1);
+        assert!(form.regions[0].items.iter().all(|i| i.name != "id"));
+    }
+
+    #[test]
+    fn refuses_a_detail_table_it_cannot_link() {
+        let master = requests();
+        let unrelated = departments();
+        assert_eq!(
+            crud_pages(
+                &new_app(),
+                &CrudRequest {
+                    detail: Some(&unrelated),
+                    ..request(&master, &[])
+                },
+            ),
+            Err(GenerateError::DetailNotLinked {
+                detail: "departments".into(),
+                master: "purchase_requests".into(),
+                key: "id".into(),
+            })
+        );
+        let mut twice = lines();
+        twice.columns.push(ColumnShape {
+            references: Some(("public".into(), "purchase_requests".into(), "id".into())),
+            ..col("replaces_request_id", "bigint")
+        });
+        let err = crud_pages(
+            &new_app(),
+            &CrudRequest {
+                detail: Some(&twice),
+                ..request(&master, &[])
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("request_id, replaces_request_id"),
+            "{err}"
+        );
+        let mut bare = lines();
+        bare.columns
+            .retain(|c| c.primary_key || c.name == "request_id");
+        assert_eq!(
+            crud_pages(
+                &new_app(),
+                &CrudRequest {
+                    detail: Some(&bare),
+                    ..request(&master, &[])
+                },
+            ),
+            Err(GenerateError::DetailEmpty("purchase_request_lines".into()))
+        );
     }
 
     #[test]
@@ -651,6 +936,7 @@ mod tests {
             connection_secret: None,
             table: &table,
             lookups: &[],
+            detail: None,
         };
         let out = crud_pages(&app, &req).unwrap();
         let def = crate::validate(&out.definition).unwrap().definition;
@@ -776,9 +1062,17 @@ mod tests {
             ],
             ..no_key.clone()
         };
+        let refused = crud_pages(&new_app(), &request(&two_keys, &[]));
         assert_eq!(
-            crud_pages(&new_app(), &request(&two_keys, &[])),
+            refused,
             Err(GenerateError::CompositePrimaryKey("log".into()))
+        );
+        // The message says why (#134): forms open a row by one key column.
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("forms open a row by one key column")
         );
 
         let only_key = TableShape {
@@ -823,6 +1117,7 @@ mod tests {
             connection_secret: None,
             table: &table,
             lookups: &[],
+            detail: None,
         };
         assert_eq!(
             crud_pages(&new_app(), &req),

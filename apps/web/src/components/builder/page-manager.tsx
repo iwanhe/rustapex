@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useActionState, useState } from "react";
 
 import { editDraftAction } from "@/app/builder/actions";
-import { PAGE_TYPES, type PageType } from "@/lib/builder/definition";
+import { PAGE_TYPES, type Definition, type PageType } from "@/lib/builder/definition";
 import { IDLE, type ActionState } from "@/lib/builder/state";
 
 import { ActionFeedback } from "./feedback";
+import { UndoBar, useUndo } from "./undo";
 
 export interface PageRow {
   id: string;
@@ -23,6 +24,8 @@ interface Props {
   slug: string;
   /** Checksum of the version shown; edits are refused when it changed (412). */
   base: string;
+  /** The version shown, kept as the undo snapshot of the next change (#133). */
+  definition: Definition;
   pages: PageRow[];
   homePage: string;
   nextNumber: number;
@@ -39,10 +42,12 @@ type Open = { row: string; mode: "edit" | "duplicate" | "delete"; at: ActionStat
 /**
  * Page list and page management (E08-003): number, name, path, type; add, edit, duplicate,
  * delete and choose the home page. Every change is saved to the draft at once and validated
- * by the server.
+ * by the server. Each change is one undo step (#133), in the history the Page Designer and the
+ * menu editor of this application share in this tab.
  */
-export function PageManager({ slug, base, pages, homePage, nextNumber, canWrite, runtimePrefix }: Props) {
+export function PageManager({ slug, base, definition, pages, homePage, nextNumber, canWrite, runtimePrefix }: Props) {
   const [state, action, pending] = useActionState(editDraftAction, IDLE);
+  const undo = useUndo(slug, base, definition, canWrite, state.status === "error" ? state : undefined);
   const [open, setOpen] = useState<Open>(null);
   // A row form stays open after an error (to correct it) and closes after a success.
   const openFor = (row: string, mode: NonNullable<Open>["mode"]) =>
@@ -71,7 +76,7 @@ export function PageManager({ slug, base, pages, homePage, nextNumber, canWrite,
   );
 
   return (
-    <section aria-labelledby="pages-title" className="flex flex-col gap-3">
+    <section aria-labelledby="pages-title" className="flex flex-col gap-3" onSubmitCapture={canWrite ? undo.onSubmit : undefined}>
       <div className="flex items-center justify-between">
         <h2 id="pages-title" className="text-lg font-semibold">
           Pages ({pages.length})
@@ -85,6 +90,7 @@ export function PageManager({ slug, base, pages, homePage, nextNumber, canWrite,
           </Link>
         )}
       </div>
+      {canWrite && <UndoBar history={undo.history} pending={pending} action={action} hidden={(op) => hidden(op)} hint="Undo and redo page changes" />}
       <ActionFeedback state={state} />
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-slate-200 text-sm" aria-label="Pages">

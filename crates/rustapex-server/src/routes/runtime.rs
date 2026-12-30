@@ -208,7 +208,7 @@ async fn region_rows(
 
 /// Charts and KPIs draw a fixed slice of their source (schema 1.6, E06-011): the first page of
 /// `max_points` rows (one for a KPI) in the source's own order, with no viewer filters.
-fn display_request(
+pub(super) fn display_request(
     region: &Region,
     mut request: rustapex_data::ReportRequest,
 ) -> rustapex_data::ReportRequest {

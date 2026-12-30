@@ -3,14 +3,17 @@
 import { useActionState, useState } from "react";
 
 import { editDraftAction } from "@/app/builder/actions";
-import { NAVIGATION_TYPES, type NavigationItem, type NavigationType } from "@/lib/builder/definition";
+import { NAVIGATION_TYPES, type Definition, type NavigationItem, type NavigationType } from "@/lib/builder/definition";
 import { IDLE, type ActionState } from "@/lib/builder/state";
 
 import { ActionFeedback } from "./feedback";
+import { UndoBar, useUndo } from "./undo";
 
 interface Props {
   slug: string;
   base: string;
+  /** The version shown, kept as the undo snapshot of the next change (#133). */
+  definition: Definition;
   type: NavigationType;
   items: NavigationItem[];
   pages: { id: string; page_number: number; name: string }[];
@@ -27,9 +30,13 @@ const TYPE_LABELS: Record<NavigationType, string> = {
   none: "No menu",
 };
 
-/** Menu editor (E08-003): menu type, entries in order, add, edit, move and remove entries. */
-export function NavigationEditor({ slug, base, type, items, pages, canWrite }: Props) {
+/**
+ * Menu editor (E08-003): menu type, entries in order, add, edit, move and remove entries. Each
+ * change is one undo step (#133), in the history the Page Designer and the page list share.
+ */
+export function NavigationEditor({ slug, base, definition, type, items, pages, canWrite }: Props) {
   const [state, action, pending] = useActionState(editDraftAction, IDLE);
+  const undo = useUndo(slug, base, definition, canWrite, state.status === "error" ? state : undefined);
   const [editing, setEditing] = useState<{ index: number; at: ActionState } | null>(null);
   const isEditing = (i: number) => editing?.index === i && (editing.at === state || state.status === "error");
   // The fields of a refused edit, shown again for correction.
@@ -76,10 +83,11 @@ export function NavigationEditor({ slug, base, type, items, pages, canWrite }: P
   );
 
   return (
-    <section aria-labelledby="navigation-title" className="flex flex-col gap-3">
+    <section aria-labelledby="navigation-title" className="flex flex-col gap-3" onSubmitCapture={canWrite ? undo.onSubmit : undefined}>
       <h2 id="navigation-title" className="text-lg font-semibold">
         Menu
       </h2>
+      {canWrite && <UndoBar history={undo.history} pending={pending} action={action} hidden={(op) => hidden(op)} hint="Undo and redo menu changes" />}
       <ActionFeedback state={state} />
       {canWrite ? (
         <form key={`type-${base}`} action={action} className="flex items-end gap-3" aria-label="Menu type">

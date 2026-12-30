@@ -175,6 +175,7 @@ async function tabBody(tab: Exclude<Tab, "history">, slug: string, revision: num
         <NavigationEditor
           slug={slug}
           base={checksum}
+          definition={definition}
           type={menu?.type ?? "side_menu"}
           items={menu?.items ?? []}
           pages={pages}
@@ -199,6 +200,7 @@ async function tabBody(tab: Exclude<Tab, "history">, slug: string, revision: num
       <PageManager
         slug={slug}
         base={checksum}
+        definition={definition}
         pages={rows}
         homePage={homePageId(definition)}
         nextNumber={nextPageNumber(definition)}

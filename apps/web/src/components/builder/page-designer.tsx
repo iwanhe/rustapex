@@ -3,15 +3,11 @@
 import Link from "next/link";
 import {
   useActionState,
-  useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type DragEvent,
-  type FormEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -27,12 +23,13 @@ import {
   type TreeNode,
 } from "@/lib/builder/design";
 import type { Definition } from "@/lib/builder/definition";
-import { load, mark, observe, settle, store, target, type History, type MarkKind } from "@/lib/builder/history";
+import { target, type History, type MarkKind } from "@/lib/builder/history";
 import type { InspectorTab } from "@/lib/builder/inspector";
 import { IDLE } from "@/lib/builder/state";
 
 import { ActionFeedback } from "./feedback";
 import { InspectorPanel, type InspectorData } from "./inspector-panel";
+import { UndoBar, useUndo } from "./undo";
 
 export type PaletteOption = PaletteEntry & { placement: Placement };
 
@@ -112,7 +109,14 @@ export function PageDesigner(props: Props) {
     <div ref={root} className="flex flex-col gap-4" onSubmitCapture={canWrite ? undo.onSubmit : undefined} {...dropHandlers}>
       {canWrite && (
         <>
-          <UndoBar history={undo.history} pending={pending} action={action} hidden={hidden} note={shortcutNote} />
+          <UndoBar
+            history={undo.history}
+            pending={pending}
+            action={action}
+            hidden={hidden}
+            note={shortcutNote}
+            hint="Ctrl+Z undo · Ctrl+Shift+Z redo · Delete removes · Ctrl+D duplicates · Ctrl+S saves"
+          />
           <form ref={shortcutForm} action={action} hidden aria-hidden="true">
             <input type="hidden" name="slug" value={slug} />
             <input type="hidden" name="base" value={base} />
@@ -180,63 +184,6 @@ export function PageDesigner(props: Props) {
 }
 
 // --- undo, redo and shortcuts (E08-011) ----------------------------------------------------
-
-/** The tab's storage for the undo history; none when the browser refuses it. */
-function tabStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-const NO_STORAGE: Pick<Storage, "getItem" | "setItem"> = { getItem: () => null, setItem: () => {} };
-
-/** Tells the Designer that the stored history changed (sessionStorage sends no event in its own tab). */
-const historyListeners = new Set<() => void>();
-const subscribeHistory = (listener: () => void) => {
-  historyListeners.add(listener);
-  return () => historyListeners.delete(listener);
-};
-
-/**
- * The undo history of this application in this tab (`lib/builder/history`), kept in the
- * tab's storage and read after hydration, so Undo and Redo stay disabled until then. Every
- * form submitted inside the Designer marks the edit it is about to make; the version the page
- * shows next records it.
- */
-function useUndo(slug: string, base: string, definition: Definition, enabled: boolean, refused?: unknown) {
-  const storage = useCallback(() => tabStorage() ?? NO_STORAGE, []);
-  const raw = useSyncExternalStore(
-    subscribeHistory,
-    () => storage().getItem(`rustapex.undo.${slug}`),
-    () => null,
-  );
-  const history = useMemo(() => load({ getItem: () => raw }, slug), [raw, slug]);
-  const update = useCallback(
-    (change: (h: History) => History) => {
-      const s = storage();
-      store(s, slug, change(load(s, slug)));
-      for (const listener of historyListeners) listener();
-    },
-    [storage, slug],
-  );
-
-  useEffect(() => {
-    if (enabled) update((h) => observe(h, { checksum: base, definition }));
-  }, [enabled, update, base, definition]);
-
-  useEffect(() => {
-    if (enabled && refused) update(settle);
-  }, [enabled, update, refused]);
-
-  const onSubmit = (e: FormEvent<HTMLDivElement>) => {
-    if (!(e.target instanceof HTMLFormElement) || e.target.getAttribute("method")?.toLowerCase() === "get") return;
-    const kind = (e.target.getAttribute("data-history") as MarkKind | null) ?? "edit";
-    update((h) => mark(h, kind, base));
-  };
-  return { history, onSubmit };
-}
 
 /** True when keys typed at `target` belong to a field. */
 function typing(target: EventTarget | null): boolean {
@@ -314,50 +261,6 @@ function useShortcuts(
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [root, form]);
-}
-
-function UndoBar({
-  history,
-  pending,
-  action,
-  hidden,
-  note,
-}: {
-  history: History;
-  pending: boolean;
-  action: (form: FormData) => void;
-  hidden: (op: string) => ReactNode;
-  note: string;
-}) {
-  const step = (kind: "undo" | "redo") => {
-    const definition = target(history, kind);
-    return (
-      <form action={action} data-history={kind}>
-        {hidden("restore_definition")}
-        <input type="hidden" name="history" value={kind} />
-        <input type="hidden" name="definition" value={definition ? JSON.stringify(definition) : ""} />
-        <button
-          type="submit"
-          disabled={pending || !definition}
-          aria-keyshortcuts={kind === "undo" ? "Control+Z Meta+Z" : "Control+Shift+Z Meta+Shift+Z Control+Y"}
-          title={kind === "undo" ? "Undo (Ctrl+Z)" : "Redo (Ctrl+Shift+Z)"}
-          className={button}
-        >
-          {kind === "undo" ? "↶ Undo" : "↷ Redo"}
-        </button>
-      </form>
-    );
-  };
-  return (
-    <div role="toolbar" aria-label="History" className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-      {step("undo")}
-      {step("redo")}
-      <span>Ctrl+Z undo · Ctrl+Shift+Z redo · Delete removes · Ctrl+D duplicates · Ctrl+S saves</span>
-      <span role="status" className="text-slate-700">
-        {note}
-      </span>
-    </div>
-  );
 }
 
 // --- drag and drop (E08-008) -------------------------------------------------------------

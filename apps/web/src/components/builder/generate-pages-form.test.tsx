@@ -48,6 +48,10 @@ describe("CRUD page generator (E08-012)", () => {
         .map((o) => o.textContent),
     ).toEqual(["departments", "purchase_requests", "audit.events (view)"]);
     fireEvent.change(select, { target: { value: "public.purchase_requests" } });
+    // Master-detail (#134): a table may be picked whose rows the form page lists; views cannot.
+    const detail = within(form).getByRole("combobox", { name: /Detail table/ }) as HTMLSelectElement;
+    expect(within(detail).getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "departments", "purchase_requests"]);
+    fireEvent.change(detail, { target: { value: "public.departments" } });
     fireEvent.click(within(form).getByRole("button", { name: "Generate pages" }));
     await waitFor(() => expect(generatePagesAction).toHaveBeenCalledTimes(1));
     const sent = (generatePagesAction.mock.calls[0] as unknown as [unknown, FormData])[1];
@@ -56,6 +60,7 @@ describe("CRUD page generator (E08-012)", () => {
       base,
       datasource: "primary",
       table: "public.purchase_requests",
+      detail: "public.departments",
     });
     // No connection secret goes with an existing datasource.
     expect(sent.has("connection_secret")).toBe(false);
