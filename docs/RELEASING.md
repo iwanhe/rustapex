@@ -1,8 +1,8 @@
 # Releasing
 
 RustAPEX releases are published by `.github/workflows/release.yml` when a maintainer pushes a
-version tag ([ADR-0035](adr/0035-release-pipeline-and-helm-chart.md)). The workflow never
-creates tags or releases by itself.
+version tag or publishes a release with a new version tag on GitHub
+([ADR-0035](adr/0035-release-pipeline-and-helm-chart.md)). The workflow never creates tags.
 
 ## What a release contains
 
@@ -16,7 +16,8 @@ creates tags or releases by itself.
 | Checksums | `SHA256SUMS` and its Sigstore bundle `SHA256SUMS.sigstore.json` |
 
 Images carry a cosign signature, a GitHub build provenance attestation and BuildKit SBOM and
-provenance attestations. The release notes are the version's section of `CHANGELOG.md`.
+provenance attestations. The release notes are the version's section of `CHANGELOG.md`, unless
+the maintainer wrote their own on GitHub.
 
 ## One-time repository setup
 
@@ -38,14 +39,23 @@ provenance attestations. The release notes are the version's section of `CHANGEL
    - `CHANGELOG.md`: rename `## [Unreleased]` to `## [<version>] — <date> — <name>` and add a new
      empty `## [Unreleased]` above it
    The release dry run on that pull request checks that these agree.
-2. Merge it, then tag the merge commit and push the tag:
+2. Merge it and wait for CI on `main`, then tag the merge commit, either way:
+
+   **On GitHub.** *Releases → Draft a new release*, type the new tag (`v0.5.0`), choose *Create
+   new tag on publish*, target `main`, and publish. The workflow attaches the files to that
+   release when the builds are done. It keeps your title and text; an empty description gets the
+   CHANGELOG section. Leave GitHub's *release immutability* setting off for this way: it refuses
+   files added after publishing.
+
+   **With Git.** The workflow creates the release:
    ```bash
    git switch main && git pull
    git tag -a v0.5.0 -m "RustAPEX 0.5.0"
    git push origin v0.5.0
    ```
 3. Watch *Actions → Release*. A mismatch between the tag and the files stops the run before
-   anything is built; delete the tag (`git push origin :refs/tags/v0.5.0`), fix, tag again.
+   anything is built; delete the release if you made one and the tag
+   (`git push origin :refs/tags/v0.5.0`), fix, tag again.
 
 A tag with a suffix (`v0.5.0-rc.1`) makes a pre-release; it does not move `latest` or
 `<major.minor>`.

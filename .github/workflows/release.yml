@@ -3,7 +3,8 @@
 # A pushed tag `v<version>` publishes a release: CLI binaries for Linux, macOS and Windows,
 # multi-arch server and web images on GHCR, the Helm chart (OCI on GHCR and a release asset),
 # CycloneDX SBOMs, SHA256SUMS signed with Sigstore (keyless, GitHub OIDC) and build provenance
-# attestations. Tags are created by a maintainer, never by this workflow.
+# attestations. Tags are created by a maintainer, never by this workflow. A tag made by publishing
+# a release on GitHub works too: that release gets the files.
 #
 # Pull requests that touch the release machinery run the same builds as a dry run: nothing is
 # pushed, signed or published; the assembled files are kept as a workflow artifact.
@@ -43,6 +44,8 @@ jobs:
       prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
+      - name: Test the publish script
+        run: scripts/release/publish.test.sh
       - id: check
         env:
           TAG: ${{ github.ref_name }}
@@ -303,13 +306,9 @@ jobs:
         run: |
           echo "$GH_TOKEN" | helm registry login "$REGISTRY" -u "$GH_ACTOR" --password-stdin
           helm push "dist/rustapex-$VERSION.tgz" "oci://$REGISTRY/${{ github.repository_owner }}/charts"
-      - name: Create the GitHub release
+      - name: Create or complete the GitHub release
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: |
-          flags=()
-          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
-          gh release create "$TAG" dist/* --verify-tag --title "RustAPEX $VERSION" \
-            --notes-file release-notes.md "${flags[@]}"
+        run: scripts/release/publish.sh "$TAG" "$VERSION" "$PRERELEASE" release-notes.md dist

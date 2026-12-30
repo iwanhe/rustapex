@@ -66,7 +66,8 @@ All notable changes to this project are documented here. The format follows
   (amd64, arm64) server and web images to GHCR (`ghcr.io/iwanhe/rustapex-server`,
   `rustapex-web`), CLI binaries for Linux (x86_64, aarch64), macOS (x86_64, aarch64) and Windows
   (x86_64), the Helm chart, and a GitHub release whose notes are the version's CHANGELOG section.
-  The tag must match `Cargo.toml`, the chart and a CHANGELOG section, or nothing is built. Pull
+  A tag made by publishing a release on GitHub works too: that release gets the files and keeps
+  its text. The tag must match `Cargo.toml`, the chart and a CHANGELOG section, or nothing is built. Pull
   requests that touch the release machinery run the same builds as a dry run. See
   `docs/RELEASING.md`.
 - SBOM and signatures (E01-008, #63, ADR-0035): CycloneDX 1.6 SBOMs for the Rust crates and the
