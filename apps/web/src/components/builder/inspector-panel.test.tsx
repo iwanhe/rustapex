@@ -70,12 +70,11 @@ describe("InspectorPanel (E08-007)", () => {
     expect(screen.getByText(/Select a component/)).toBeTruthy();
   });
 
-  it("shows the selected tab's fields in one form, with the identity read-only", () => {
+  it("shows the selected tab's fields in one form, the name editable (#130)", () => {
     panel();
     const form = screen.getByRole("form", { name: "General properties of Amount" });
     expect((within(form).getByRole("textbox", { name: "Label" }) as HTMLInputElement).value).toBe("Amount");
-    expect(within(form).queryByRole("textbox", { name: "Name" })).toBeNull();
-    expect(within(form).getByText("amount")).toBeTruthy();
+    expect((within(form).getByRole("textbox", { name: /^Name/ }) as HTMLInputElement).value).toBe("amount");
     expect((within(form).getByRole("combobox", { name: /Type/ }) as HTMLSelectElement).value).toBe("number");
     expect(within(form).getByRole("button", { name: "Save general" })).toBeTruthy();
     const hidden = Object.fromEntries(

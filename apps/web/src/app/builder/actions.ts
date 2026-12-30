@@ -37,6 +37,7 @@ import {
   duplicateComponent,
   formatRef,
   moveComponent,
+  moveComponentInto,
   moveComponentTo,
   parseRef,
   removeComponent,
@@ -44,7 +45,8 @@ import {
   type DesignEdit,
 } from "@/lib/builder/design";
 import { restoreDefinition } from "@/lib/builder/history";
-import { parseTab, setProperties } from "@/lib/builder/inspector";
+import { loadDiscovery } from "@/lib/builder/discovery";
+import { NO_DISCOVERY, parseTab, setProperties, type Discovery } from "@/lib/builder/inspector";
 import { editableRevision, type ActionState, type GenerateState, type NewApplicationState } from "@/lib/builder/state";
 
 /**
@@ -136,7 +138,12 @@ export async function createApplicationAction(_prev: NewApplicationState, form: 
 
 // --- draft edits (E08-003) -------------------------------------------------------------
 
-type Operation = (definition: Definition, form: FormData) => Edit | DesignEdit;
+/** What an edit may need besides the draft: schema discovery for the inspector (#131). */
+interface EditContext {
+  discovery: Discovery;
+}
+
+type Operation = (definition: Definition, form: FormData, ctx: EditContext) => Edit | DesignEdit;
 
 const pageInput = (form: FormData) => ({
   name: text(form, "name", 200),
@@ -191,6 +198,12 @@ const OPERATIONS: Record<string, Operation> = {
     const target = parseRef(text(f, "target", 80));
     return ref && target ? moveComponentTo(d, text(f, "page_id", 63), ref, target) : stale;
   },
+  // Keyboard alternative to dragging an item or button into another region (#130).
+  move_component_into: (d, f) => {
+    const ref = component(f);
+    const region = text(f, "region", 63);
+    return ref && IDENTIFIER.test(region) ? moveComponentInto(d, text(f, "page_id", 63), ref, region) : stale;
+  },
   remove_component: (d, f) => {
     const ref = component(f);
     return ref ? removeComponent(d, text(f, "page_id", 63), ref) : stale;
@@ -202,14 +215,21 @@ const OPERATIONS: Record<string, Operation> = {
   // Undo and redo (E08-011): saves a snapshot the Designer kept back as the draft.
   restore_definition: (d, f) => restoreDefinition(d, f.get("definition"), text(f, "history", 10) === "redo"),
   // Inspector (E08-007): one tab's fields, named `f.<property>`.
-  set_properties: (d, f) => {
+  set_properties: (d, f, ctx) => {
     const ref = component(f);
     const tab = parseTab(text(f, "tab", 20));
     if (!ref || !tab) return stale;
-    return setProperties(d, text(f, "page_id", 63), ref, tab, (name) => {
-      const value = f.get(name);
-      return typeof value === "string" ? value.slice(0, 8000) : undefined;
-    });
+    return setProperties(
+      d,
+      text(f, "page_id", 63),
+      ref,
+      tab,
+      (name) => {
+        const value = f.get(name);
+        return typeof value === "string" ? value.slice(0, 8000) : undefined;
+      },
+      ctx.discovery,
+    );
   },
 };
 
@@ -268,7 +288,14 @@ async function applyEdit(form: FormData): Promise<ActionState & { redirectTo?: s
     if (!revision) return { status: "error", message: "This application has no version to edit.", issues: [] };
     const current = await getDefinition(slug, revision.revision);
     if (current.checksum !== base) return failure(new ApiError(412, "precondition_failed", ""), "");
-    const edit = operation(current.definition, form);
+    // The inspector's editors depend on the table discovery; build them as the page did.
+    let discovery = NO_DISCOVERY;
+    const pageForEdit = current.definition.pages.find((p) => p.id === text(form, "page_id", 63));
+    const selection = component(form);
+    if (text(form, "op", 30) === "set_properties" && pageForEdit && selection) {
+      discovery = (await loadDiscovery(slug, pageForEdit, selection)).discovery;
+    }
+    const edit = operation(current.definition, form, { discovery });
     if (!edit.ok) return { status: "error", message: edit.message, issues: "issues" in edit ? (edit.issues ?? []) : [] };
     const saved = await saveDraft(slug, token, edit.definition, base);
     revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
@@ -282,6 +309,22 @@ async function applyEdit(form: FormData): Promise<ActionState & { redirectTo?: s
         issues: [],
         redirectTo: `/builder/apps/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageId)}?sel=${sel}&added=1`,
       };
+    }
+    // A renamed component (#130) is selected by its new name.
+    if ("select" in edit && edit.select && text(form, "op", 30) === "set_properties" && IDENTIFIER.test(pageId)) {
+      const before = text(form, "ref", 80);
+      const after = formatRef(edit.select);
+      if (before !== after) {
+        const tab = parseTab(text(form, "tab", 20));
+        return {
+          status: "ok",
+          message: edit.message,
+          issues: [],
+          redirectTo: `/builder/apps/${encodeURIComponent(slug)}/pages/${encodeURIComponent(pageId)}?sel=${encodeURIComponent(after)}${
+            tab && tab !== "general" ? `&tab=${tab}` : ""
+          }&renamed=${encodeURIComponent(before.slice(before.indexOf(":") + 1))}`,
+        };
+      }
     }
     return {
       status: "ok",

@@ -49,6 +49,8 @@ interface Props {
   palette: PaletteOption[];
   datasources: string[];
   tree: ComponentTree;
+  /** The regions the selected item or button may be moved into (#130). */
+  moveTargets?: { id: string; label: string }[];
   /** The canvas, rendered on the server by the runtime renderer. */
   canvas: ReactNode;
   /** The Designer URL of this page, without a selection. */
@@ -79,6 +81,7 @@ function addName(entry: PaletteEntry): string {
 export function PageDesigner(props: Props) {
   const { slug, pageId, base, definition, canWrite, selected, palette, datasources, tree, canvas, designHref, notice, inspector } =
     props;
+  const moveTargets = props.moveTargets ?? [];
   const [state, action, pending] = useActionState(editDraftAction, IDLE);
   const undo = useUndo(slug, base, definition, canWrite, state.status === "error" ? state : undefined);
   const hrefFor = (ref: ComponentRef) => `${designHref}?sel=${encodeURIComponent(formatRef(ref))}`;
@@ -150,6 +153,7 @@ export function PageDesigner(props: Props) {
           )}
           <Tree
             tree={tree}
+            moveTargets={moveTargets}
             selected={selected}
             hrefFor={hrefFor}
             canWrite={canWrite}
@@ -358,17 +362,18 @@ function UndoBar({
 
 // --- drag and drop (E08-008) -------------------------------------------------------------
 
-type Payload = { kind: "palette"; entry: string } | { kind: "move"; ref: string; list: string };
+type Payload = { kind: "palette"; entry: string } | { kind: "move"; ref: string; list: string; into: string[] };
 
 const ZONE = "[data-drop-accepts]";
 
 /**
- * Drag and drop between the palette and the canvas, and among siblings on the canvas. The
- * canvas frames say what they accept (`data-drop-accepts`, worked out on the server by the
- * same rules as the Add buttons) and which list they sit in (`data-drop-list`). A drop fills
- * the hidden form and submits it as the matching Designer edit, so the server saves and
- * validates it like any other. The Add buttons and the tree's Up and Down buttons do the
- * same from the keyboard.
+ * Drag and drop between the palette and the canvas, among siblings on the canvas, and of
+ * items and buttons into other regions (#130). The canvas frames say what they accept
+ * (`data-drop-accepts`, worked out on the server by the same rules as the Add buttons), which
+ * list they sit in (`data-drop-list`) and, for items and buttons, which regions they may move
+ * into (`data-move-into`). A drop fills the hidden form and submits it as the matching
+ * Designer edit, so the server saves and validates it like any other. The Add buttons, the
+ * tree's Up and Down buttons and its Move to region form do the same from the keyboard.
  */
 function useCanvasDrop(enabled: boolean, form: RefObject<HTMLFormElement | null>) {
   const payload = useRef<Payload | null>(null);
@@ -376,7 +381,15 @@ function useCanvasDrop(enabled: boolean, form: RefObject<HTMLFormElement | null>
 
   const accepts = (zone: Element, p: Payload) => {
     if (p.kind === "palette") return (zone.getAttribute("data-drop-accepts") ?? "").split(" ").includes(p.entry);
-    return zone.getAttribute("data-drop-list") === p.list && zone.getAttribute("data-designer-frame") !== p.ref;
+    const frame = zone.getAttribute("data-designer-frame") ?? "";
+    if (frame === p.ref) return false;
+    const list = zone.getAttribute("data-drop-list") ?? "";
+    if (list === p.list) return true;
+    // Into another region (#130): onto the region, or onto an item or button of the same kind in it.
+    const kind = p.ref.slice(0, p.ref.indexOf(":"));
+    if (frame.startsWith("region:")) return p.into.includes(frame.slice("region:".length));
+    const [listKind, region] = list.split("@");
+    return listKind === `${kind}s` && p.into.includes(region);
   };
   /** The innermost zone around `target` that takes the payload. */
   const zoneFor = (target: EventTarget | null): Element | null => {
@@ -411,7 +424,10 @@ function useCanvasDrop(enabled: boolean, form: RefObject<HTMLFormElement | null>
       const frame = row ? null : e.target.closest("[data-designer-frame]");
       const list = frame?.getAttribute("data-drop-list");
       if (row) payload.current = { kind: "palette", entry: row.getAttribute("data-palette-entry") ?? "" };
-      else if (frame && list) payload.current = { kind: "move", ref: frame.getAttribute("data-designer-frame") ?? "", list };
+      else if (frame && list) {
+        const into = (frame.getAttribute("data-move-into") ?? "").split(" ").filter(Boolean);
+        payload.current = { kind: "move", ref: frame.getAttribute("data-designer-frame") ?? "", list, into };
+      }
       else return;
       e.dataTransfer.setData("text/plain", row?.textContent ?? payload.current.kind);
       e.dataTransfer.effectAllowed = row ? "copy" : "move";
@@ -592,6 +608,7 @@ function PaletteRow({
 
 interface TreeProps {
   tree: ComponentTree;
+  moveTargets: { id: string; label: string }[];
   selected?: string;
   hrefFor: (ref: ComponentRef) => string;
   canWrite: boolean;
@@ -639,8 +656,9 @@ function TreeGroup({ title, nodes, ...props }: TreeProps & { title: string; node
 }
 
 function TreeItem({ node, ...props }: TreeProps & { node: TreeNode }) {
-  const { selected, hrefFor, canWrite, pending, action, hidden } = props;
+  const { selected, hrefFor, canWrite, pending, action, hidden, moveTargets } = props;
   const ref = formatRef(node.ref);
+  const moveId = `move-${ref.replace(/[^A-Za-z0-9_]/g, "-")}`;
   const isSelected = ref === selected;
   return (
     <li>
@@ -684,6 +702,24 @@ function TreeItem({ node, ...props }: TreeProps & { node: TreeNode }) {
               Duplicate
             </button>
           </form>
+          {moveTargets.length > 0 && (
+            <form action={action} aria-label={`Move ${node.label} to another region`} className="flex items-center gap-1">
+              {hidden("move_component_into", ref)}
+              <label htmlFor={moveId} className="sr-only">
+                Region to move {node.label} to
+              </label>
+              <select id={moveId} name="region" disabled={pending} className="rounded-md border border-slate-300 px-1 py-0.5 text-xs">
+                {moveTargets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" disabled={pending} className={button}>
+                Move to region
+              </button>
+            </form>
+          )}
           <details className="text-xs">
             <summary className={`${button} cursor-pointer list-none text-rose-700`}>Remove…</summary>
             <form action={action} aria-label={`Remove ${node.label}`} className="mt-1 flex items-center gap-2">

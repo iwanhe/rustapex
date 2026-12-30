@@ -7,7 +7,7 @@
  * server validates every saved draft again.
  */
 
-import type { Button, DynamicAction, Item, Page, Region, Validation, Workflow } from "../metadata.generated";
+import type { Button, DynamicAction, Item, Page, Query, Region, Validation, Workflow } from "../metadata.generated";
 import { humanize, qualifiedName } from "../naming";
 import { SCHEMA_ENUMS } from "../schema-enums.generated";
 import { regionIds, uniqueIdentifier, type Definition, type MetadataIssue } from "./definition";
@@ -303,6 +303,20 @@ const SOURCED_REGION_TYPES = new Set(["form", "report", "interactive_report", "e
 /** Regions that hold other regions; new components can be added into them. */
 const PARENT_REGION_TYPES = new Set(["container", "tabs", "modal"]);
 
+/** Regions that hold items: forms, and static regions (a filter form, ADR-0022). */
+const ITEM_REGION_TYPES = new Set(["form", "region"]);
+
+/** Regions that take no buttons, and why (the server refuses the same). */
+const NO_BUTTONS: Record<string, string> = {
+  breadcrumb: "Breadcrumbs have no buttons.",
+  workflow_history: "Workflow history regions have no buttons.",
+  tabs: "Tabs and modal regions only hold other regions.",
+  modal: "Tabs and modal regions only hold other regions.",
+  chart: "This region shows data and takes no buttons.",
+  kpi: "This region shows data and takes no buttons.",
+  cards: "This region shows data and takes no buttons.",
+};
+
 /**
  * Every component type of the active schema, by category: region types under Layout or
  * Data, item types under Items, buttons (by action), validations and dynamic actions (by
@@ -404,12 +418,11 @@ export function placement(
     }
     case "item":
       if (!region) return { ok: false, reason: "Select a form region first." };
-      if (region.type !== "form") return { ok: false, reason: "Items go into form regions." };
+      if (!ITEM_REGION_TYPES.has(region.type)) return { ok: false, reason: "Items go into form or static regions." };
       return { ok: true, into: `into “${regionLabel(region)}”` };
     case "button":
       if (!region) return { ok: false, reason: "Select a region first." };
-      if (region.type === "breadcrumb") return { ok: false, reason: "Breadcrumbs have no buttons." };
-      if (region.type === "workflow_history") return { ok: false, reason: "Workflow history regions have no buttons." };
+      if (NO_BUTTONS[region.type]) return { ok: false, reason: NO_BUTTONS[region.type] };
       return { ok: true, into: `into “${regionLabel(region)}”` };
     case "validation":
       if (selection?.kind !== "item" || !exists(page, selection)) return { ok: false, reason: "Select an item first." };
@@ -655,23 +668,97 @@ export function removeComponent(definition: Definition, pageId: string, ref: Com
 }
 
 /**
- * Moves a component to the place of `target`, a sibling in the same list (drag and drop on
- * the canvas, E08-008): dragged down, it lands after the target; dragged up, before it.
- * Moving between lists is refused; use remove and add, or the Designer's palette.
+ * Moves a component to the place of `target` (drag and drop on the canvas, E08-008; moves
+ * between regions, #130). Within one list, dragged down it lands after the target and dragged
+ * up before it. An item or button may also go to another region: onto an item or button
+ * there it lands before it, onto a region at its end, as long as that region takes it by the
+ * rules of `placement`. Regions, validations and dynamic actions move among their siblings
+ * only. The component keeps its name, properties and value.
  */
 export function moveComponentTo(definition: Definition, pageId: string, ref: ComponentRef, target: ComponentRef): DesignEdit {
   const found = withPage(definition, pageId);
   if (!found) return { ok: false, message: "That page no longer exists. Reload the page." };
-  const at = locate(found.page, ref);
-  const to = locate(found.page, target);
+  const { next, page } = found;
+  const at = locate(page, ref);
+  const to = locate(page, target);
   if (!at || !to) return { ok: false, message: "That component no longer exists. Reload the page." };
-  if (at.list !== to.list || ref.kind !== target.kind) {
-    return { ok: false, message: `“${at.label}” can only be moved among the components next to it.` };
+  if (at.list === to.list && ref.kind === target.kind) {
+    if (at.index === to.index) return { ok: false, message: `“${at.label}” is already there.` };
+    const [moved] = at.list.splice(at.index, 1);
+    at.list.splice(to.index, 0, moved);
+    return { ok: true, definition: next, message: `“${at.label}” moved.`, select: ref };
   }
-  if (at.index === to.index) return { ok: false, message: `“${at.label}” is already there.` };
-  const [moved] = at.list.splice(at.index, 1);
-  at.list.splice(to.index, 0, moved);
-  return { ok: true, definition: found.next, message: `“${at.label}” moved.`, select: ref };
+  if ((ref.kind === "item" || ref.kind === "button") && (target.kind === ref.kind || target.kind === "region")) {
+    const region =
+      target.kind === "region" ? allRegions(page.regions).find((r) => r.id === target.id) : to.region;
+    if (!region) return { ok: false, message: "That component no longer exists. Reload the page." };
+    return moveInto(next, page, ref, region, target.kind === "region" ? undefined : to.index);
+  }
+  return { ok: false, message: `“${at.label}” can only be moved among the components next to it.` };
+}
+
+/**
+ * Moves an item or button into `region`, before position `index` of its items or buttons (at
+ * the end without one): the keyboard alternative to dragging it there (#130).
+ */
+export function moveComponentInto(
+  definition: Definition,
+  pageId: string,
+  ref: ComponentRef,
+  regionId: string,
+  index?: number,
+): DesignEdit {
+  const found = withPage(definition, pageId);
+  if (!found) return { ok: false, message: "That page no longer exists. Reload the page." };
+  const region = allRegions(found.page.regions).find((r) => r.id === regionId);
+  if (!region) return { ok: false, message: "That region no longer exists. Reload the page." };
+  if (ref.kind !== "item" && ref.kind !== "button") {
+    return { ok: false, message: "Only items and buttons move to another region." };
+  }
+  return moveInto(found.next, found.page, ref, region, index);
+}
+
+/** Why `ref` cannot move into `region`, or where it would go. */
+function moveCheck(definition: Definition, page: Page, ref: ComponentRef, region: Region): Placement {
+  const at = locate(page, ref);
+  if (!at || (ref.kind !== "item" && ref.kind !== "button")) {
+    return { ok: false, reason: "That component no longer exists. Reload the page." };
+  }
+  if (at.region === region) return { ok: false, reason: `“${at.label}” is already in “${regionLabel(region)}”.` };
+  const component = at.list[at.index] as Item | Button;
+  const type = ref.kind === "item" ? (component as Item).type : (component as Button).action;
+  const where = placement(definition, page, { kind: ref.kind, type }, { kind: "region", id: region.id });
+  if (!where.ok) return { ok: false, reason: `“${at.label}” cannot go there: ${where.reason}` };
+  const item = component as Item;
+  // A column of the form's record is saved by that form only.
+  if (ref.kind === "item" && item.source !== undefined && !(region.type === "form" && region.source !== undefined)) {
+    return {
+      ok: false,
+      reason: `“${at.label}” is column ${item.source} of the form's record; it can only move to a form region with a source.`,
+    };
+  }
+  return where;
+}
+
+function moveInto(next: Definition, page: Page, ref: ComponentRef, region: Region, index?: number): DesignEdit {
+  const where = moveCheck(next, page, ref, region);
+  if (!where.ok) return { ok: false, message: where.reason };
+  const at = locate(page, ref)!;
+  const component = at.list[at.index];
+  at.list.splice(at.index, 1);
+  const list: unknown[] = ref.kind === "item" ? (region.items ??= []) : (region.buttons ??= []);
+  list.splice(index === undefined ? list.length : Math.min(index, list.length), 0, component);
+  if (at.region && at.region.items?.length === 0) delete at.region.items;
+  if (at.region && at.region.buttons?.length === 0) delete at.region.buttons;
+  return { ok: true, definition: next, message: `“${at.label}” moved ${where.into}.`, select: ref };
+}
+
+/** Where the selected item or button could move: the other regions that take it (#130). */
+export function moveTargets(definition: Definition, page: Page, ref: ComponentRef): { id: string; label: string }[] {
+  if (ref.kind !== "item" && ref.kind !== "button") return [];
+  return allRegions(page.regions)
+    .filter((r) => moveCheck(definition, page, ref, r).ok)
+    .map((r) => ({ id: r.id, label: regionLabel(r) }));
 }
 
 /**
@@ -744,14 +831,99 @@ export function duplicateComponent(definition: Definition, pageId: string, ref: 
   return { ok: true, definition: next, message: `“${at.label}” duplicated.`, select };
 }
 
+// --- rename (#130) -------------------------------------------------------------------------
+
+/** Step types whose `target` names an item or region (not `navigate`, which names a page). */
+const STEP_TARGETS_COMPONENT = new Set(["show", "hide", "enable", "disable", "set_value", "refresh", "execute_query"]);
+
+/** Every query of the page: region sources and lists of values from a query. */
+function pageQueries(page: Page): Query[] {
+  const out: Query[] = [];
+  for (const region of allRegions(page.regions)) {
+    if (region.source && "query" in region.source) out.push(region.source.query);
+    for (const item of region.items ?? []) {
+      if (item.lov && "query" in item.lov) out.push(item.lov.query);
+    }
+  }
+  return out;
+}
+
+/** `:P10_OLD` → `:P10_NEW` in SQL text, as a whole bind name and in any case. */
+function renameBindInSql(sql: string, from: string, to: string): string {
+  return sql.replace(new RegExp(`:${from}(?![A-Za-z0-9_$])`, "gi"), `:${to}`);
+}
+
+/**
+ * Renames the component `ref` names to `to` and makes every reference on the page follow
+ * (#130): for an item, validations, dynamic actions, parents of cascading lists and the bind
+ * variables (`P10_NAME`) of queries and plugin steps; for a button, `submit` steps; for a
+ * region, dynamic actions. Refused when another component already uses the name (region ids:
+ * anywhere in the application). Works on `definition` in place; the server validates the
+ * saved draft again.
+ */
+export function renameInPlace(definition: Definition, page: Page, ref: ComponentRef, to: string): string | undefined {
+  const at = locate(page, ref);
+  if (!at) return "That component no longer exists. Reload the page.";
+  const from = ref.id;
+  if (from === to) return undefined;
+  switch (ref.kind) {
+    case "item": {
+      if (pageItems(page).some((i) => i.name === to)) return `An item named ${to} is already on this page.`;
+      (at.list[at.index] as Item).name = to;
+      for (const v of page.validations ?? []) if (v.item === from) v.item = to;
+      for (const a of page.actions ?? []) {
+        if (a.target === from) a.target = to;
+        for (const step of a.execute) if (step.target === from && STEP_TARGETS_COMPONENT.has(step.type)) step.target = to;
+      }
+      for (const item of pageItems(page)) {
+        if (item.lov && "parents" in item.lov) for (const p of item.lov.parents ?? []) if (p.item === from) p.item = to;
+      }
+      const oldBind = qualifiedName(page, { name: from });
+      const newBind = qualifiedName(page, { name: to });
+      const sameBind = (b: string) => b.replace(/^:/, "").toUpperCase() === oldBind;
+      for (const query of pageQueries(page)) {
+        if (query.type === "sql") query.statement = renameBindInSql(query.statement, oldBind, newBind);
+        else for (const f of query.filters ?? []) if (f.bind && sameBind(f.bind)) f.bind = newBind;
+      }
+      for (const a of page.actions ?? []) {
+        for (const step of a.execute) {
+          for (const input of Object.values(step.inputs ?? {})) if (input.bind && sameBind(input.bind)) input.bind = newBind;
+        }
+      }
+      return undefined;
+    }
+    case "button": {
+      const taken = allRegions(page.regions).flatMap((r) => (r.buttons ?? []).map((b) => b.name));
+      if (taken.includes(to)) return `A button named ${to} is already on this page.`;
+      (at.list[at.index] as Button).name = to;
+      for (const a of page.actions ?? []) for (const step of a.execute) if (step.type === "submit" && step.value === from) step.value = to;
+      return undefined;
+    }
+    case "region": {
+      if (regionIds(definition).has(to)) return `A region with id ${to} already exists in this application.`;
+      (at.list[at.index] as Region).id = to;
+      for (const a of page.actions ?? []) {
+        if (a.target === from) a.target = to;
+        for (const step of a.execute) if (step.target === from && STEP_TARGETS_COMPONENT.has(step.type)) step.target = to;
+      }
+      return undefined;
+    }
+    default:
+      return "Only regions, items and buttons can be renamed.";
+  }
+}
+
 // --- drop zones (E08-008) -----------------------------------------------------------------
 
 /** What each canvas frame accepts when something is dropped on it. */
 export interface DropZones {
   /** Palette entries (`item:text`) the page itself accepts: regions and dynamic actions. */
   root: string[];
-  /** Per component (`region:header`): the palette entries it accepts, and the list it sits in. */
-  frames: Record<string, { accepts: string[]; list: string }>;
+  /**
+   * Per component (`region:header`): the palette entries it accepts, the list it sits in, and
+   * for an item or button the other regions it may be moved into (#130).
+   */
+  frames: Record<string, { accepts: string[]; list: string; into?: string[] }>;
 }
 
 /** Which palette entries a frame of `ref`'s kind takes; the rest go to the page or nowhere. */
@@ -783,11 +955,13 @@ export function dropZones(definition: Definition, page: Page, entries: PaletteEn
       frames[formatRef(ref)] = { accepts: accepts(ref, DROPS_ON.region), list: `regions@${parent}` };
       for (const item of region.items ?? []) {
         const r: ComponentRef = { kind: "item", id: item.name };
-        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.item), list: `items@${region.id}` };
+        const into = moveTargets(definition, page, r).map((t) => t.id);
+        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.item), list: `items@${region.id}`, ...(into.length ? { into } : {}) };
       }
       for (const button of region.buttons ?? []) {
         const r: ComponentRef = { kind: "button", id: button.name };
-        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.button), list: `buttons@${region.id}` };
+        const into = moveTargets(definition, page, r).map((t) => t.id);
+        frames[formatRef(r)] = { accepts: accepts(r, DROPS_ON.button), list: `buttons@${region.id}`, ...(into.length ? { into } : {}) };
       }
       walk(region.regions ?? [], region.id);
     }

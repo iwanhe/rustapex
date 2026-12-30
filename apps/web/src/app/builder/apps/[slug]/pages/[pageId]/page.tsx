@@ -7,7 +7,7 @@ import { DesignerCanvas } from "@/components/builder/designer-canvas";
 import { PageDesigner, type PaletteOption } from "@/components/builder/page-designer";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import type { InspectorData } from "@/components/builder/inspector-panel";
-import { ApiError, describeTable, getApplication, getDefinition, getSession, listTables } from "@/lib/api";
+import { ApiError, getApplication, getDefinition, getSession } from "@/lib/api";
 import type { Definition } from "@/lib/builder/definition";
 import {
   componentIssuePaths,
@@ -15,19 +15,14 @@ import {
   dropZones,
   exists,
   formatRef,
+  moveTargets,
   paletteEntries,
   parseRef,
   placement,
   type ComponentRef,
 } from "@/lib/builder/design";
-import {
-  discoveryNeeds,
-  inspectorFields,
-  inspectorTabs,
-  parseTab,
-  tableKey,
-  type Discovery,
-} from "@/lib/builder/inspector";
+import { loadDiscovery } from "@/lib/builder/discovery";
+import { inspectorFields, inspectorTabs, parseTab } from "@/lib/builder/inspector";
 import { editableRevision } from "@/lib/builder/state";
 
 import { signInAgainOn401 } from "../../../../guard";
@@ -88,7 +83,13 @@ async function Designer({
     selected && node
       ? await inspectorData(slug, definition, page, selected, node, typeof query.tab === "string" ? query.tab : undefined)
       : undefined;
-  const notice = query.added === "1" && label ? `“${label}” added. Saved to draft r${revision.revision}.` : undefined;
+  const renamedFrom = typeof query.renamed === "string" && /^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(query.renamed) ? query.renamed : undefined;
+  const notice =
+    query.added === "1" && label
+      ? `“${label}” added. Saved to draft r${revision.revision}.`
+      : renamedFrom && selected
+        ? `Renamed ${renamedFrom} to ${selected.id}; its references follow. Saved to draft r${revision.revision}.`
+        : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -122,6 +123,7 @@ async function Designer({
         palette={palette}
         datasources={Object.keys(definition.datasources ?? {})}
         tree={tree}
+        moveTargets={selected && canWrite ? moveTargets(definition, page, selected) : []}
         designHref={here}
         notice={notice}
         inspector={inspector}
@@ -165,25 +167,7 @@ async function inspectorData(
   node: Node,
   requestedTab: string | undefined,
 ): Promise<InspectorData> {
-  const needs = discoveryNeeds(page, ref);
-  const discovery: Discovery = { tables: {}, columns: {} };
-  let failed = false;
-  await Promise.all([
-    ...[...new Set(needs.datasources.concat(needs.tables.map((t) => t.datasource)))].map(async (datasource) => {
-      try {
-        discovery.tables[datasource] = (await listTables(slug, datasource)).map((t) => t.name);
-      } catch {
-        failed = true;
-      }
-    }),
-    ...needs.tables.map(async ({ datasource, table, schema }) => {
-      try {
-        discovery.columns[tableKey(datasource, table, schema)] = (await describeTable(slug, datasource, table, schema)).map((c) => c.name);
-      } catch {
-        failed = true;
-      }
-    }),
-  ]);
+  const { discovery, failed } = await loadDiscovery(slug, page, ref);
   const fields = inspectorFields(definition, page, ref, discovery);
   const tabs = inspectorTabs(fields);
   const tab = parseTab(requestedTab);
