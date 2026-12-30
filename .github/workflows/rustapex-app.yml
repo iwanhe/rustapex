@@ -131,7 +131,7 @@ jobs:
         env:
           REF: ${{ inputs.rustapex-ref }}
         run: command -v rustapex || cargo install --locked --git https://github.com/iwanhe/rustapex --rev "$REF" rustapex-cli
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         if: inputs.promote-from-url == ''
         with:
           name: rustapex-package
