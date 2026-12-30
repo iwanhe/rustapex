@@ -2314,6 +2314,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-plugins"
+version = "0.4.0"
+dependencies = [
+ "jsonschema",
+ "rustapex-auth",
+ "rustapex-core",
+ "rustapex-db-postgres",
+ "rustapex-jobs",
+ "rustapex-metadata",
+ "rustapex-outbound",
+ "rustapex-webhooks",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustapex-server"
 version = "0.4.0"
 dependencies = [
@@ -2336,9 +2359,11 @@ dependencies = [
  "rustapex-mail",
  "rustapex-metadata",
  "rustapex-outbound",
+ "rustapex-plugins",
  "rustapex-storage",
  "rustapex-webhooks",
  "rustapex-workflow",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

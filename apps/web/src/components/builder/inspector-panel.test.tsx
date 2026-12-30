@@ -70,12 +70,11 @@ describe("InspectorPanel (E08-007)", () => {
     expect(screen.getByText(/Select a component/)).toBeTruthy();
   });
 
-  it("shows the selected tab's fields in one form, with the identity read-only", () => {
+  it("shows the selected tab's fields in one form, the name editable (#130)", () => {
     panel();
     const form = screen.getByRole("form", { name: "General properties of Amount" });
     expect((within(form).getByRole("textbox", { name: "Label" }) as HTMLInputElement).value).toBe("Amount");
-    expect(within(form).queryByRole("textbox", { name: "Name" })).toBeNull();
-    expect(within(form).getByText("amount")).toBeTruthy();
+    expect((within(form).getByRole("textbox", { name: /^Name/ }) as HTMLInputElement).value).toBe("amount");
     expect((within(form).getByRole("combobox", { name: /Type/ }) as HTMLSelectElement).value).toBe("number");
     expect(within(form).getByRole("button", { name: "Save general" })).toBeTruthy();
     const hidden = Object.fromEntries(
@@ -113,6 +112,32 @@ describe("InspectorPanel (E08-007)", () => {
       "Label is at most 200 characters.",
     );
     expect(screen.getByText("Too long.")).toBeTruthy();
+  });
+
+  it("shows a refused select's value after an edit, not the one it was first drawn with (#131)", () => {
+    const props = (state: ActionState) => ({
+      data: data(),
+      canWrite: true,
+      tabHref: (tab: InspectorTab) => `/designer?sel=item:amount&tab=${tab}`,
+      pending: false,
+      action: () => {},
+      hidden: () => null,
+      state,
+    });
+    const { rerender } = render(<InspectorPanel {...props(IDLE)} />);
+    const type = () => (screen.getByRole("combobox", { name: /Type/ }) as HTMLSelectElement).value;
+    expect(type()).toBe("number");
+    rerender(
+      <InspectorPanel
+        {...props({
+          status: "error",
+          message: "Refused.",
+          issues: [{ kind: "inspector", path: "label", message: "Refused." }],
+          values: { op: "set_properties", "f.label": "", "f.type": "text" },
+        })}
+      />,
+    );
+    expect(type()).toBe("text");
   });
 
   it("lets a reader look without editing", () => {

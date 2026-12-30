@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::mask::FormatMask;
 use crate::model::{
-    ActionEvent, ActionStepType, ApplicationDefinition, ButtonAction, ChartType, ConditionOperator,
-    DynamicAction, Item, ItemType, Lov, Page, Query, QueryBuilder, QuerySource, Region,
-    RegionSource, RegionType, RestEndpoint, Validation, ValidationType, Workflow, WorkflowAssignee,
-    WorkflowCondition, WorkflowNext, WorkflowSla, WorkflowStep, WorkflowStepType,
+    ActionEvent, ActionStep, ActionStepType, ApplicationDefinition, ButtonAction, ChartType,
+    ConditionOperator, DynamicAction, Item, ItemType, Lov, Page, Query, QueryBuilder, QuerySource,
+    Region, RegionSource, RegionType, RestEndpoint, Validation, ValidationType, Workflow,
+    WorkflowAssignee, WorkflowCondition, WorkflowNext, WorkflowSla, WorkflowStep, WorkflowStepType,
 };
 use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
@@ -279,6 +279,7 @@ impl Checker<'_> {
             self.validation(validation, &vpath);
         }
 
+        self.plugin_steps_per_page(page, base);
         for (ai, action) in page.actions.iter().enumerate() {
             self.action(
                 page,
@@ -362,6 +363,29 @@ impl Checker<'_> {
         for (si, step) in action.execute.iter().enumerate() {
             let spath = format!("{abase}/execute/{si}");
             let kind = step.kind;
+            if kind == ActionStepType::Plugin {
+                if !event_allows(action.event, kind) {
+                    self.push(
+                        format!("{spath}/type"),
+                        format!(
+                            "a `{}` action cannot run `plugin`; allowed: {}",
+                            event_name(action.event),
+                            allowed_steps(action.event)
+                        ),
+                    );
+                }
+                self.plugin_step(page, step, &spath);
+                continue;
+            }
+            if step.plugin.is_some() || step.action.is_some() || !step.inputs.is_empty() {
+                self.push(
+                    spath.clone(),
+                    format!(
+                        "`plugin`, `action` and `inputs` belong to `plugin` steps, not to `{}`",
+                        step_name(kind)
+                    ),
+                );
+            }
             if kind == ActionStepType::ExecuteQuery {
                 self.push(
                     format!("{spath}/type"),
@@ -613,7 +637,9 @@ fn event_allows(event: ActionEvent, step: ActionStepType) -> bool {
             S::Show | S::Hide | S::Enable | S::Disable | S::SetValue | S::Alert
         ),
         ActionEvent::Click => matches!(step, S::Alert | S::Navigate | S::Submit | S::Refresh),
-        ActionEvent::Submit | ActionEvent::BeforeSave => step == S::SetValue,
+        // A plugin runs once the submit has succeeded, never before the save.
+        ActionEvent::Submit => matches!(step, S::SetValue | S::Plugin),
+        ActionEvent::BeforeSave => step == S::SetValue,
     }
 }
 
@@ -621,7 +647,8 @@ fn allowed_steps(event: ActionEvent) -> &'static str {
     match event {
         ActionEvent::Change | ActionEvent::Load => "show, hide, enable, disable, set_value, alert",
         ActionEvent::Click => "alert, navigate, submit, refresh",
-        ActionEvent::Submit | ActionEvent::BeforeSave => "set_value",
+        ActionEvent::Submit => "set_value, plugin",
+        ActionEvent::BeforeSave => "set_value",
     }
 }
 
@@ -648,6 +675,7 @@ fn step_name(step: ActionStepType) -> &'static str {
         S::Submit => "submit",
         S::Alert => "alert",
         S::ExecuteQuery => "execute_query",
+        S::Plugin => "plugin",
     }
 }
 
@@ -1779,6 +1807,74 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Most plugin steps on one page: each submit queues one request per step.
+pub const MAX_PLUGIN_STEPS_PER_PAGE: usize = 10;
+
+/// Schema 1.7: plugin steps (E12-001, ADR-0039). Whether the plugin is installed, has the
+/// action and was granted what the inputs need is checked by the server on publish.
+impl Checker<'_> {
+    fn plugin_step(&mut self, page: &Page, step: &ActionStep, spath: &str) {
+        if matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6"
+        ) {
+            self.push(
+                format!("{spath}/type"),
+                "plugin steps need `schema_version: \"1.7\"`",
+            );
+        }
+        if step.plugin.is_none() {
+            self.push(
+                format!("{spath}/plugin"),
+                "step `plugin` needs the id of the plugin as `plugin`",
+            );
+        }
+        if step.action.is_none() {
+            self.push(
+                format!("{spath}/action"),
+                "step `plugin` needs the plugin action to run as `action`",
+            );
+        }
+        if step.target.is_some() {
+            self.push(format!("{spath}/target"), "step `plugin` takes no target");
+        }
+        if step.value.is_some() {
+            self.push(
+                format!("{spath}/value"),
+                "step `plugin` takes no value: give the action its `inputs`",
+            );
+        }
+        for (name, input) in &step.inputs {
+            let ipath = format!("{spath}/inputs/{name}");
+            match (&input.bind, &input.value) {
+                (Some(bind), None) => self.bind(Binds::Page(page), bind, &format!("{ipath}/bind")),
+                (None, Some(_)) => {}
+                _ => self.push(
+                    ipath,
+                    "an input is a page item (`bind`) or a constant (`value`)",
+                ),
+            }
+        }
+    }
+
+    fn plugin_steps_per_page(&mut self, page: &Page, base: &str) {
+        let count = page
+            .actions
+            .iter()
+            .flat_map(|a| &a.execute)
+            .filter(|s| s.kind == ActionStepType::Plugin)
+            .count();
+        if count > MAX_PLUGIN_STEPS_PER_PAGE {
+            self.push(
+                format!("{base}/actions"),
+                format!(
+                    "a page has at most {MAX_PLUGIN_STEPS_PER_PAGE} plugin steps ({count} here)"
+                ),
+            );
         }
     }
 }

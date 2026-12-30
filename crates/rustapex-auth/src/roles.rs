@@ -108,10 +108,14 @@ pub enum Permission {
     /// requires approval (E10-007, ADR-0034). Nobody approves their own request.
     #[serde(rename = "deployments:approve")]
     DeploymentsApprove,
+    /// Install, change and remove action plugins, grant their permissions and read their
+    /// invocations (E12-001, ADR-0039). A plugin receives page data outside the platform.
+    #[serde(rename = "plugins:manage")]
+    PluginsManage,
 }
 
 impl Permission {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
@@ -120,6 +124,7 @@ impl Permission {
         Self::DataApi,
         Self::AppsDeploy,
         Self::DeploymentsApprove,
+        Self::PluginsManage,
     ];
 
     /// Permissions every user holds, whatever their platform roles.
@@ -136,6 +141,7 @@ impl Permission {
             Self::DataApi => "data:api",
             Self::AppsDeploy => "apps:deploy",
             Self::DeploymentsApprove => "deployments:approve",
+            Self::PluginsManage => "plugins:manage",
         }
     }
 }

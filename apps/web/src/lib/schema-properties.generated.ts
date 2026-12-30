@@ -189,7 +189,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "navigate",
           "submit",
           "alert",
-          "execute_query"
+          "execute_query",
+          "plugin"
         ]
       },
       "target": {
@@ -209,11 +210,38 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
           "boolean",
           "null"
         ]
+      },
+      "plugin": {
+        "required": false,
+        "description": "Step `plugin` (schema 1.7): the id of an installed action plugin.",
+        "type": "string",
+        "format": "plugin_id",
+        "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+        "maxLength": 100
+      },
+      "action": {
+        "required": false,
+        "description": "Step `plugin` (schema 1.7): the plugin action, as its manifest names it.",
+        "type": "string",
+        "format": "identifier",
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 63
+      },
+      "inputs": {
+        "required": false,
+        "description": "Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).",
+        "type": "object",
+        "shape": "dynamic_action.execute[].inputs"
       }
     },
     "required": [
       "type"
     ],
+    "when": []
+  },
+  "dynamic_action.execute[].inputs": {
+    "properties": {},
+    "required": [],
     "when": []
   },
   "item": {

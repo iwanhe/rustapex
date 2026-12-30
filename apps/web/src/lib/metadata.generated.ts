@@ -154,6 +154,13 @@ export type Validation = {
   message?: PlainText;
 };
 /**
+ * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "bind_name".
+ */
+export type BindName = string;
+/**
  * Platform user name (lower case).
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -183,21 +190,21 @@ export type OrderBy = {
  */
 export type Color = string;
 /**
- * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.
+ * Plugin id (schema 1.7): lowercase identifiers joined by dots, e.g. `example.notify`.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "bind_name".
+ * via the `definition` "plugin_id".
  */
-export type BindName = string;
+export type PluginId = string;
 
 /**
- * Metadata schema v1.6 (1.0 to 1.5 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.7 (1.0 to 1.6 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -690,6 +697,8 @@ export interface DynamicAction {
   };
   /**
    * @minItems 1
+   *
+   * Items: One step. `plugin` (schema 1.7) calls an action of an installed plugin after a successful submit; it takes `plugin`, `action` and `inputs` instead of `target` and `value`.
    */
   execute: [
     {
@@ -703,9 +712,24 @@ export interface DynamicAction {
         | "navigate"
         | "submit"
         | "alert"
-        | "execute_query";
+        | "execute_query"
+        | "plugin";
       target?: Identifier;
       value?: string | number | boolean | null;
+      /**
+       * Step `plugin` (schema 1.7): the id of an installed action plugin.
+       */
+      plugin?: string;
+      /**
+       * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+       */
+      action?: string;
+      /**
+       * Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).
+       */
+      inputs?: {
+        [k: string]: PluginInput;
+      };
     },
     ...{
       type:
@@ -718,11 +742,36 @@ export interface DynamicAction {
         | "navigate"
         | "submit"
         | "alert"
-        | "execute_query";
+        | "execute_query"
+        | "plugin";
       target?: Identifier;
       value?: string | number | boolean | null;
+      /**
+       * Step `plugin` (schema 1.7): the id of an installed action plugin.
+       */
+      plugin?: string;
+      /**
+       * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+       */
+      action?: string;
+      /**
+       * Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).
+       */
+      inputs?: {
+        [k: string]: PluginInput;
+      };
     }[]
   ];
+}
+/**
+ * One input of a plugin step (schema 1.7): a page item (`bind`, e.g. P10_PHONE, or APP_USER) or a constant (`value`), never both. A bound item is sent only when the plugin was granted `item_values`, `APP_USER` only with `user_identity`.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "plugin_input".
+ */
+export interface PluginInput {
+  bind?: BindName;
+  value?: string | number | boolean;
 }
 /**
  * An approval workflow (E09-001).

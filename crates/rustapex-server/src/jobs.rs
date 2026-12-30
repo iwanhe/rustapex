@@ -8,6 +8,8 @@
 //!   enqueued by the workflow engine.
 //! - `webhook.event` and `webhook.deliver` (E11-003): fan a workflow event out to the
 //!   subscribed webhooks and send each signed delivery.
+//! - `plugin.invoke` (E12-001): sends one signed request to an action plugin; queued by the
+//!   plugin steps of a successful page submit.
 
 use async_trait::async_trait;
 use rustapex_jobs::{Job, JobHandler, JobQueue, Schedule, Worker};
@@ -128,6 +130,13 @@ pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
             Arc::new(WebhookDeliver {
                 store: state.webhooks().clone(),
                 client: state.outbound().clone(),
+            }),
+        )
+        .handle(
+            rustapex_plugins::INVOKE_JOB,
+            Arc::new(crate::plugins::PluginInvoke {
+                store: state.plugins().clone(),
+                client: state.plugin_client().clone(),
             }),
         )
         .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)));

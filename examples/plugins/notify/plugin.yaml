@@ -1,0 +1,35 @@
+# Example action plugin (E12-001, ADR-0039): sends WhatsApp messages and emails on behalf of
+# RustAPEX applications. Install it with
+#
+#   rustapex plugin install examples/plugins/notify/plugin.yaml \
+#     --endpoint http://127.0.0.1:8090/rustapex --grant outbound_http --grant item_values
+#
+# The receiver in `receiver.mjs` checks each request's signature and prints the message; a
+# real plugin would hand it to a WhatsApp Business or email provider here.
+manifest_version: 1
+id: example.notify
+name: Example notifications
+version: 1.0.0
+description: Sends a WhatsApp message or an email when a page is saved.
+type: action
+# The RustAPEX versions this plugin works with (a semver requirement).
+rustapex: ">=0.4.0, <1.0.0"
+# What the plugin may receive. It never sees who submitted the page: no `user_identity`.
+permissions: [outbound_http, item_values]
+# Where its endpoint may be. Production lists the real host; these are for development and
+# the Docker Compose network (the server must also list them in
+# RUSTAPEX_OUTBOUND_PRIVATE_HOSTS to call them over plain http).
+hosts: [127.0.0.1, localhost, plugin-notify]
+actions:
+  - id: send_whatsapp
+    name: Send a WhatsApp message
+    inputs:
+      - { name: to, type: string, required: true, max_length: 32, description: Phone number in international format }
+      - { name: text, type: string, required: true, max_length: 1000 }
+  - id: send_email
+    name: Send an email
+    inputs:
+      - { name: to, type: string, required: true, max_length: 254 }
+      - { name: subject, type: string, required: true, max_length: 200 }
+      - { name: body, type: string, required: true, max_length: 5000 }
+      - { name: urgent, type: boolean }

@@ -138,6 +138,19 @@ pub fn evaluate(page: &Page, values: &mut BTreeMap<String, Json>, phase: Phase) 
     effects
 }
 
+/// Whether `action`'s condition holds for `values` (item name → canonical value); an action
+/// without a condition always holds. Plugin steps (schema 1.7) use it after a submit.
+#[must_use]
+pub fn condition_holds_for(
+    action: &crate::model::DynamicAction,
+    values: &BTreeMap<String, Json>,
+) -> bool {
+    action
+        .condition
+        .as_ref()
+        .is_none_or(|c| condition_holds(c, action.target.as_deref().and_then(|t| values.get(t))))
+}
+
 /// Whether `condition` holds for an item's canonical `value` (missing = null).
 ///
 /// Blank values (null or only spaces) are null: they equal nothing and are neither greater nor

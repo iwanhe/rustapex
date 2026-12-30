@@ -153,6 +153,7 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         [
             PRUNE.to_owned(),
             "mail.approval_request".to_owned(),
+            "plugin.invoke".to_owned(),
             "webhook.deliver".to_owned(),
             "webhook.event".to_owned(),
             ESCALATE_OVERDUE.to_owned()

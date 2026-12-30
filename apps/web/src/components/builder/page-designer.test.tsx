@@ -36,6 +36,7 @@ const page: Page = {
       ],
     },
     { id: "note", type: "region", title: "Note" },
+    { id: "trail", type: "breadcrumb" },
   ],
 };
 const definition: Definition = {
@@ -45,7 +46,12 @@ const definition: Definition = {
   pages: [page],
 };
 
-function designer(selected?: ComponentRef, canWrite = true, canvas: ReactNode = <p>canvas</p>) {
+function designer(
+  selected?: ComponentRef,
+  canWrite = true,
+  canvas: ReactNode = <p>canvas</p>,
+  moveTargets: { id: string; label: string }[] = [],
+) {
   return render(
     <PageDesigner
       slug="demo"
@@ -57,6 +63,7 @@ function designer(selected?: ComponentRef, canWrite = true, canvas: ReactNode = 
       palette={paletteEntries().map((e) => ({ ...e, placement: placement(definition, page, e, selected) }))}
       datasources={["primary"]}
       tree={componentTree(page)}
+      moveTargets={moveTargets}
       designHref="/builder/apps/demo/pages/request_form"
       canvas={canvas}
     />,
@@ -73,10 +80,24 @@ describe("PageDesigner", () => {
   });
 
   it("disables entries that cannot go next to the selection and says why", () => {
-    designer({ kind: "region", id: "note" });
+    designer({ kind: "region", id: "trail" });
     const add = screen.getByRole("button", { name: "Add text item" });
     expect(add.hasAttribute("disabled")).toBe(true);
-    expect(document.getElementById(add.getAttribute("aria-describedby")!)!.textContent).toBe("Items go into form regions.");
+    expect(document.getElementById(add.getAttribute("aria-describedby")!)!.textContent).toBe("Items go into form or static regions.");
+  });
+
+  it("offers to move the selected item to another region from the keyboard (#130)", () => {
+    designer({ kind: "item", id: "description" }, true, <p>canvas</p>, [{ id: "note", label: "Note" }]);
+    const form = screen.getByRole("form", { name: "Move Description to another region" });
+    expect((within(form).getByRole("combobox", { name: "Region to move Description to" }) as HTMLSelectElement).value).toBe("note");
+    const fields = Object.fromEntries(new FormData(form as HTMLFormElement).entries());
+    expect(fields).toMatchObject({ op: "move_component_into", ref: "item:description", region: "note", page_id: "request_form" });
+    expect(within(form).getByRole("button", { name: "Move to region" })).toBeTruthy();
+  });
+
+  it("offers no move when no other region takes the selection", () => {
+    designer({ kind: "item", id: "amount" });
+    expect(screen.queryByRole("form", { name: /to another region/ })).toBeNull();
   });
 
   it("shows the tree with the selection marked and its move and remove controls (E08-006)", () => {

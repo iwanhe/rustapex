@@ -628,13 +628,25 @@ async fn datasources(
 }
 
 /// Re-reads the catalogue of every datasource the definition uses and rejects references to
-/// tables or columns that do not exist, and queries the datasource refuses (ADR-0022).
+/// tables or columns that do not exist, and queries the datasource refuses (ADR-0022); and
+/// rejects plugin steps this server cannot run (E12-001).
 pub(crate) async fn verify_catalog(
     state: &AppState,
     definition: &rustapex_metadata::ApplicationDefinition,
 ) -> ApiResult<()> {
     crate::catalog::invalidate(definition, state.datasources());
-    let issues = crate::catalog::verify(definition, state.datasources()).await?;
+    let mut issues = crate::catalog::verify(definition, state.datasources()).await?;
+    // Plugin steps (E12-001): the plugins are installed here with the actions and grants
+    // the steps need.
+    let ids = rustapex_plugins::referenced_plugins(definition);
+    if !ids.is_empty() {
+        let installed = state
+            .plugins()
+            .find(&ids)
+            .await
+            .map_err(|e| ApiError::Internal(e.into()))?;
+        issues.extend(rustapex_plugins::check_steps(definition, &installed));
+    }
     if issues.is_empty() {
         Ok(())
     } else {

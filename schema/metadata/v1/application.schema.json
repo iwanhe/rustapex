@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rustapex.dev/schema/metadata/v1/application.schema.json",
   "title": "RustAPEX Application Definition",
-  "description": "Metadata schema v1.6 (1.0 to 1.5 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
+  "description": "Metadata schema v1.7 (1.0 to 1.6 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -46,6 +46,23 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$",
       "maxLength": 63
+    },
+    "plugin_id": {
+      "description": "Plugin id (schema 1.7): lowercase identifiers joined by dots, e.g. `example.notify`.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "maxLength": 100
+    },
+    "plugin_input": {
+      "description": "One input of a plugin step (schema 1.7): a page item (`bind`, e.g. P10_PHONE, or APP_USER) or a constant (`value`), never both. A bound item is sent only when the plugin was granted `item_values`, `APP_USER` only with `user_identity`.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "bind": { "$ref": "#/$defs/bind_name" },
+        "value": { "type": ["string", "number", "boolean"] }
+      }
     },
     "slug": {
       "description": "URL-safe identifier: lowercase letters, digits and single hyphens.",
@@ -1003,15 +1020,31 @@
           "type": "array",
           "minItems": 1,
           "items": {
+            "description": "One step. `plugin` (schema 1.7) calls an action of an installed plugin after a successful submit; it takes `plugin`, `action` and `inputs` instead of `target` and `value`.",
             "type": "object",
             "additionalProperties": false,
             "required": ["type"],
             "properties": {
               "type": {
-                "enum": ["show", "hide", "set_value", "enable", "disable", "refresh", "navigate", "submit", "alert", "execute_query"]
+                "enum": ["show", "hide", "set_value", "enable", "disable", "refresh", "navigate", "submit", "alert", "execute_query", "plugin"]
               },
               "target": { "$ref": "#/$defs/identifier" },
-              "value": { "type": ["string", "number", "boolean", "null"] }
+              "value": { "type": ["string", "number", "boolean", "null"] },
+              "plugin": {
+                "description": "Step `plugin` (schema 1.7): the id of an installed action plugin.",
+                "$ref": "#/$defs/plugin_id"
+              },
+              "action": {
+                "description": "Step `plugin` (schema 1.7): the plugin action, as its manifest names it.",
+                "$ref": "#/$defs/identifier"
+              },
+              "inputs": {
+                "description": "Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).",
+                "type": "object",
+                "maxProperties": 20,
+                "propertyNames": { "$ref": "#/$defs/identifier" },
+                "additionalProperties": { "$ref": "#/$defs/plugin_input" }
+              }
             }
           }
         }

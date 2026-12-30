@@ -373,6 +373,19 @@ async fn submit(
             },
         )
         .await?;
+        crate::plugins::after_submit(
+            &state,
+            &crate::plugins::Submitted {
+                application_id: record.application_id,
+                application: &slug,
+                page,
+                operation: "none",
+                username: &identity.username,
+                user_id: identity.user_id,
+                values: &values,
+            },
+        )
+        .await;
         return Ok(Body(json!({
             "status": "ok", "operation": "none", "key": null,
             "items": display(page, &items, &values, locale), "redirect": redirect,
@@ -434,6 +447,20 @@ async fn submit(
         },
     )
     .await?;
+    // Plugin steps (E12-001) run once the record is saved.
+    crate::plugins::after_submit(
+        &state,
+        &crate::plugins::Submitted {
+            application_id: record.application_id,
+            application: &slug,
+            page,
+            operation,
+            username: &identity.username,
+            user_id: identity.user_id,
+            values: &values,
+        },
+    )
+    .await;
     let files = super::files::links(
         &state,
         &slug,

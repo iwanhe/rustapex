@@ -65,7 +65,7 @@ function CanvasFrame({
   label: string;
   selected: boolean;
   href: string;
-  zone?: { accepts: string[]; list: string };
+  zone?: { accepts: string[]; list: string; into?: string[] };
   children: ReactNode;
 }) {
   return (
@@ -73,6 +73,7 @@ function CanvasFrame({
       data-designer-frame={formatRef(componentRef)}
       data-drop-accepts={zone ? zone.accepts.join(" ") : undefined}
       data-drop-list={zone?.list}
+      data-move-into={zone?.into?.join(" ")}
       data-selected={selected ? "true" : undefined}
       className={`relative rounded-md outline-offset-4 ${
         selected ? "outline outline-2 outline-orange-500" : "hover:outline hover:outline-1 hover:outline-orange-300"

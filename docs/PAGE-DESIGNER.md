@@ -62,6 +62,37 @@ what runs*; designer chrome (selection, drop zones) is layered on top.
 Tabs: General · Appearance · Source · Behavior · Security · Advanced. Fields and enums are derived
 from the JSON Schema so the inspector cannot produce invalid metadata.
 
+### Row editors (#131)
+
+Some properties are lists of rows. The inspector edits them as rows: change a row, add one in the
+empty row at the end, move it up or down, or remove it. Each change is one draft save, and the
+server's messages show at the row they concern.
+
+| Property | Rows | Choices come from |
+|---|---|---|
+| Report sort (`source.order_by`) | column, direction | the region's own columns (a table's listed columns, or the query builder's selected columns) |
+| Query builder columns (`source.select`) | a checkbox per column | table discovery |
+| Query builder filters (`source.filters`) | column, condition, page item or constant | table discovery and the page's items |
+| Dynamic action steps (`execute`) | type, target, value | the steps the action's event allows, and the page's items, regions, pages and buttons |
+
+A `plugin` step (ADR-0039) is shown and kept as it is; its inputs are edited in the metadata. SQL
+query sources stay read only.
+
+### Moving and renaming (#130)
+
+- **Move to another region.** Drag an item or a button onto another region on the canvas, or use
+  *Move to region* in the component tree (the keyboard alternative). Items go into form and static
+  regions (a static region's items are a filter form, live on a page without a form, ADR-0022); an item that reads a column (`source`) only into another form region with a source.
+  Buttons go into any region but breadcrumbs, workflow histories, tabs, modals, charts, KPIs and
+  cards. Drops the rules forbid are refused, and the server validates the result.
+- **Rename.** A region's id, an item's name and a button's name are edited in the General tab.
+  Region ids are unique in the application, item and button names on their page; a name already
+  taken is refused at the field. References follow the new name: validations, dynamic action
+  targets and steps, cascading list parents, query binds (`:P10_NAME` in SQL text too), query
+  builder filters, plugin input binds, and submit steps that name a button. The URL keeps the
+  selection and the inspector says what was renamed.
+- A move or a rename is one undo step.
+
 ## State model
 
 The Designer keeps no component state of its own: the draft on the server is the state, the

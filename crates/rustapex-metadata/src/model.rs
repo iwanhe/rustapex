@@ -1186,6 +1186,45 @@ pub struct ActionStep {
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
+    /// Step `plugin` (schema 1.7, E12-001): the id of an installed action plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+    /// Step `plugin`: the plugin action to run, as its manifest names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Step `plugin`: the action's inputs, each a page item (`bind`) or a constant (`value`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inputs: BTreeMap<String, PluginInput>,
+}
+
+impl ActionStep {
+    /// A step without the plugin fields.
+    #[must_use]
+    pub fn new(
+        kind: ActionStepType,
+        target: Option<String>,
+        value: Option<serde_json::Value>,
+    ) -> Self {
+        Self {
+            kind,
+            target,
+            value,
+            plugin: None,
+            action: None,
+            inputs: BTreeMap::new(),
+        }
+    }
+}
+
+/// One input of a plugin step (schema 1.7): exactly one of a page item, by its qualified
+/// bind name (`P10_PHONE`, or `APP_USER`), or a constant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1201,6 +1240,8 @@ pub enum ActionStepType {
     Submit,
     Alert,
     ExecuteQuery,
+    /// Calls an installed action plugin after a successful submit (schema 1.7, E12-001).
+    Plugin,
 }
 
 impl ActionStepType {

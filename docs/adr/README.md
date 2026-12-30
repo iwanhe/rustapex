@@ -43,5 +43,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0036](0036-observability-benchmark-and-platform-openapi.md) | Metrics on an internal port, OTLP traces, a k6 benchmark and an OpenAPI document built from the handlers | Accepted |
 | [0037](0037-editable-grids-and-file-storage.md) | Editable grids saved in one transaction, and files stored by reference with signed links | Accepted |
 | [0038](0038-dashboards-layout-regions-and-themes.md) | Dashboards read rows like reports, layout regions hold regions, and themes are tokens | Accepted |
+| [0039](0039-action-plugins-over-http.md) | Action plugins are signed HTTP calls, declared in a manifest and granted by an administrator | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

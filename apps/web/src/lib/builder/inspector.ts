@@ -9,11 +9,11 @@
  * server validates the saved draft again.
  */
 
-import type { Button, DynamicAction, Item, Page, Region, Validation } from "../metadata.generated";
-import { humanize } from "../naming";
+import type { Button, DynamicAction, Item, Page, Query, QueryBuilder, Region, Validation } from "../metadata.generated";
+import { humanize, qualifiedName } from "../naming";
 import { SCHEMA_SHAPES } from "../schema-properties.generated";
 import type { Definition, MetadataIssue } from "./definition";
-import { findComponent, type Component, type ComponentKind, type ComponentRef, type DesignEdit } from "./design";
+import { findComponent, renameInPlace, type Component, type ComponentKind, type ComponentRef, type DesignEdit } from "./design";
 import type { PropertySpec, SchemaShape } from "./schema-shape";
 
 export const INSPECTOR_TABS = ["general", "appearance", "source", "behavior", "security", "advanced"] as const;
@@ -48,7 +48,73 @@ export type Editor =
   | { kind: "lines" }
   | { kind: "select"; options: Option[]; allowEmpty: boolean }
   | { kind: "checkbox" }
-  | { kind: "number"; integer: boolean };
+  | { kind: "number"; integer: boolean }
+  /** A report's sort (#131): rows of column and direction; `columns` lists the region's own. */
+  | { kind: "sort"; columns?: string[] }
+  /** Columns a query builder reads (#131): one checkbox per column of the table. */
+  | { kind: "columns"; columns: string[] }
+  /** Query builder filters (#131): rows of column, operator and a page item or a constant. */
+  | { kind: "filters"; columns?: string[]; operators: string[]; binds: Option[] }
+  /** Dynamic action steps (#131): rows of type, target and value; plugin steps are kept. */
+  | { kind: "steps"; types: string[]; items: Option[]; regions: Option[]; pages: Option[]; buttons: string[] };
+
+/** Editors whose value is a list of rows, sent as `f.<name>.<row>.<part>`. */
+export const ROW_EDITORS = new Set(["sort", "filters", "steps"]);
+
+/** The parts of each row editor's rows. */
+export const ROW_PARTS: Record<string, string[]> = {
+  sort: ["column", "direction"],
+  filters: ["column", "operator", "bind", "value"],
+  steps: ["type", "target", "value", "from"],
+};
+
+/** A stored row value as form text: absent is empty, `null` is `null`. */
+export function rowText(value: unknown): string {
+  if (value === undefined) return "";
+  if (value === null) return "null";
+  return String(value);
+}
+
+/**
+ * What the inspector's form sends for a field holding its stored value (`f.<name>`, or
+ * `f.<name>.<row>.<part>` for row editors): saving a tab unchanged saves the same component.
+ */
+export function formEntries(field: InspectorField): Record<string, string> {
+  const base = `f.${field.name}`;
+  const editor = field.editor;
+  switch (editor.kind) {
+    case "readonly":
+      return {};
+    case "checkbox":
+      return field.value === "true" ? { [base]: "on" } : {};
+    case "columns": {
+      const chosen = new Set(field.value.split(/[\s,]+/).filter(Boolean));
+      return {
+        [`${base}.mode`]: "columns",
+        ...Object.fromEntries(editor.columns.flatMap((c, i) => (chosen.has(c) ? [[`${base}.${i}`, c]] : []))),
+      };
+    }
+    case "sort":
+    case "filters":
+    case "steps": {
+      let stored: unknown;
+      try {
+        stored = JSON.parse(field.value || "[]");
+      } catch {
+        stored = [];
+      }
+      const out: Record<string, string> = {};
+      for (const [i, entry] of (Array.isArray(stored) ? stored : []).entries()) {
+        for (const part of ROW_PARTS[editor.kind]) {
+          out[`${base}.${i}.${part}`] = part === "from" ? String(i) : rowText((entry as Record<string, unknown>)[part]);
+        }
+      }
+      return out;
+    }
+    default:
+      return { [base]: field.value };
+  }
+}
 
 export interface InspectorField {
   /** Path in the component: `label`, `source.table`, `authorization.roles`. */
@@ -146,14 +212,20 @@ export const LAYOUT: Record<ComponentKind, [string, InspectorTab][]> = {
   ],
 };
 
-/** Identity fields: other components refer to them, so the inspector does not rename them. */
+/**
+ * Fields the inspector shows but does not change. Region ids and item and button names are
+ * edited (#130): a rename makes the page's references follow (`renameInPlace`).
+ */
 const IDENTITY: Record<ComponentKind, string[]> = {
-  region: ["id", "type"],
-  item: ["name"],
-  button: ["name"],
+  region: ["type"],
+  item: [],
+  button: [],
   validation: ["id"],
   action: ["id"],
 };
+
+/** The property that names a component, for the kinds that can be renamed. */
+const NAME_FIELD: Partial<Record<ComponentKind, string>> = { region: "id", item: "name", button: "name" };
 
 const SHAPE_OF: Record<ComponentKind, string> = {
   region: "region",
@@ -187,6 +259,14 @@ const LABELS: Record<string, string> = {
   target_page: "Target page",
   target: "Target",
   execute: "Steps",
+  "source.order_by": "Sort",
+  "source.query": "SQL query",
+  "source.query.source.table": "Table",
+  "source.query.source.schema": "Schema",
+  "source.query.select": "Columns",
+  "source.query.filters": "Filters",
+  "source.query.group_by": "Group by",
+  "source.query.aggregates": "Aggregates",
 };
 
 function fieldLabel(name: string): string {
@@ -279,6 +359,9 @@ function expand(ctx: Context, name: string, tab: InspectorTab, spec: PropertySpe
     ];
     return [field(name, spec, { kind: "select", options, allowEmpty: true }, textOf(stored))];
   }
+  if (ref.kind === "action" && name === "execute") {
+    return [field(name, spec, stepsEditor(definition, page, component as DynamicAction), json(stored))];
+  }
   if (ref.kind === "item" && name === "source") {
     const table = regionTable(ctx.region);
     const columns = table ? discovery.columns[tableKey(table.datasource, table.table, table.schema)] : undefined;
@@ -350,11 +433,12 @@ function expandObject(
   }
   if (name === "source" && ctx.ref.kind === "region") {
     if (stored === undefined) return [];
-    if (!("table" in obj)) return [field("source", spec, { kind: "readonly", json: true }, json(stored))];
+    if (!("table" in obj)) return querySourceFields(ctx, obj, field);
     const datasource = textOf(obj.datasource);
     const table = textOf(obj.table);
     const schema = obj.schema === undefined ? undefined : textOf(obj.schema);
     const columns = discovery.columns[tableKey(datasource, table, schema)];
+    const own = Array.isArray(obj.columns) && obj.columns.length > 0 ? (obj.columns as string[]) : columns;
     const s = (prop: string) => nested("table_source", prop);
     return [
       field("source.datasource", s("datasource"), picker(Object.keys(definition.datasources ?? {}), false, datasource), datasource),
@@ -363,7 +447,7 @@ function expandObject(
       field("source.primary_key", s("primary_key"), picker(columns, true, textOf(obj.primary_key)), textOf(obj.primary_key)),
       field("source.columns", s("columns"), { kind: "list" }, ((obj.columns as string[] | undefined) ?? []).join(", ")),
       field("source.page_size", s("page_size"), { kind: "number", integer: true }, textOf(obj.page_size)),
-      field("source.order_by", s("order_by"), { kind: "readonly", json: true }, json(obj.order_by)),
+      field("source.order_by", s("order_by"), { kind: "sort", columns: own }, json(obj.order_by ?? [])),
     ];
   }
   if (name === "lov") {
@@ -406,6 +490,107 @@ function expandObject(
   return [field(name, spec, { kind: "readonly", json: true }, json(stored))];
 }
 
+/** The columns a query builder's rows have: the selected, grouped and aggregated ones. */
+function builderColumns(q: QueryBuilder): string[] {
+  return [...new Set([...q.select, ...(q.group_by ?? []), ...(q.aggregates ?? []).map((a) => a.as)])];
+}
+
+/**
+ * A query source (#131): the query builder's table, columns, filters and sort are edited;
+ * an SQL statement stays read only (shown, and kept as it is).
+ */
+function querySourceFields(ctx: Context, obj: Record<string, unknown>, field: FieldFn): InspectorField[] {
+  const { definition, discovery, page } = ctx;
+  const nested = (shapeName: string, prop: string) => shape(shapeName).properties[prop];
+  const datasource = textOf(obj.datasource);
+  const query = obj.query as Query;
+  const out = [
+    field(
+      "source.datasource",
+      nested("query_source", "datasource"),
+      picker(Object.keys(definition.datasources ?? {}), false, datasource),
+      datasource,
+    ),
+  ];
+  let own: string[] | undefined;
+  if (query.type === "query_builder") {
+    const table = query.source.table;
+    const schema = query.source.schema;
+    const columns = discovery.columns[tableKey(datasource, table, schema)];
+    own = builderColumns(query);
+    const b = (prop: string) => nested("query_builder", prop);
+    const operators = nested("query_filter", "operator");
+    out.push(
+      field("source.query.source.table", nested("query_builder.source", "table"), picker(discovery.tables[datasource], false, table), table),
+      field("source.query.source.schema", nested("query_builder.source", "schema"), { kind: "text" }, textOf(schema)),
+      field(
+        "source.query.select",
+        b("select"),
+        columns ? { kind: "columns", columns: [...new Set([...columns, ...query.select])] } : { kind: "list" },
+        query.select.join(", "),
+        false,
+      ),
+      field(
+        "source.query.filters",
+        b("filters"),
+        {
+          kind: "filters",
+          columns,
+          operators: (operators.type === "enum" ? operators.enum : []).map(String),
+          binds: bindOptions(page),
+        },
+        json(query.filters ?? []),
+      ),
+    );
+    // Aggregates (charts and KPIs, schema 1.6) are shown and kept as they are.
+    if (query.group_by) out.push(field("source.query.group_by", b("group_by"), { kind: "readonly", json: true }, json(query.group_by)));
+    if (query.aggregates) out.push(field("source.query.aggregates", b("aggregates"), { kind: "readonly", json: true }, json(query.aggregates)));
+  } else {
+    // SQL stays read only in the inspector (#131).
+    out.push(field("source.query", { type: "other", required: true, description: "SQL is edited in the metadata, not here." }, { kind: "readonly", json: true }, json(query)));
+  }
+  const q = (prop: string) => nested("query_source", prop);
+  out.push(
+    field("source.primary_key", q("primary_key"), picker(own, true, textOf(obj.primary_key)), textOf(obj.primary_key)),
+    field("source.page_size", q("page_size"), { kind: "number", integer: true }, textOf(obj.page_size)),
+    field("source.order_by", q("order_by"), { kind: "sort", columns: own }, json(obj.order_by ?? [])),
+  );
+  return out;
+}
+
+/** The page's items as bind variables (`P10_AMOUNT`), and the signed-in user. */
+function bindOptions(page: Page): Option[] {
+  return [
+    ...allRegions(page.regions)
+      .flatMap((r) => r.items ?? [])
+      .map((i) => ({ value: qualifiedName(page, i), label: `${i.label ?? humanize(i.name)} (${qualifiedName(page, i)})` })),
+    { value: "APP_USER", label: "Signed-in user (APP_USER)" },
+  ];
+}
+
+/** The step types each event may run (ADR-0021; the server checks the same). */
+export const STEPS_FOR_EVENT: Record<DynamicAction["event"], string[]> = {
+  change: ["show", "hide", "enable", "disable", "set_value", "alert"],
+  load: ["show", "hide", "enable", "disable", "set_value", "alert"],
+  click: ["alert", "navigate", "submit", "refresh"],
+  submit: ["set_value"],
+  before_save: ["set_value"],
+};
+
+function stepsEditor(definition: Definition, page: Page, action: DynamicAction): Editor {
+  return {
+    kind: "steps",
+    types: STEPS_FOR_EVENT[action.event] ?? [],
+    items: itemOptions(page),
+    regions: allRegions(page.regions).map((r) => ({ value: r.id, label: r.title ? `${r.title} (${r.id})` : r.id })),
+    pages: pageOptions(definition),
+    buttons: allRegions(page.regions)
+      .flatMap((r) => r.buttons ?? [])
+      .filter((b) => b.action !== "navigate" && b.action !== "cancel")
+      .map((b) => b.name),
+  };
+}
+
 function contextFor(definition: Definition, page: Page, ref: ComponentRef, discovery: Discovery): Context | undefined {
   const found = findComponent(page, ref);
   return found ? { definition, page, ref, value: found.value, region: found.region, discovery } : undefined;
@@ -440,8 +625,15 @@ export function discoveryNeeds(
   const found = findComponent(page, ref);
   if (!found) return { datasources: [], tables: [] };
   if (ref.kind === "region") {
-    const source = regionTable(found.value as Region);
-    return source ? { datasources: [source.datasource], tables: [source] } : { datasources: [], tables: [] };
+    const region = found.value as Region;
+    const source = regionTable(region);
+    if (source) return { datasources: [source.datasource], tables: [source] };
+    // A query builder source (#131): its table and the tables of its datasource.
+    if (region.source && "query" in region.source && region.source.query.type === "query_builder") {
+      const { datasource, query } = region.source;
+      return { datasources: [datasource], tables: [{ datasource, table: query.source.table, schema: query.source.schema }] };
+    }
+    return { datasources: [], tables: [] };
   }
   if (ref.kind === "item") {
     const item = found.value as Item;
@@ -588,14 +780,15 @@ export function setProperties(
   ref: ComponentRef,
   tab: InspectorTab,
   form: FormValues,
+  discovery: Discovery = NO_DISCOVERY,
 ): DesignEdit {
   const next = structuredClone(definition);
   const page = next.pages.find((p) => p.id === pageId);
   if (!page) return { ok: false, message: "That page no longer exists. Reload the page." };
-  const ctx = contextFor(next, page, ref, NO_DISCOVERY);
+  const ctx = contextFor(next, page, ref, discovery);
   if (!ctx) return { ok: false, message: "That component no longer exists. Reload the page." };
   const target = ctx.value as unknown as Record<string, unknown>;
-  const fields = inspectorFields(next, page, ref).filter((f) => f.tab === tab && f.editor.kind !== "readonly");
+  const fields = inspectorFields(next, page, ref, discovery).filter((f) => f.tab === tab && f.editor.kind !== "readonly");
   if (fields.length === 0) return { ok: false, message: "Nothing on that tab can be edited." };
 
   const issues: MetadataIssue[] = [];
@@ -604,8 +797,14 @@ export function setProperties(
     const raw = form(`f.${field.name}`) ?? "";
     const previous = field.name.split(".").reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], target);
     let parsed: Parsed;
-    if (field.editor.kind === "list") parsed = parseList(field, raw);
+    // Checkboxes say so: the form had the table's columns even if they cannot be read now.
+    if (form(`f.${field.name}.mode`) === "columns") parsed = parseColumns(field, form);
+    else if (field.editor.kind === "list") parsed = parseList(field, raw);
     else if (field.editor.kind === "lines") parsed = parseLines(field, raw, previous);
+    else if (field.editor.kind === "sort") parsed = parseSort(field, form, previous);
+    else if (field.editor.kind === "columns") parsed = parseColumns(field, form);
+    else if (field.editor.kind === "filters") parsed = parseFilters(field, form, previous);
+    else if (field.editor.kind === "steps") parsed = parseSteps(ctx, field.editor, form, previous);
     else parsed = parseValue({ ...field.spec, required: field.required }, field.label, raw, previous);
     if (parsed.ok && parsed.value !== undefined && field.editor.kind === "select") {
       const chosen = textOf(parsed.value);
@@ -619,6 +818,19 @@ export function setProperties(
   if (issues.length === 0) issues.push(...combine(ctx, values));
   if (issues.length > 0) return refusal(issues);
 
+  // A new name (#130): the component and every reference to it on the page follow.
+  let select = ref;
+  const nameField = NAME_FIELD[ref.kind];
+  const newName = nameField ? values.get(nameField) : undefined;
+  if (nameField && typeof newName === "string" && newName !== ref.id) {
+    const refused = renameInPlace(next, page, ref, newName);
+    if (refused) return refusal([{ kind: "inspector", path: nameField, message: refused }]);
+    select = { kind: ref.kind, id: newName };
+  }
+  if (nameField) values.delete(nameField);
+
+  // A query builder reads at least its aggregates: an empty column list stays a list.
+  if (values.has("source.query.select") && values.get("source.query.select") === undefined) values.set("source.query.select", []);
   for (const [name, value] of values) {
     if (name.startsWith("lov.")) continue;
     setPath(target, name, value);
@@ -632,8 +844,9 @@ export function setProperties(
 
   issues.push(...whenRules(shape(SHAPE_OF[ref.kind]), target));
   if (issues.length > 0) return refusal(issues);
-  const label = findComponent(page, ref)?.label ?? ref.id;
-  return { ok: true, definition: next, message: `“${label}” updated.`, select: ref };
+  const label = findComponent(page, select)?.label ?? select.id;
+  const renamed = select.id !== ref.id ? ` Renamed from ${ref.id} to ${select.id}; its references follow.` : "";
+  return { ok: true, definition: next, message: `“${label}” updated.${renamed}`, select };
 }
 
 function refusal(issues: MetadataIssue[]): DesignEdit {
@@ -666,6 +879,219 @@ function lovValue(values: Map<string, unknown>, previous: Item["lov"] | undefine
     default:
       return undefined;
   }
+}
+
+// --- row editors (#131) ------------------------------------------------------------------
+
+/** Most rows a row editor reads back. */
+const MAX_ROWS = 50;
+
+/** The rows sent for a row editor: `f.<name>.<i>.<part>`, while row `i` was sent. */
+function rows(form: FormValues, name: string, parts: string[]): Record<string, string>[] {
+  const out: Record<string, string>[] = [];
+  for (let i = 0; i < MAX_ROWS; i++) {
+    const row: Record<string, string> = {};
+    let sent = false;
+    for (const part of parts) {
+      const value = form(`f.${name}.${i}.${part}`);
+      if (value !== undefined) sent = true;
+      row[part] = (value ?? "").trim();
+    }
+    if (!sent) break;
+    out.push(row);
+  }
+  return out;
+}
+
+const COLUMN = /^[a-z_][a-z0-9_]*$/;
+
+function checkColumn(label: string, column: string): string | undefined {
+  if (column.length > 63 || !COLUMN.test(column)) {
+    return `${label}: ${column} is not a column name (lowercase letters, digits and underscores).`;
+  }
+  return undefined;
+}
+
+/** The columns a query builder's form selects in this edit (a sort may use them at once). */
+function selectedNow(form: FormValues): string[] {
+  const out: string[] = [];
+  if (form("f.source.query.select.mode") === "columns") {
+    for (let i = 0; i < 500; i++) {
+      const c = form(`f.source.query.select.${i}`);
+      if (c) out.push(c);
+    }
+  } else {
+    out.push(...(form("f.source.query.select") ?? "").split(/[\s,]+/).filter(Boolean));
+  }
+  return out;
+}
+
+/** A report's sort: rows with a column; the direction defaults to ascending. */
+function parseSort(field: InspectorField, form: FormValues, previous: unknown): Parsed {
+  const before = Array.isArray(previous) ? (previous as { column: string; direction?: string }[]) : [];
+  const out: { column: string; direction?: "asc" | "desc" }[] = [];
+  for (const [i, row] of rows(form, field.name, ["column", "direction"]).entries()) {
+    if (row.column === "") continue;
+    const bad = checkColumn(`Sort ${i + 1}`, row.column);
+    if (bad) return { ok: false, message: bad };
+    if (field.editor.kind === "sort" && field.editor.columns && ![...field.editor.columns, ...selectedNow(form)].includes(row.column)) {
+      return { ok: false, message: `Sort ${i + 1}: choose one of the region's columns.` };
+    }
+    if (out.some((o) => o.column === row.column)) return { ok: false, message: `${field.label} lists ${row.column} twice.` };
+    if (row.direction !== "" && row.direction !== "asc" && row.direction !== "desc") {
+      return { ok: false, message: `Sort ${i + 1}: the direction is ascending or descending.` };
+    }
+    // An explicit `asc` that was there stays, so an unchanged sort saves unchanged.
+    const explicit = before.find((b) => b.column === row.column)?.direction === "asc";
+    out.push(
+      row.direction === "desc"
+        ? { column: row.column, direction: "desc" }
+        : explicit
+          ? { column: row.column, direction: "asc" }
+          : { column: row.column },
+    );
+  }
+  return { ok: true, value: out.length > 0 ? out : undefined };
+}
+
+/** Checked columns, sent as `f.<name>.<i>` = the column (with `f.<name>.mode` = `columns`). */
+function parseColumns(field: InspectorField, form: FormValues): Parsed {
+  const out: string[] = [];
+  for (let i = 0; i < 500; i++) {
+    const value = form(`f.${field.name}.${i}`);
+    if (value === undefined || value === "") continue;
+    const bad = checkColumn(field.label, value);
+    if (bad) return { ok: false, message: bad };
+    if (!out.includes(value)) out.push(value);
+  }
+  return { ok: true, value: out };
+}
+
+const UNARY = new Set(["is_null", "is_not_null"]);
+const BIND = /^(P[1-9][0-9]*_[A-Z][A-Z0-9_]*|APP_USER)$/;
+
+/** Query builder filters: column, operator, and a page item or a constant unless the operator is unary. */
+function parseFilters(field: InspectorField, form: FormValues, previous: unknown): Parsed {
+  if (field.editor.kind !== "filters") return { ok: false, message: `${field.label} cannot be edited here.` };
+  const { operators, binds, columns } = field.editor;
+  const before = Array.isArray(previous) ? (previous as { value?: unknown }[]) : [];
+  const out: Record<string, unknown>[] = [];
+  for (const [i, row] of rows(form, field.name, ["column", "operator", "bind", "value"]).entries()) {
+    if (row.column === "" && row.operator === "" && row.bind === "" && row.value === "") continue;
+    const at = `Filter ${i + 1}`;
+    if (row.column === "") return { ok: false, message: `${at}: choose a column.` };
+    const bad = checkColumn(at, row.column);
+    if (bad) return { ok: false, message: bad };
+    if (columns && !columns.includes(row.column)) return { ok: false, message: `${at}: choose a column of the table.` };
+    if (!operators.includes(row.operator)) return { ok: false, message: `${at}: choose a condition.` };
+    const filter: Record<string, unknown> = { column: row.column, operator: row.operator };
+    if (UNARY.has(row.operator)) {
+      if (row.bind !== "" || row.value !== "") return { ok: false, message: `${at}: ${humanize(row.operator).toLowerCase()} takes no item or value.` };
+    } else if (row.bind !== "" && row.value !== "") {
+      return { ok: false, message: `${at}: compare with a page item or a value, not both.` };
+    } else if (row.bind !== "") {
+      if (!BIND.test(row.bind) || !binds.some((b) => b.value === row.bind)) return { ok: false, message: `${at}: choose an item of this page.` };
+      filter.bind = row.bind;
+    } else if (row.value !== "") {
+      const parsed = parseValue({ type: "scalar", required: false, types: ["string", "number", "boolean"] }, at, row.value, before[i]?.value);
+      if (!parsed.ok) return parsed;
+      filter.value = parsed.value;
+    } else {
+      return { ok: false, message: `${at}: compare with a page item or a value.` };
+    }
+    out.push(filter);
+  }
+  return { ok: true, value: out.length > 0 ? out : undefined };
+}
+
+type Step = DynamicAction["execute"][number];
+
+/** Step types that take a target, and what it names. */
+const STEP_TARGET: Record<string, "item" | "item_or_region" | "region" | "page" | undefined> = {
+  show: "item_or_region",
+  hide: "item_or_region",
+  enable: "item",
+  disable: "item",
+  set_value: "item",
+  refresh: "region",
+  navigate: "page",
+};
+
+/**
+ * Dynamic action steps (#131): each row's type (one the event allows), target and value,
+ * checked as the server checks them; `f.execute.op` (a row's Up, Down or Remove button) then
+ * moves or removes a row. A plugin step is kept as it is (`from` names it).
+ */
+function parseSteps(ctx: Context, editor: Extract<Editor, { kind: "steps" }>, form: FormValues, previous: unknown): Parsed {
+  const before = Array.isArray(previous) ? (previous as Step[]) : [];
+  const steps: Step[] = [];
+  for (const [i, row] of rows(form, "execute", ["type", "target", "value", "from"]).entries()) {
+    const at = `Step ${i + 1}`;
+    if (row.type === "") {
+      if (row.target !== "" || row.value !== "") return { ok: false, message: `${at}: choose what the step does.` };
+      continue;
+    }
+    if (row.type === "plugin") {
+      const kept = before[Number(row.from)];
+      if (!kept || kept.type !== "plugin") return { ok: false, message: `${at}: that plugin step no longer exists. Reload the page.` };
+      steps.push(kept);
+      continue;
+    }
+    if (!editor.types.includes(row.type)) {
+      return { ok: false, message: `${at}: a ${(ctx.value as DynamicAction).event} action cannot run ${row.type}; allowed: ${editor.types.join(", ")}.` };
+    }
+    const step: Step = { type: row.type as Step["type"] };
+    const wants = STEP_TARGET[row.type];
+    if (wants) {
+      if (row.target === "") return { ok: false, message: `${at}: ${humanize(row.type).toLowerCase()} needs a target.` };
+      const isItem = editor.items.some((o) => o.value === row.target);
+      const isRegion = editor.regions.some((o) => o.value === row.target);
+      const isPage = editor.pages.some((o) => o.value === row.target);
+      const fits =
+        wants === "item" ? isItem : wants === "region" ? isRegion : wants === "page" ? isPage : isItem || isRegion;
+      if (!fits) {
+        const what = { item: "an item", region: "a region", page: "a page", item_or_region: "an item or a region" }[wants];
+        return { ok: false, message: `${at}: ${humanize(row.type).toLowerCase()} targets ${what}; ${row.target} is not one.` };
+      }
+      step.target = row.target;
+    } else if (row.target !== "") {
+      return { ok: false, message: `${at}: ${humanize(row.type).toLowerCase()} takes no target.` };
+    }
+    if (row.type === "alert") {
+      if (row.value === "") return { ok: false, message: `${at}: an alert needs its message as the value.` };
+      if (row.value.length > 500) return { ok: false, message: `${at}: the message is at most 500 characters.` };
+      step.value = row.value;
+    } else if (row.type === "submit") {
+      if (!editor.buttons.includes(row.value)) {
+        return { ok: false, message: `${at}: submit names a button that submits the page (${editor.buttons.join(", ") || "none on this page"}).` };
+      }
+      step.value = row.value;
+    } else if (row.type === "set_value") {
+      const old = before[i]?.type === "set_value" ? before[i].value : undefined;
+      const parsed =
+        row.value === ""
+          ? ({ ok: true, value: null } as const)
+          : parseValue({ type: "scalar", required: false, types: ["string", "number", "boolean", "null"] }, at, row.value, old);
+      if (!parsed.ok) return parsed;
+      step.value = parsed.value as Step["value"];
+    } else if (row.value !== "") {
+      return { ok: false, message: `${at}: ${humanize(row.type).toLowerCase()} takes no value.` };
+    }
+    steps.push(step);
+  }
+  const op = /^(up|down|remove):(\d{1,2})$/.exec(form("f.execute.op") ?? "");
+  if (op) {
+    const i = Number(op[2]);
+    if (i < steps.length) {
+      if (op[1] === "remove") steps.splice(i, 1);
+      else {
+        const j = op[1] === "up" ? i - 1 : i + 1;
+        if (j >= 0 && j < steps.length) [steps[i], steps[j]] = [steps[j], steps[i]];
+      }
+    }
+  }
+  if (steps.length === 0) return { ok: false, message: "A dynamic action needs at least one step; remove the action instead." };
+  return { ok: true, value: steps };
 }
 
 /** Checks that need more than one field: nested objects and values that depend on each other. */

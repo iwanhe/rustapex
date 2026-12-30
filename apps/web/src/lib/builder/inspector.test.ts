@@ -9,6 +9,7 @@ import type { Definition, MetadataIssue } from "./definition";
 import { componentIssuePaths, componentPointer, findComponent, type ComponentRef, type DesignEdit } from "./design";
 import {
   discoveryNeeds,
+  formEntries,
   INSPECTOR_TABS,
   inspectorFields,
   inspectorTabs,
@@ -79,10 +80,8 @@ function submit(definition: Definition, r: ComponentRef, tab: InspectorTab, chan
   const p = definition.pages[0];
   const values: Record<string, string> = {};
   for (const f of inspectorFields(definition, p, r)) {
-    if (f.tab !== tab || f.editor.kind === "readonly") continue;
-    if (f.editor.kind === "checkbox") {
-      if (f.value === "true") values[`f.${f.name}`] = "on";
-    } else values[`f.${f.name}`] = f.value;
+    if (f.tab !== tab) continue;
+    Object.assign(values, formEntries(f));
   }
   for (const [name, value] of Object.entries(changes)) {
     if (value === undefined) delete values[`f.${name}`];
@@ -225,11 +224,16 @@ describe("schema property specs", () => {
 });
 
 describe("inspector fields (E08-007)", () => {
-  it("puts each property under a tab and keeps identity fields read-only", () => {
+  it("puts each property under a tab and makes names editable (#130)", () => {
     const d = app();
     const fields = inspectorFields(d, d.pages[0], ref("item", "description"));
     const byName = Object.fromEntries(fields.map((f) => [f.name, f]));
-    expect(byName.name.editor.kind).toBe("readonly");
+    expect(byName.name).toMatchObject({ tab: "general", required: true, editor: { kind: "text" } });
+    // A region's type and the ids of validations and dynamic actions stay as they are.
+    const region = Object.fromEntries(inspectorFields(d, d.pages[0], ref("region", "header")).map((f) => [f.name, f]));
+    expect(region.id.editor.kind).toBe("text");
+    expect(region.type.editor.kind).toBe("readonly");
+    expect(inspectorFields(d, d.pages[0], ref("validation", "amount_positive")).find((f) => f.name === "id")!.editor.kind).toBe("readonly");
     expect(byName.label).toMatchObject({ tab: "general", value: "Description", editor: { kind: "text" } });
     expect(byName.type.editor).toMatchObject({ kind: "select", allowEmpty: false });
     expect(byName.required).toMatchObject({ tab: "behavior", value: "true", editor: { kind: "checkbox" } });
@@ -274,16 +278,20 @@ describe("inspector fields (E08-007)", () => {
     expect(discoveryNeeds(p, ref("button", "SAVE"))).toEqual({ datasources: [], tables: [] });
   });
 
-  it("shows a query source and dynamic action steps as read-only JSON", () => {
+  it("keeps an SQL source read only and edits the rest of a query source (#131)", () => {
     const d = app();
     (d.pages[0].regions![1] as Region).source = {
       datasource: "primary",
       query: { type: "sql", dialect: "postgres", statement: "select 1 as id" },
+      order_by: [{ column: "id", direction: "desc" }],
     };
-    const source = inspectorFields(d, d.pages[0], ref("region", "list")).find((f) => f.name === "source")!;
-    expect(source.editor).toEqual({ kind: "readonly", json: true });
+    const fields = Object.fromEntries(inspectorFields(d, d.pages[0], ref("region", "list")).map((f) => [f.name, f]));
+    expect(fields["source.query"].editor).toEqual({ kind: "readonly", json: true });
+    expect(fields["source.datasource"].editor.kind).toBe("select");
+    // The columns of an SQL query are not known here: the sort column is typed.
+    expect(fields["source.order_by"].editor).toEqual({ kind: "sort", columns: undefined });
     const steps = inspectorFields(d, d.pages[0], ref("action", "on_change")).find((f) => f.name === "execute")!;
-    expect(steps).toMatchObject({ tab: "advanced", editor: { kind: "readonly", json: true } });
+    expect(steps).toMatchObject({ tab: "advanced", editor: { kind: "steps", types: ["show", "hide", "enable", "disable", "set_value", "alert"] } });
   });
 
   it("lists nothing for a component that is not on the page", () => {
@@ -460,16 +468,29 @@ describe("refused property edits (E08-007)", () => {
     const d = app();
     expect(setProperties(d, "request_form", ref("item", "ghost"), "general", () => undefined)).toMatchObject({ ok: false });
     expect(setProperties(d, "ghost", ref("item", "amount"), "general", () => undefined)).toMatchObject({ ok: false });
-    expect(setProperties(d, "request_form", ref("action", "on_change"), "advanced", () => undefined)).toMatchObject({
+    expect(setProperties(d, "request_form", ref("validation", "amount_positive"), "security", () => undefined)).toMatchObject({
       ok: false,
       message: "Nothing on that tab can be edited.",
     });
   });
 
-  it("never renames an identity field", () => {
+  it("renames an item in the general tab, selecting it by its new name (#130)", () => {
     const d = app();
-    const edit = ok(setProperties(d, "request_form", ref("item", "amount"), "general", (n) => (n === "f.name" ? "renamed" : n === "f.type" ? "number" : undefined)));
-    expect(component(edit.definition, ref("item", "amount")).name).toBe("amount");
+    const edit = ok(submit(d, ref("item", "amount"), "general", { name: "total" }));
+    expect(edit.select).toEqual(ref("item", "total"));
+    expect(edit.message).toContain("Renamed from amount to total");
+    expect(component(edit.definition, ref("item", "total")).type).toBe("number");
+    expect(edit.definition.pages[0].validations![0].item).toBe("total");
+  });
+
+  it("refuses a rename to a name in use, at the name field", () => {
+    const d = app();
+    const edit = submit(d, ref("item", "amount"), "general", { name: "description" });
+    expect(edit).toMatchObject({ ok: false, message: "An item named description is already on this page." });
+    expect(!edit.ok && edit.issues).toEqual([{ kind: "inspector", path: "name", message: "An item named description is already on this page." }]);
+    const bad = submit(d, ref("item", "amount"), "general", { name: "Total Amount" });
+    expect(bad).toMatchObject({ ok: false });
+    expect(!bad.ok && bad.issues![0].path).toBe("name");
   });
 
   it("cannot produce a component the schema refuses, whatever is sent", () => {
@@ -486,7 +507,7 @@ describe("refused property edits (E08-007)", () => {
             continue;
           }
           saved++;
-          const value2 = findComponent(edit.definition.pages[0], r)!.value;
+          const value2 = findComponent(edit.definition.pages[0], edit.select ?? r)!.value;
           expect(conformsToShape(SHAPE[r.kind], value2, `${r.id}`), `${r.id}.${field.name}=${value.slice(0, 20)}`).toEqual([]);
         }
       }
@@ -551,5 +572,232 @@ describe("issues per field", () => {
     );
     expect(byField).toEqual({ "source.order_by": "Not a listed column." });
     expect(other.map((i) => i.message)).toEqual(["Elsewhere."]);
+  });
+});
+
+describe("row editors (#131)", () => {
+  const discovery = {
+    tables: { primary: ["purchase_request", "departments"] },
+    columns: {
+      "primary/purchase_request": ["id", "description", "amount", "status", "department"],
+      "primary/departments": ["code", "name"],
+    },
+  };
+
+  /** Sends `changes` over the stored values of `tab`, as the inspector's form would. */
+  const send = (d: Definition, r: ComponentRef, tab: InspectorTab, changes: Record<string, string | undefined>) => {
+    const values: Record<string, string> = {};
+    for (const f of inspectorFields(d, d.pages[0], r, discovery)) if (f.tab === tab) Object.assign(values, formEntries(f));
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === undefined) delete values[k];
+      else values[k] = v;
+    }
+    return setProperties(d, "request_form", r, tab, (n) => values[n], discovery);
+  };
+  const region = (d: Definition, id: string) => d.pages[0].regions!.find((x) => x.id === id)!;
+
+  describe("report sort", () => {
+    it("offers the region's own columns and saves a sort", () => {
+      const d = app();
+      const sort = inspectorFields(d, d.pages[0], ref("region", "list"), discovery).find((f) => f.name === "source.order_by")!;
+      expect(sort).toMatchObject({ tab: "source", editor: { kind: "sort", columns: ["id", "description", "amount", "status", "department"] } });
+      const edit = ok(
+        send(d, ref("region", "list"), "source", {
+          "f.source.order_by.0.column": "amount",
+          "f.source.order_by.0.direction": "desc",
+          "f.source.order_by.1.column": "id",
+          "f.source.order_by.1.direction": "asc",
+          "f.source.order_by.2.column": "",
+          "f.source.order_by.2.direction": "asc",
+        }),
+      );
+      expect(region(edit.definition, "list").source).toMatchObject({ order_by: [{ column: "amount", direction: "desc" }, { column: "id" }] });
+      // Columns chosen for the region narrow the choice.
+      const narrowed = app();
+      (region(narrowed, "list").source as { columns?: string[] }).columns = ["id", "status"];
+      const own = inspectorFields(narrowed, narrowed.pages[0], ref("region", "list"), discovery).find((f) => f.name === "source.order_by")!;
+      expect(own.editor).toEqual({ kind: "sort", columns: ["id", "status"] });
+    });
+
+    it("clears the sort when every row is empty, and keeps an unchanged one as it was", () => {
+      const d = app();
+      (region(d, "list").source as { order_by?: unknown }).order_by = [{ column: "id", direction: "asc" }];
+      expect(ok(send(d, ref("region", "list"), "source", {})).definition).toEqual(d);
+      const cleared = ok(send(d, ref("region", "list"), "source", { "f.source.order_by.0.column": "" }));
+      expect(region(cleared.definition, "list").source).not.toHaveProperty("order_by");
+    });
+
+    it("refuses a column the region does not have, twice, or a bad direction", () => {
+      const d = app();
+      const field = (changes: Record<string, string>) => send(d, ref("region", "list"), "source", changes);
+      expect(field({ "f.source.order_by.0.column": "salary" })).toMatchObject({ ok: false, message: "Sort 1: choose one of the region's columns." });
+      expect(
+        field({ "f.source.order_by.0.column": "id", "f.source.order_by.1.column": "id", "f.source.order_by.1.direction": "asc" }),
+      ).toMatchObject({ ok: false, message: "Sort lists id twice." });
+      expect(field({ "f.source.order_by.0.column": "id", "f.source.order_by.0.direction": "sideways" })).toMatchObject({ ok: false });
+      expect(field({ "f.source.order_by.0.column": "id; drop table x" })).toMatchObject({ ok: false });
+      const refused = field({ "f.source.order_by.0.column": "salary" });
+      expect(!refused.ok && refused.issues).toEqual([{ kind: "inspector", path: "source.order_by", message: "Sort 1: choose one of the region's columns." }]);
+    });
+  });
+
+  describe("query builder source", () => {
+    const withBuilder = (): Definition => {
+      const d = app();
+      region(d, "list").source = {
+        datasource: "primary",
+        query: { type: "query_builder", source: { table: "purchase_request" }, select: ["id", "description"] },
+      };
+      return d;
+    };
+
+    it("edits the table, columns, filters and sort from the table discovery", () => {
+      const d = withBuilder();
+      expect(discoveryNeeds(d.pages[0], ref("region", "list"))).toEqual({
+        datasources: ["primary"],
+        tables: [{ datasource: "primary", table: "purchase_request", schema: undefined }],
+      });
+      const fields = Object.fromEntries(inspectorFields(d, d.pages[0], ref("region", "list"), discovery).map((f) => [f.name, f]));
+      expect(fields["source.query.source.table"].editor).toMatchObject({ kind: "select" });
+      expect(fields["source.query.select"].editor).toEqual({ kind: "columns", columns: ["id", "description", "amount", "status", "department"] });
+      expect(fields["source.query.filters"].editor).toMatchObject({ kind: "filters", binds: expect.arrayContaining([{ value: "P10_AMOUNT", label: "Amount (P10_AMOUNT)" }]) });
+      expect(fields["source.order_by"].editor).toEqual({ kind: "sort", columns: ["id", "description"] });
+
+      const edit = ok(
+        send(d, ref("region", "list"), "source", {
+          "f.source.query.select.1": undefined,
+          "f.source.query.select.2": "amount",
+          "f.source.query.filters.0.column": "status",
+          "f.source.query.filters.0.operator": "equals",
+          "f.source.query.filters.0.bind": "P10_STATUS",
+          "f.source.query.filters.0.value": "",
+          "f.source.query.filters.1.column": "amount",
+          "f.source.query.filters.1.operator": "greater_than",
+          "f.source.query.filters.1.bind": "",
+          "f.source.query.filters.1.value": "100",
+          "f.source.query.filters.2.column": "department",
+          "f.source.query.filters.2.operator": "is_not_null",
+          "f.source.query.filters.2.bind": "",
+          "f.source.query.filters.2.value": "",
+          "f.source.order_by.0.column": "amount",
+          "f.source.order_by.0.direction": "desc",
+        }),
+      );
+      expect(region(edit.definition, "list").source).toEqual({
+        datasource: "primary",
+        query: {
+          type: "query_builder",
+          source: { table: "purchase_request" },
+          select: ["id", "amount"],
+          filters: [
+            { column: "status", operator: "equals", bind: "P10_STATUS" },
+            { column: "amount", operator: "greater_than", value: 100 },
+            { column: "department", operator: "is_not_null" },
+          ],
+        },
+        order_by: [{ column: "amount", direction: "desc" }],
+      });
+    });
+
+    it("re-saves an unchanged query builder source unchanged", () => {
+      const d = withBuilder();
+      const q = (region(d, "list").source as { query: { filters?: unknown[] } }).query;
+      q.filters = [{ column: "status", operator: "equals", value: "007" }];
+      expect(ok(send(d, ref("region", "list"), "source", {})).definition).toEqual(d);
+    });
+
+    it("refuses filters that are not complete, or compare with two things or an unknown item", () => {
+      const d = withBuilder();
+      const filter = (row: Record<string, string>) =>
+        send(d, ref("region", "list"), "source", Object.fromEntries(Object.entries(row).map(([k, v]) => [`f.source.query.filters.0.${k}`, v])));
+      const base = { column: "status", operator: "equals", bind: "", value: "" };
+      expect(filter({ ...base, bind: "P10_STATUS", value: "open" })).toMatchObject({ ok: false, message: "Filter 1: compare with a page item or a value, not both." });
+      expect(filter(base)).toMatchObject({ ok: false, message: "Filter 1: compare with a page item or a value." });
+      expect(filter({ ...base, operator: "is_null", value: "x" })).toMatchObject({ ok: false });
+      expect(filter({ ...base, bind: "P20_DEPARTMENT" })).toMatchObject({ ok: false, message: "Filter 1: choose an item of this page." });
+      expect(filter({ ...base, column: "salary", value: "1" })).toMatchObject({ ok: false, message: "Filter 1: choose a column of the table." });
+      expect(filter({ ...base, operator: "like", value: "1" })).toMatchObject({ ok: false, message: "Filter 1: choose a condition." });
+      expect(filter({ ...base, column: "", value: "1" })).toMatchObject({ ok: false, message: "Filter 1: choose a column." });
+    });
+  });
+
+  describe("dynamic action steps", () => {
+    const steps = (d: Definition) => d.pages[0].actions![0].execute;
+    const rowsOf = (list: [string, string, string][]) =>
+      Object.fromEntries(
+        list.flatMap(([type, target, value], i) => [
+          [`f.execute.${i}.type`, type],
+          [`f.execute.${i}.target`, target],
+          [`f.execute.${i}.value`, value],
+          [`f.execute.${i}.from`, String(i)],
+        ]),
+      );
+
+    it("adds, edits, moves and removes steps of the kinds the event allows", () => {
+      const d = app();
+      const added = ok(
+        send(d, ref("action", "on_change"), "advanced", rowsOf([["alert", "", "Big."], ["show", "list", ""], ["set_value", "status", "2"]])),
+      );
+      expect(steps(added.definition)).toEqual([
+        { type: "alert", value: "Big." },
+        { type: "show", target: "list" },
+        { type: "set_value", target: "status", value: 2 },
+      ]);
+      const moved = ok(send(added.definition, ref("action", "on_change"), "advanced", { "f.execute.op": "up:2" }));
+      expect(steps(moved.definition).map((s) => s.type)).toEqual(["alert", "set_value", "show"]);
+      const removed = ok(send(moved.definition, ref("action", "on_change"), "advanced", { "f.execute.op": "remove:0" }));
+      expect(steps(removed.definition).map((s) => s.type)).toEqual(["set_value", "show"]);
+      // An unchanged list saves unchanged.
+      expect(ok(send(removed.definition, ref("action", "on_change"), "advanced", {})).definition).toEqual(removed.definition);
+    });
+
+    it("keeps a plugin step as it is", () => {
+      const d = app();
+      d.pages[0].actions!.push({
+        id: "notify",
+        event: "submit",
+        execute: [
+          { type: "plugin", plugin: "example.notify", action: "send_whatsapp", inputs: { to: { bind: "P10_DESCRIPTION" } } },
+          { type: "set_value", target: "status", value: "open" },
+        ],
+      });
+      const r = ref("action", "notify");
+      const editor = inspectorFields(d, d.pages[0], r).find((f) => f.name === "execute")!.editor;
+      expect(editor).toMatchObject({ kind: "steps", types: ["set_value"] });
+      const edit = ok(send(d, r, "advanced", { "f.execute.op": "down:0" }));
+      expect(edit.definition.pages[0].actions![1].execute).toEqual([
+        { type: "set_value", target: "status", value: "open" },
+        { type: "plugin", plugin: "example.notify", action: "send_whatsapp", inputs: { to: { bind: "P10_DESCRIPTION" } } },
+      ]);
+      // A plugin step cannot be made up in the form.
+      expect(send(d, r, "advanced", { "f.execute.0.from": "1" })).toMatchObject({ ok: false });
+    });
+
+    it("refuses steps the server would refuse, at the steps field", () => {
+      const d = app();
+      const step = (row: [string, string, string]) => send(d, ref("action", "on_change"), "advanced", rowsOf([row]));
+      expect(step(["navigate", "home", ""])).toMatchObject({
+        ok: false,
+        message: "Step 1: a change action cannot run navigate; allowed: show, hide, enable, disable, set_value, alert.",
+      });
+      expect(step(["set_value", "list", "1"])).toMatchObject({ ok: false, message: "Step 1: set value targets an item; list is not one." });
+      expect(step(["show", "", ""])).toMatchObject({ ok: false, message: "Step 1: show needs a target." });
+      expect(step(["alert", "", ""])).toMatchObject({ ok: false, message: "Step 1: an alert needs its message as the value." });
+      expect(step(["alert", "amount", "x"])).toMatchObject({ ok: false, message: "Step 1: alert takes no target." });
+      expect(step(["hide", "amount", "x"])).toMatchObject({ ok: false, message: "Step 1: hide takes no value." });
+      expect(step(["script", "", "alert(1)"])).toMatchObject({ ok: false });
+      const last = send(d, ref("action", "on_change"), "advanced", { "f.execute.op": "remove:0" });
+      expect(last).toMatchObject({ ok: false, message: "A dynamic action needs at least one step; remove the action instead." });
+      expect(!last.ok && last.issues![0].path).toBe("execute");
+    });
+
+    it("checks the button a click's submit step names", () => {
+      const d = app();
+      d.pages[0].actions!.push({ id: "go", event: "click", target: "list", execute: [{ type: "alert", value: "Hi" }] });
+      const r = ref("action", "go");
+      const edit = ok(send(d, r, "advanced", rowsOf([["submit", "", "SAVE"], ["navigate", "home", ""]])));
+      expect(edit.definition.pages[0].actions![1].execute).toEqual([{ type: "submit", value: "SAVE" }, { type: "navigate", target: "home" }]);
+      expect(send(d, r, "advanced", rowsOf([["submit", "", "BACK"]]))).toMatchObject({ ok: false });
+    });
   });
 });

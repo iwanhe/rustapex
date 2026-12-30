@@ -13,12 +13,15 @@ import {
   exists,
   formatRef,
   moveComponent,
+  moveComponentInto,
   moveComponentTo,
+  moveTargets,
   pageWorkflow,
   paletteEntries,
   parseRef,
   placement,
   removeComponent,
+  renameInPlace,
   type ComponentRef,
   type DesignEdit,
 } from "./design";
@@ -116,13 +119,16 @@ describe("palette (E08-004)", () => {
     expect(paletteEntries(enums).some((e) => e.kind === "item" && e.type === "lov")).toBe(false);
   });
 
-  it("places items only into form regions", () => {
+  it("places items only into form and static regions", () => {
     const d = app();
     const p = d.pages[0];
     expect(placement(d, p, { kind: "item", type: "text" }, ref("region", "header"))).toEqual({ ok: true, into: "into “Request header”" });
     expect(placement(d, p, { kind: "item", type: "text" }, ref("item", "amount"))).toMatchObject({ ok: true });
     expect(placement(d, p, { kind: "item", type: "text" }, undefined)).toEqual({ ok: false, reason: "Select a form region first." });
-    expect(placement(d, p, { kind: "item", type: "text" }, ref("region", "note"))).toEqual({ ok: false, reason: "Items go into form regions." });
+    // A static region with items is a filter form (ADR-0022).
+    expect(placement(d, p, { kind: "item", type: "text" }, ref("region", "note"))).toEqual({ ok: true, into: "into “Note”" });
+    expect(placement(d, p, { kind: "item", type: "text" }, ref("region", "side"))).toEqual({ ok: false, reason: "Items go into form or static regions." });
+    expect(placement(d, p, { kind: "item", type: "text" }, ref("region", "trail"))).toEqual({ ok: false, reason: "Items go into form or static regions." });
   });
 
   it("needs a datasource for data regions and allows one sourced form per page", () => {
@@ -213,10 +219,10 @@ describe("addComponent", () => {
     }
   });
 
-  it("refuses an item outside a form region and a missing page", () => {
-    expect(addComponent(app(), "request_form", { kind: "item", type: "text", selection: ref("region", "note") })).toEqual({
+  it("refuses an item outside a form or static region and a missing page", () => {
+    expect(addComponent(app(), "request_form", { kind: "item", type: "text", selection: ref("region", "side") })).toEqual({
       ok: false,
-      message: "Items go into form regions.",
+      message: "Items go into form or static regions.",
     });
     expect(addComponent(app(), "gone", { kind: "region", type: "alert" })).toMatchObject({ ok: false });
   });
@@ -328,6 +334,188 @@ describe("moveComponentTo (E08-008)", () => {
   });
 });
 
+describe("moves between regions (#130)", () => {
+  /** A report page with two filter regions, a report reading their items, and actions. */
+  const filters = (): Page => ({
+    id: "by_department",
+    page_number: 20,
+    name: "By department",
+    path: "/by-department",
+    regions: [
+      {
+        id: "filters",
+        type: "region",
+        title: "Filters",
+        items: [
+          { name: "department", type: "text", label: "Department", default: "IT" },
+          { name: "status", type: "select", label: "Status", lov: { static: [{ value: "OPEN", label: "Open" }] } },
+        ],
+        buttons: [{ name: "APPLY", action: "submit" }],
+      },
+      { id: "more", type: "region", title: "More filters", items: [{ name: "year", type: "number" }] },
+      {
+        id: "header",
+        type: "form",
+        title: "Header",
+        source: { datasource: "primary", table: "purchase_request" },
+        items: [{ name: "amount", type: "number", source: "amount" }],
+      },
+      { id: "trail", type: "breadcrumb" },
+    ],
+  });
+  const defn = () => app([filters()]);
+  const region = (d: Definition, id: string) => d.pages[0].regions!.find((r) => r.id === id)!;
+
+  it("moves an item onto another region, keeping its properties and value", () => {
+    const edit = ok(moveComponentTo(defn(), "by_department", ref("item", "department"), ref("region", "more")));
+    expect(edit.message).toBe("“Department” moved into “More filters”.");
+    expect(edit.select).toEqual(ref("item", "department"));
+    expect(region(edit.definition, "more").items).toEqual([
+      { name: "year", type: "number" },
+      { name: "department", type: "text", label: "Department", default: "IT" },
+    ]);
+    expect(region(edit.definition, "filters").items!.map((i) => i.name)).toEqual(["status"]);
+  });
+
+  it("puts an item dropped on an item of another region before it", () => {
+    const edit = ok(moveComponentTo(defn(), "by_department", ref("item", "status"), ref("item", "year")));
+    expect(region(edit.definition, "more").items!.map((i) => i.name)).toEqual(["status", "year"]);
+    const into = ok(moveComponentInto(defn(), "by_department", ref("item", "status"), "more", 1));
+    expect(region(into.definition, "more").items!.map((i) => i.name)).toEqual(["year", "status"]);
+  });
+
+  it("moves buttons between regions and drops lists left empty", () => {
+    const edit = ok(moveComponentInto(defn(), "by_department", ref("button", "APPLY"), "more"));
+    expect(region(edit.definition, "more").buttons).toEqual([{ name: "APPLY", action: "submit" }]);
+    expect(region(edit.definition, "filters").buttons).toBeUndefined();
+  });
+
+  it("refuses drops the placement rules forbid", () => {
+    expect(moveComponentInto(defn(), "by_department", ref("item", "year"), "trail")).toEqual({
+      ok: false,
+      message: "“Year” cannot go there: Items go into form or static regions.",
+    });
+    expect(moveComponentInto(defn(), "by_department", ref("button", "APPLY"), "trail")).toEqual({
+      ok: false,
+      message: "“Apply” cannot go there: Breadcrumbs have no buttons.",
+    });
+    // A column of the form's record stays in the form that saves it.
+    expect(moveComponentTo(defn(), "by_department", ref("item", "amount"), ref("region", "more"))).toEqual({
+      ok: false,
+      message: "“Amount” is column amount of the form's record; it can only move to a form region with a source.",
+    });
+    expect(moveComponentInto(defn(), "by_department", ref("item", "year"), "more")).toMatchObject({ ok: false });
+    expect(moveComponentInto(defn(), "by_department", ref("region", "more"), "filters")).toMatchObject({ ok: false });
+    expect(moveComponentInto(defn(), "by_department", ref("item", "year"), "nowhere")).toMatchObject({ ok: false });
+    // Regions still move among their siblings only.
+    expect(moveComponentTo(defn(), "by_department", ref("item", "year"), ref("button", "APPLY"))).toMatchObject({ ok: false });
+  });
+
+  it("lists the regions an item or button may move into, and marks them on the canvas", () => {
+    expect(moveTargets(defn(), filters(), ref("item", "department")).map((t) => t.id)).toEqual(["more", "header"]);
+    expect(moveTargets(defn(), filters(), ref("item", "amount"))).toEqual([]);
+    expect(moveTargets(defn(), filters(), ref("button", "APPLY")).map((t) => t.id)).toEqual(["more", "header"]);
+    expect(moveTargets(defn(), filters(), ref("region", "more"))).toEqual([]);
+    const zones = dropZones(defn(), filters());
+    expect(zones.frames["item:department"].into).toEqual(["more", "header"]);
+    expect(zones.frames["item:amount"].into).toBeUndefined();
+  });
+});
+
+describe("renameInPlace (#130)", () => {
+  const report = (): Page => ({
+    id: "by_department",
+    page_number: 20,
+    name: "By department",
+    path: "/by-department",
+    regions: [
+      {
+        id: "filters",
+        type: "region",
+        items: [
+          { name: "department", type: "text" },
+          {
+            name: "section",
+            type: "select",
+            lov: { datasource: "primary", table: "sections", value_column: "code", label_column: "name", parents: [{ item: "department", column: "department" }] },
+          },
+          {
+            name: "owner",
+            type: "select",
+            lov: { datasource: "primary", query: { type: "sql", dialect: "postgres", statement: "select name, code from owners where dept = :p20_department" } },
+          },
+        ],
+        buttons: [{ name: "APPLY", action: "submit" }],
+      },
+      {
+        id: "list",
+        type: "report",
+        source: {
+          datasource: "primary",
+          query: { type: "sql", dialect: "postgres", statement: "select * from t where (:P20_DEPARTMENT is null or d = :P20_DEPARTMENT) and x = :P20_DEPARTMENT_CODE" },
+        },
+      },
+      {
+        id: "chart",
+        type: "report",
+        source: {
+          datasource: "primary",
+          query: { type: "query_builder", source: { table: "t" }, select: ["d"], filters: [{ column: "d", operator: "equals", bind: "P20_DEPARTMENT" }] },
+        },
+      },
+    ],
+    validations: [{ id: "dept_required", type: "required", item: "department" }],
+    actions: [
+      { id: "on_dept", event: "change", target: "department", execute: [{ type: "set_value", target: "department", value: "IT" }, { type: "refresh", target: "list" }] },
+      { id: "apply", event: "click", target: "list", execute: [{ type: "submit", value: "APPLY" }, { type: "navigate", target: "department" }] },
+      {
+        id: "notify",
+        event: "submit",
+        execute: [{ type: "plugin", plugin: "example.notify", action: "send_whatsapp", inputs: { to: { bind: "P20_DEPARTMENT" }, text: { value: "x" } } }],
+      },
+    ],
+  });
+
+  it("renames an item and every reference on the page follows", () => {
+    const d = app([report()]);
+    expect(renameInPlace(d, d.pages[0], ref("item", "department"), "division")).toBeUndefined();
+    const p = d.pages[0];
+    const filtersRegion = p.regions![0];
+    expect(filtersRegion.items![0].name).toBe("division");
+    expect(filtersRegion.items![1].lov).toMatchObject({ parents: [{ item: "division", column: "department" }] });
+    expect(filtersRegion.items![2].lov).toMatchObject({ query: { statement: "select name, code from owners where dept = :P20_DIVISION" } });
+    const list = p.regions![1].source as { query: { statement: string } };
+    // A longer bind that starts the same way is another item.
+    expect(list.query.statement).toBe("select * from t where (:P20_DIVISION is null or d = :P20_DIVISION) and x = :P20_DEPARTMENT_CODE");
+    expect(p.regions![2].source).toMatchObject({ query: { filters: [{ bind: "P20_DIVISION" }] } });
+    expect(p.validations![0].item).toBe("division");
+    expect(p.actions![0]).toMatchObject({ target: "division", execute: [{ target: "division" }, { target: "list" }] });
+    // `navigate` names a page, not the item.
+    expect(p.actions![1].execute[1].target).toBe("department");
+    expect(p.actions![2].execute[0].inputs!.to.bind).toBe("P20_DIVISION");
+  });
+
+  it("renames buttons and regions with their references", () => {
+    const d = app([report()]);
+    expect(renameInPlace(d, d.pages[0], ref("button", "APPLY"), "SEARCH")).toBeUndefined();
+    expect(d.pages[0].actions![1].execute[0].value).toBe("SEARCH");
+    expect(renameInPlace(d, d.pages[0], ref("region", "list"), "requests")).toBeUndefined();
+    expect(d.pages[0].regions![1].id).toBe("requests");
+    expect(d.pages[0].actions![0].execute[1].target).toBe("requests");
+    expect(d.pages[0].actions![1].target).toBe("requests");
+  });
+
+  it("refuses a name already used, saying which", () => {
+    const d = app([report(), page()]);
+    expect(renameInPlace(d, d.pages[0], ref("item", "department"), "section")).toBe("An item named section is already on this page.");
+    expect(renameInPlace(d, d.pages[0], ref("button", "APPLY"), "APPLY")).toBeUndefined();
+    // Region ids are unique in the whole application.
+    expect(renameInPlace(d, d.pages[0], ref("region", "list"), "header")).toBe("A region with id header already exists in this application.");
+    expect(renameInPlace(d, d.pages[0], ref("validation", "dept_required"), "x")).toBe("Only regions, items and buttons can be renamed.");
+    expect(d.pages[0].regions![1].id).toBe("list");
+  });
+});
+
 describe("duplicateComponent (E08-011)", () => {
   it("puts a copy of an item with a free name right after it and selects the copy", () => {
     const edit = ok(duplicateComponent(app(), "request_form", ref("item", "description")));
@@ -383,7 +571,7 @@ describe("duplicateComponent (E08-011)", () => {
 });
 
 describe("dropZones (E08-008)", () => {
-  it("lets items into form regions only, and regions into containers and the page", () => {
+  it("lets items into form and static regions only, and regions into containers and the page", () => {
     const zones = dropZones(app(), page());
     const header = zones.frames["region:header"];
     expect(header.list).toBe("regions@page");
@@ -392,7 +580,9 @@ describe("dropZones (E08-008)", () => {
     expect(header.accepts.some((e) => e.startsWith("region:"))).toBe(false);
     expect(zones.frames["region:side"].accepts).toContain("region:region");
     expect(zones.frames["region:side"].accepts.some((e) => e.startsWith("item:"))).toBe(false);
-    expect(zones.frames["region:note"]).toEqual({ accepts: ["button:save", "button:submit", "button:delete", "button:cancel", "button:navigate"], list: "regions@side" });
+    expect(zones.frames["region:note"].list).toBe("regions@side");
+    expect(zones.frames["region:note"].accepts).toContain("item:text");
+    expect(zones.frames["region:note"].accepts).toContain("button:navigate");
     expect(zones.frames["region:trail"].accepts).toEqual([]);
     expect(zones.frames["item:amount"]).toMatchObject({ list: "items@header" });
     expect(zones.frames["item:amount"].accepts).toContain("validation:required");

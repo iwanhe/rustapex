@@ -6,6 +6,7 @@ use rustapex_auth::{
 use rustapex_db_postgres::PostgresAdapter;
 use rustapex_jobs::JobQueue;
 use rustapex_outbound::{OutboundClient, OutboundPolicy};
+use rustapex_plugins::PluginStore;
 use rustapex_webhooks::WebhookStore;
 use rustapex_workflow::WorkflowEngine;
 use sqlx::PgPool;
@@ -39,6 +40,8 @@ struct Inner {
     jobs: JobQueue,
     webhooks: WebhookStore,
     outbound: OutboundClient,
+    plugins: PluginStore,
+    plugin_client: OutboundClient,
     environment: EnvironmentConfig,
     metrics: crate::telemetry::metrics::Metrics,
     files: crate::files::FileStore,
@@ -116,6 +119,15 @@ impl AppStateBuilder {
                 db: PostgresAdapter::new(self.pool.clone()),
                 jobs: JobQueue::new(self.pool.clone()),
                 webhooks: WebhookStore::new(self.pool.clone(), self.outbound.clone()),
+                plugins: PluginStore::new(
+                    self.pool.clone(),
+                    self.outbound.clone(),
+                    server_version(),
+                ),
+                plugin_client: OutboundClient::new(
+                    self.outbound.clone(),
+                    concat!("RustAPEX-Plugins/", env!("CARGO_PKG_VERSION")),
+                ),
                 outbound: OutboundClient::new(
                     self.outbound,
                     concat!("RustAPEX-Webhooks/", env!("CARGO_PKG_VERSION")),
@@ -142,6 +154,13 @@ impl AppStateBuilder {
             }),
         }
     }
+}
+
+/// This server's version, which plugin manifests are checked against (E12-001).
+#[must_use]
+pub fn server_version() -> semver::Version {
+    semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .unwrap_or_else(|_| semver::Version::new(0, 0, 0))
 }
 
 impl AppState {
@@ -216,6 +235,18 @@ impl AppState {
     #[must_use]
     pub fn outbound(&self) -> &OutboundClient {
         &self.inner.outbound
+    }
+
+    /// Installed action plugins and their invocations (E12-001).
+    #[must_use]
+    pub fn plugins(&self) -> &PluginStore {
+        &self.inner.plugins
+    }
+
+    /// The guarded client that calls plugin endpoints (E12-001), with its own user agent.
+    #[must_use]
+    pub fn plugin_client(&self) -> &OutboundClient {
+        &self.inner.plugin_client
     }
 
     /// Request and pool metrics of this server (E02-007).

@@ -939,7 +939,12 @@ async fn attachments_are_checked_stored_by_reference_and_downloaded_safely(pool:
     // A changed link is refused: another expiry, another signature, another file.
     let tampered = [
         url.replace("expires=", "expires=9"),
-        format!("{}0", &url[..url.len() - 1]),
+        // Another last digit: the signature's own last digit may be 0.
+        format!(
+            "{}{}",
+            &url[..url.len() - 1],
+            if url.ends_with('0') { '1' } else { '0' }
+        ),
         url.replace(&file, &uuid::Uuid::new_v4().to_string()),
         url.split('?').next().unwrap().to_owned(),
     ];

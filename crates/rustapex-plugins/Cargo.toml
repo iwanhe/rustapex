@@ -1,0 +1,33 @@
+[package]
+name = "rustapex-plugins"
+description = "RustAPEX action plugins over HTTP: manifests, permissions, signed invocations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+rustapex-auth.workspace = true
+rustapex-core.workspace = true
+rustapex-jobs.workspace = true
+rustapex-metadata.workspace = true
+rustapex-outbound.workspace = true
+rustapex-webhooks.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+rustapex-db-postgres.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
