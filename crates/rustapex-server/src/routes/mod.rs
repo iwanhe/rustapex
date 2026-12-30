@@ -10,6 +10,7 @@ pub mod health;
 pub mod jobs;
 mod lov;
 pub mod plugins;
+mod preview;
 mod report_settings;
 pub mod rest;
 pub mod roles;

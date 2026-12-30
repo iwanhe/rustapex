@@ -1062,6 +1062,267 @@
         ]
       }
     },
+    "/api/v1/applications/{slug}/preview/pages/{page}/state": {
+      "get": {
+        "description": "Needs `apps:read`. Answers like the runtime's page state, read with the caller's own application roles and row policies, and keeps nothing.",
+        "operationId": "applications_preview_page_state",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Application slug",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page id",
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Primary key of the record",
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Page state"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Item values of a draft page (and the record for a key), for the Builder's preview",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{slug}/preview/pages/{page}/submit": {
+      "post": {
+        "description": "The preview never writes: every call answers `403 preview_read_only` and is audited as `access_denied`. Publish the draft and use the runtime to save data.",
+        "operationId": "applications_preview_submit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Application slug",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page id",
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "The preview is read only"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write"
+            ]
+          },
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Refuses a submit from the Builder's preview",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
+    "/api/v1/applications/{slug}/preview/regions/{region}/rows": {
+      "get": {
+        "description": "Needs `apps:read`. Reads the version the Builder edits with the caller's own application roles and row policies; the query is the runtime's (`page`, `page_size`, `sort`, `filter`, `q`, `columns`, `total`).",
+        "operationId": "applications_preview_rows",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Application slug",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Region id",
+            "in": "path",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rows"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rows of a report-like region of the draft, for the Builder's preview",
+        "tags": [
+          "applications"
+        ]
+      }
+    },
     "/api/v1/applications/{slug}/publish": {
       "post": {
         "description": "Needs `apps:write` (personal API token scopes, or the signed-in user’s platform roles).",

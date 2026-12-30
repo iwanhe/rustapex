@@ -76,6 +76,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(super::roles::router())
         .merge(super::attributes::router())
         .merge(super::webhooks::router())
+        .merge(super::preview::router())
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
@@ -219,6 +220,10 @@ struct GenerateRequest {
     /// Declares `datasource` with this secret when the application has none of that name.
     #[serde(default)]
     connection_secret: Option<String>,
+    /// A table (in `schema`) whose foreign key points to `table`'s key: the form page lists the
+    /// open record's rows of it (master-detail, #134).
+    #[serde(default)]
+    detail: Option<String>,
 }
 
 fn shape(meta: &rustapex_db::TableMetadata) -> rustapex_metadata::generate::TableShape {
@@ -246,7 +251,8 @@ fn shape(meta: &rustapex_db::TableMetadata) -> rustapex_metadata::generate::Tabl
 }
 
 /// Creates a report page and a form page for a table (E08-012): reads the table and the
-/// tables its foreign keys point to from the datasource, adds the pages and a menu entry to
+/// tables its foreign keys point to from the datasource (and a detail table, whose rows the
+/// form page lists for the open record, #134), adds the pages and a menu entry to
 /// the editable version, validates the result and saves it as the draft. `If-Match` guards
 /// the save like a draft save; without it the version read here is the precondition.
 #[utoipa::path(
@@ -345,8 +351,19 @@ async fn generate(
             meta
         }
     };
+    if let Some(detail) = &body.detail
+        && !identifier(detail)
+    {
+        return Err(ApiError::BadRequest(
+            "detail must be a table name of lowercase letters, digits and underscores".to_owned(),
+        ));
+    }
     let meta = describe(body.schema.clone(), body.table.clone()).await?;
     let table = shape(&meta);
+    let detail = match &body.detail {
+        Some(name) => Some(shape(&*describe(body.schema.clone(), name.clone()).await?)),
+        None => None,
+    };
     let mut lookups = Vec::new();
     for (schema, name, _) in table.columns.iter().filter_map(|c| c.references.as_ref()) {
         if lookups
@@ -372,6 +389,7 @@ async fn generate(
             connection_secret: body.connection_secret.as_deref(),
             table: &table,
             lookups: &lookups,
+            detail: detail.as_ref(),
         },
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
@@ -392,6 +410,7 @@ async fn generate(
             "version": version,
             "report_page": generated.report_page,
             "form_page": generated.form_page,
+            "detail_region": generated.detail_region,
             "skipped": generated.skipped,
         })),
     ))

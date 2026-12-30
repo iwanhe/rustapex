@@ -32,6 +32,9 @@ pub enum ApiError {
     /// Signed in, but not allowed (403).
     #[error("{0}")]
     Forbidden(String),
+    /// A write sent from the Builder's draft preview, which never writes (403, #132).
+    #[error("{0}")]
+    PreviewReadOnly(String),
     /// Missing or wrong CSRF token, or a cross-origin state-changing request (403).
     #[error("{0}")]
     CsrfFailed(String),
@@ -91,6 +94,7 @@ impl ApiError {
             }
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Self::CsrfFailed(_) => (StatusCode::FORBIDDEN, "csrf_failed"),
+            Self::PreviewReadOnly(_) => (StatusCode::FORBIDDEN, "preview_read_only"),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             Self::TooManyRequests { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
             Self::ValidationFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed"),

@@ -86,35 +86,60 @@ async fn page_state(
     headers: HeaderMap,
 ) -> ApiResult<Body<Json>> {
     let (record, viewer) = load(&state, &slug, &headers).await?;
+    let page = open_page(&record.definition, q.path.as_deref(), &viewer)?;
+    state_of(
+        &state,
+        &slug,
+        &record,
+        &viewer,
+        page,
+        q.key.as_deref(),
+        true,
+    )
+    .await
+    .map(Body)
+}
+
+/// The page state answer for `page` of `record` (published, or the draft in the Builder's
+/// preview, #132). With `keep`, the values and record key are kept for the session (the
+/// runtime); the preview keeps nothing.
+pub(super) async fn state_of(
+    state: &AppState,
+    slug: &str,
+    record: &PublishedApp,
+    viewer: &Viewer,
+    page: &Page,
+    key: Option<&str>,
+    keep: bool,
+) -> ApiResult<Json> {
     let def = &record.definition;
-    let page = open_page(def, q.path.as_deref(), &viewer)?;
     let locale = locale(def);
     let form = form_region(page);
-    let items = page_items(page, &viewer);
+    let items = page_items(page, viewer);
     // A page without a form keeps what was entered (e.g. report filters, #123); a form starts
     // from its defaults (a new record) or from the record.
     let mut values = if form.is_none() {
-        page_values(&state, &viewer, &record, page).await?
+        page_values(state, viewer, record, page).await?
     } else {
         defaults(page)
     };
     let mut record_key = None;
 
-    if let Some(key) = q.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+    if let Some(key) = key.map(str::trim).filter(|k| !k.is_empty()) {
         let region = form.ok_or_else(|| {
             ApiError::BadRequest("this page has no form to load a record into".to_owned())
         })?;
-        if !region_visible(page, &region.id, &viewer) {
+        if !region_visible(page, &region.id, viewer) {
             return Err(viewer.denied("region"));
         }
-        let (access, db) = form_access(&state, def, region, &viewer).await?;
+        let (access, db) = form_access(state, def, region, viewer).await?;
         let pk = access.primary_key(key)?;
         let row = access.fetch(db.as_ref(), &pk).await?;
         merge_record(&mut values, &row);
         record_key = access.key_text(&row);
     }
 
-    if let Some(id) = &viewer.identity {
+    if keep && let Some(id) = &viewer.identity {
         let saved = PageState {
             revision: record.info.revision,
             record_key: record_key.clone(),
@@ -125,7 +150,7 @@ async fn page_state(
     let rules = RuleSet::for_page(page, |i| items.visible(&i.name)).client_rules(page, locale);
     // First entries of every table and query list on the page (E06-012, #124), for the
     // current values of the items each list depends on (#122).
-    let mut lovs = Lovs::new(&state, def, page, values.clone(), &viewer);
+    let mut lovs = Lovs::new(state, def, page, values.clone(), viewer);
     let mut lov_options = Map::new();
     // Parents the viewer can change: the browser reloads the list when one of them changes,
     // passing its value (`GET …/page/lov?P10_PARENT=…`); other parents keep the server's value.
@@ -155,15 +180,15 @@ async fn page_state(
         }
     }
     let files = super::files::links(
-        &state,
-        &slug,
+        state,
+        slug,
         record.application_id,
         page,
         |i| items.visible(&i.name),
         &values,
     )
     .await?;
-    Ok(Body(json!({
+    Ok(json!({
         "key": record_key,
         "items": display(page, &items, &values, locale),
         "files": files,
@@ -171,7 +196,7 @@ async fn page_state(
         "lovs": lov_options,
         "lov_parents": lov_parents,
         "revision": record.info.revision,
-    })))
+    }))
 }
 
 #[derive(Debug, Deserialize)]
