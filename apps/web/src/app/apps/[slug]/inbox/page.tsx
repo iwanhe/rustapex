@@ -170,7 +170,7 @@ function TaskCard({ slug, task, when }: { slug: string; task: InboxTask; when: (
             type="submit"
             name="decision"
             value="reject"
-            className="rounded-md bg-rose-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-800"
+            className="rounded-md bg-danger px-3 py-1.5 text-sm font-medium text-on-primary hover:opacity-90"
           >
             Reject
           </button>
@@ -261,7 +261,7 @@ function Delegations({
           />
         </label>
         <div className="sm:col-span-2">
-          <button type="submit" className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
+          <button type="submit" className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-on-primary hover:opacity-90">
             Delegate my tasks
           </button>
         </div>

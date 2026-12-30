@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/*
+ * Theme tokens (schema 1.6, E12-002, ADR-0038). The runtime sets `--app-*` from the chosen
+ * theme on its outermost element (`themeStyle`); without a theme these fall back to the
+ * built-in look. `inline` keeps the `var()` in each utility, so the value resolves per element.
+ */
+@theme inline {
+  --color-primary: var(--app-primary, var(--color-slate-900));
+  --color-on-primary: var(--app-on-primary, #ffffff);
+  --color-danger: var(--app-danger, var(--color-rose-600));
+}
+
 :root {
   color-scheme: light;
 }

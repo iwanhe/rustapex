@@ -176,6 +176,13 @@ export type OrderBy = {
   direction?: "asc" | "desc";
 }[];
 /**
+ * A colour as `#rrggbb`.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "color".
+ */
+export type Color = string;
+/**
  * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -184,13 +191,13 @@ export type OrderBy = {
 export type BindName = string;
 
 /**
- * Metadata schema v1.5 (1.0 to 1.4 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
+ * Metadata schema v1.6 (1.0 to 1.5 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -211,6 +218,10 @@ export interface RustAPEXApplicationDefinition {
    */
   row_policies?: RowPolicy[];
   rest_api?: RestApi;
+  /**
+   * Themes (schema 1.6, E12-002), at most 20: colour, typography and radius tokens, chosen with `application.settings.theme`. Tokens only: no CSS is accepted. Colour pairs must pass WCAG AA contrast (checked on validation).
+   */
+  themes?: Theme[];
 }
 /**
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -227,7 +238,10 @@ export interface Application {
    */
   home_page?: string;
   settings?: {
-    theme?: Identifier;
+    /**
+     * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+     */
+    theme?: string;
     timezone?: string;
     locale?: string;
   };
@@ -504,7 +518,12 @@ export interface Region {
     | "breadcrumb"
     | "alert"
     | "workflow_history"
-    | "editable_grid";
+    | "editable_grid"
+    | "chart"
+    | "kpi"
+    | "cards"
+    | "tabs"
+    | "modal";
   title?: Label;
   text?: PlainText;
   variant?: "info" | "success" | "warning" | "danger";
@@ -549,6 +568,55 @@ export interface Region {
      * Most rows the grid shows and saves at once (default 100).
      */
     max_rows?: number;
+  };
+  /**
+   * Chart regions only (schema 1.6, E06-011): how the rows are drawn. The first rows of the source, in its order, are the points.
+   */
+  chart?: {
+    type: "bar" | "line" | "pie";
+    label_column: ColumnName;
+    /**
+     * One series per column, at most 5 (a pie chart takes one).
+     *
+     * @minItems 1
+     */
+    value_columns: [ColumnName, ...ColumnName[]];
+    /**
+     * Most points drawn (default 50).
+     */
+    max_points?: number;
+  };
+  /**
+   * KPI regions only (schema 1.6, E06-011): one figure from the first row of the source.
+   */
+  kpi?: {
+    value_column: ColumnName;
+    /**
+     * Database column or table name (unquoted identifier).
+     */
+    caption_column?: string;
+    /**
+     * Number format mask of the figure.
+     */
+    format_mask?: string;
+  };
+  /**
+   * Cards regions only (schema 1.6, E06-014): each row of the source as a card.
+   */
+  cards?: {
+    title_column: ColumnName;
+    body_column?: ColumnName;
+    badge_column?: ColumnName;
+    /**
+     * At most 4 further columns, shown small.
+     */
+    meta_columns?: ColumnName[];
+  };
+  /**
+   * Modal regions only (schema 1.6, E06-014): the button that opens the dialog with the child regions.
+   */
+  modal?: {
+    open_label?: Label;
   };
   items?: Item[];
   buttons?: Button[];
@@ -1206,6 +1274,46 @@ export interface Authorization3 {
   roles: [RoleName, ...RoleName[]];
 }
 /**
+ * A theme (schema 1.6, E12-002): tokens only, no CSS.
+ *
+ * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
+ * via the `definition` "theme".
+ */
+export interface Theme {
+  id: Identifier;
+  name: Label;
+  colors: {
+    primary: Color;
+    /**
+     * A colour as `#rrggbb`.
+     */
+    on_primary: string;
+    background: Color;
+    /**
+     * A colour as `#rrggbb`.
+     */
+    surface: string;
+    text: Color;
+    /**
+     * A colour as `#rrggbb`.
+     */
+    muted: string;
+    border: Color;
+    /**
+     * A colour as `#rrggbb`.
+     */
+    danger: string;
+  };
+  /**
+   * Font family (default: system).
+   */
+  font?: "system" | "serif" | "monospace";
+  /**
+   * Corner radius (default: medium).
+   */
+  radius?: "none" | "small" | "medium" | "large";
+}
+/**
  * Declarative table source.
  *
  * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
@@ -1244,13 +1352,28 @@ export interface QueryBuilder {
     table: ColumnName;
   };
   /**
-   * @minItems 1
+   * Columns read. With `aggregates` or `group_by` (schema 1.6), every selected column must be grouped; it may be empty when only aggregates are read.
    */
-  select: [ColumnName, ...ColumnName[]];
+  select: ColumnName[];
   /**
    * Conditions combined with AND.
    */
   filters?: QueryFilter[];
+  /**
+   * Columns the rows are grouped by (schema 1.6).
+   */
+  group_by?: ColumnName[];
+  /**
+   * Aggregated output columns (schema 1.6), after the selected ones; at most 10.
+   */
+  aggregates?: {
+    function: "count" | "sum" | "avg" | "min" | "max";
+    /**
+     * Database column or table name (unquoted identifier).
+     */
+    column?: string;
+    as: ColumnName;
+  }[];
 }
 /**
  * `column operator operand`. The operand is a page item (`bind`) or a constant (`value`); both are always bound, never written into the SQL text. `is_null` and `is_not_null` take no operand.

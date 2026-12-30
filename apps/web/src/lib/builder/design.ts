@@ -298,7 +298,10 @@ export interface PaletteEntry {
  * Region types the server requires a source for (`RegionType::requires_source`). They go
  * under Data; every other region type, including one new to the schema, goes under Layout.
  */
-const SOURCED_REGION_TYPES = new Set(["form", "report", "interactive_report", "editable_grid"]);
+const SOURCED_REGION_TYPES = new Set(["form", "report", "interactive_report", "editable_grid", "chart", "kpi", "cards"]);
+
+/** Regions that hold other regions; new components can be added into them. */
+const PARENT_REGION_TYPES = new Set(["container", "tabs", "modal"]);
 
 /**
  * Every component type of the active schema, by category: region types under Layout or
@@ -510,8 +513,19 @@ export function addComponent(definition: Definition, pageId: string, input: AddI
           };
         }
         added.source = { datasource, table };
+        // Dashboards (schema 1.6) start from the table's key column; the YAML sets the rest.
+        if (type === "chart") added.chart = { type: "bar", label_column: "id", value_columns: ["id"] };
+        if (type === "kpi") added.kpi = { value_column: "id" };
+        if (type === "cards") added.cards = { title_column: "id" };
       }
-      const parent = region?.type === "container" && input.selection?.kind === "region" ? region : undefined;
+      if (type === "tabs" || type === "modal") {
+        // Tabs and modals hold at least one region: a first, titled one to fill in.
+        added.title = type === "tabs" ? "Tabs" : "Dialog";
+        const child: Region = { id: uniqueIdentifier(`${id}_content`, new Set([...regionIds(next), id]), "region"), type: "region", text: "Content." };
+        if (type === "tabs") child.title = "First tab";
+        added.regions = [child];
+      }
+      const parent = region && PARENT_REGION_TYPES.has(region.type) && input.selection?.kind === "region" ? region : undefined;
       if (parent) parent.regions = [...(parent.regions ?? []), added];
       else page.regions = [...(page.regions ?? []), added];
       return {

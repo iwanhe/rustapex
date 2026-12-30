@@ -235,7 +235,7 @@ export function EditableGrid({
             type="button"
             onClick={onSave}
             disabled={pending || !dirty}
-            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
           >
             {pending ? "Saving…" : "Save rows"}
           </button>

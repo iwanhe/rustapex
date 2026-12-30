@@ -1,0 +1,6 @@
+{ "page": { "id": "dashboard", "page_number": 30, "name": "Dashboard", "path": "/dashboard" },
+  "query": { "type": "query_builder", "source": { "table": "purchase_requests" },
+             "select": [],
+             "aggregates": [ { "function": "avg", "column": "amount", "as": "average" },
+                             { "function": "max", "column": "amount", "as": "largest" },
+                             { "function": "min", "column": "amount", "as": "smallest" } ] } }

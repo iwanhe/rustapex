@@ -140,6 +140,11 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_lines]/source/table",
             "/pages/2/regions[department_requests]/source/query",
             "/pages/2/regions[filters]/items[department]/lov/query",
+            "/pages/3/regions[amount_by_department]/source/query",
+            "/pages/3/regions[approved_amount]/source/query",
+            "/pages/3/regions[recent_requests]/source/table",
+            "/pages/3/regions[requests_by_status]/source/query",
+            "/pages/3/regions[submitted_count]/source/query",
             "/rest_api/endpoints[request_totals/v1]/source/query",
             "/rest_api/resources[departments]/source/table",
             "/rest_api/resources[purchase_requests]/source/table",
@@ -172,6 +177,12 @@ async fn publish_is_refused_until_the_tables_exist(pool: PgPool) {
             "/pages/1/regions[request_header]/items[description]/source",
             "/pages/1/regions[request_header]/items[status]/source",
             "/pages/2/regions[department_requests]/source/query",
+            // The dashboard's queries and cards (schema 1.6) are checked the same way.
+            "/pages/3/regions[approved_amount]/source/query",
+            "/pages/3/regions[recent_requests]/source/columns/1",
+            "/pages/3/regions[recent_requests]/source/columns/2",
+            "/pages/3/regions[requests_by_status]/source/query",
+            "/pages/3/regions[submitted_count]/source/query",
             "/rest_api/endpoints[request_totals/v1]/source/query",
             "/rest_api/resources[purchase_requests]/source/columns/4",
             "/rest_api/resources[purchase_requests]/source/columns/6",
@@ -204,7 +215,7 @@ async fn rollback_is_verified_against_the_current_database(pool: PgPool) {
     .await;
     assert_eq!(publish(&app, "purchase-request").await.0, StatusCode::OK);
 
-    let v2 = PURCHASE_REQUEST.replace("version: 1.10.0", "version: 1.10.1");
+    let v2 = PURCHASE_REQUEST.replace("version: 1.11.0", "version: 1.11.1");
     assert_ne!(
         v2, PURCHASE_REQUEST,
         "the example version changed; update this test"

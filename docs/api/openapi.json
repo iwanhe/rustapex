@@ -4994,7 +4994,7 @@
             "session": []
           }
         ],
-        "summary": "Rows of a report region (paged, sorted, filtered)",
+        "summary": "Rows of a report, chart, KPI or cards region (paged, sorted, filtered)",
         "tags": [
           "runtime"
         ]

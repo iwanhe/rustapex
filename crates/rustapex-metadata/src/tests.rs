@@ -605,7 +605,7 @@ fn query_sources_need_schema_1_1_a_report_and_a_matching_datasource() {
     assert!(has_issue(
         &issues(&doc),
         IssueKind::Semantic,
-        "only report regions"
+        "only report, chart, KPI and cards regions"
     ));
 
     let mut doc = with_query_source(sql_source("select 1 as id"));

@@ -15,15 +15,16 @@
 # grid saved in one transaction (E06-010) and an attachment checked by content and served as a
 # download (E06-015, ADR-0037).
 # Data model: schema.sql. Walkthrough: README.md.
-schema_version: "1.5"
+schema_version: "1.6"
 application:
   id: app_purchase_request
   name: Purchase Request
   slug: purchase-request
-  version: 1.10.0
+  version: 1.11.0
   home_page: request_list
   settings:
-    theme: default
+    # One of `themes` below (schema 1.6); `default` is the built-in look.
+    theme: harbor
     timezone: Asia/Jakarta
     locale: id-ID
   security:
@@ -40,6 +41,8 @@ application:
       # Shown only to roles that may open the form page.
       - label: New Request
         page: request_form
+      - label: Dashboard
+        page: dashboard
 datasources:
   primary:
     type: postgres
@@ -303,6 +306,142 @@ pages:
             - column: request_number
               direction: desc
           page_size: 10
+
+  # A dashboard (schema 1.6, E06-011/E06-014, ADR-0038): KPIs and charts from aggregate queries,
+  # cards in tabs and a dialog. Each region reads only the rows the viewer's row policies allow.
+  - id: dashboard
+    page_number: 30
+    name: Dashboard
+    path: /dashboard
+    layout:
+      type: two_column
+    authorization:
+      roles: [APP_USER, APPROVER, FINANCE]
+    regions:
+      - id: submitted_count
+        type: kpi
+        title: Waiting for approval
+        column: 1
+        source:
+          datasource: primary
+          query:
+            type: query_builder
+            source: { table: purchase_requests }
+            select: []
+            filters:
+              - { column: status, operator: equals, value: SUBMITTED }
+            aggregates:
+              - { function: count, as: requests }
+        kpi:
+          value_column: requests
+      - id: approved_amount
+        type: kpi
+        title: Approved amount (IDR)
+        column: 2
+        source:
+          datasource: primary
+          query:
+            type: query_builder
+            source: { table: purchase_requests }
+            select: []
+            filters:
+              - { column: status, operator: equals, value: APPROVED }
+            aggregates:
+              - { function: sum, column: amount, as: total }
+        kpi:
+          value_column: total
+          format_mask: 999G999G999G990
+      - id: requests_by_status
+        type: chart
+        title: Requests by status
+        column: 1
+        source:
+          datasource: primary
+          query:
+            type: query_builder
+            source: { table: purchase_requests }
+            select: [status]
+            group_by: [status]
+            aggregates:
+              - { function: count, as: requests }
+          order_by:
+            - column: status
+        chart:
+          type: bar
+          label_column: status
+          value_columns: [requests]
+      - id: amount_by_department
+        type: chart
+        title: Amount by department
+        column: 2
+        source:
+          datasource: primary
+          query:
+            type: query_builder
+            source: { table: purchase_requests }
+            select: [department]
+            group_by: [department]
+            aggregates:
+              - { function: sum, column: amount, as: total }
+          order_by:
+            - column: total
+              direction: desc
+        chart:
+          type: pie
+          label_column: department
+          value_columns: [total]
+          max_points: 8
+      - id: dashboard_tabs
+        type: tabs
+        title: Requests
+        regions:
+          - id: recent_requests
+            type: cards
+            title: Recent
+            source:
+              datasource: primary
+              table: purchase_requests
+              columns: [request_number, description, status, department, amount]
+              order_by:
+                - column: request_number
+                  direction: desc
+              page_size: 6
+            cards:
+              title_column: request_number
+              body_column: description
+              badge_column: status
+              meta_columns: [department, amount]
+          - id: dashboard_notes
+            type: region
+            title: Notes
+            text: Figures follow your row policies, so each department sees its own requests.
+      - id: dashboard_help
+        type: modal
+        title: About these figures
+        modal:
+          open_label: About these figures
+        regions:
+          - id: dashboard_help_text
+            type: region
+            text: |-
+              Waiting for approval counts submitted requests. Approved amount adds up approved requests.
+              The charts group every request you may read by status and by department.
+
+# Themes (schema 1.6, E12-002): tokens only, no CSS. Every text colour meets WCAG AA contrast.
+themes:
+  - id: harbor
+    name: Harbor
+    colors:
+      primary: "#0b5394"
+      on_primary: "#ffffff"
+      background: "#f4f7fa"
+      surface: "#ffffff"
+      text: "#13212e"
+      muted: "#4a5867"
+      border: "#cbd5df"
+      danger: "#b3261e"
+    font: system
+    radius: medium
 
 # Which rows a viewer may read and write, everywhere in the application: reports, forms, lists of
 # values, SQL queries and workflow actions (E07-012, ADR-0029).

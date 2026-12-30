@@ -14,6 +14,7 @@ use rustapex_data::{DataError, ParamSource, RenderedQuery, render_query};
 use rustapex_db::{Dialect, Value};
 use rustapex_metadata::model::{Page, Query};
 use serde::Deserialize;
+use serde_json::json;
 
 #[derive(Deserialize)]
 struct Case {
@@ -222,4 +223,68 @@ async fn rendered_queries_run_on_postgres(pool: sqlx::PgPool) {
     // bind_filters: IT and ≥ 100 → 1; sql_binds: IT and ≥ 100 or IT → 2;
     // literals: OPEN and title contains LAPTOP (case-insensitive) → 2.
     assert_eq!(ids, [0, 1, 2, 2]);
+}
+
+/// Aggregate queries (schema 1.6, E06-011) group and aggregate on a real PostgreSQL.
+#[sqlx::test]
+async fn aggregate_queries_run_on_postgres(pool: sqlx::PgPool) {
+    use rustapex_db::{DatabaseAdapter, QueryRequest};
+    sqlx::raw_sql(
+        "create table purchase_requests (
+            id bigint primary key, department text not null,
+            amount numeric(18,2) not null, status text not null);
+         insert into purchase_requests values
+            (1, 'IT', 150.00, 'OPEN'), (2, 'IT', 50.00, 'OPEN'),
+            (3, 'IT', 500.00, 'APPROVED'), (4, 'FIN', 900.00, 'OPEN');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let db = rustapex_db_postgres::PostgresAdapter::new(pool);
+    let case = load(&golden_dir().join("builder_aggregate.json"));
+    let rendered = render_query(Dialect::Postgres, &case.page, &case.query, &[]).unwrap();
+    assert_eq!(rendered.params, [ParamSource::Item("department".into())]);
+    let sql = format!("{} order by 1", rendered.sql);
+    let result = db
+        .query(QueryRequest::new(sql, vec![Value::Text("IT".into())]))
+        .await
+        .unwrap();
+    let rows: Vec<String> = result
+        .rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|v| v.to_json().to_string())
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .collect();
+    assert_eq!(rows, [r#""APPROVED"|1|"500.00""#, r#""OPEN"|2|"200.00""#]);
+}
+
+#[test]
+fn aggregate_queries_refuse_ungrouped_columns_and_missing_arguments() {
+    let refused = |query: serde_json::Value| {
+        let query: Query = serde_json::from_value(query).unwrap();
+        render_query(Dialect::Postgres, &page(), &query, &[]).unwrap_err()
+    };
+    let e = refused(json!({ "type": "query_builder", "source": { "table": "t" },
+        "select": ["status", "department"], "group_by": ["status"],
+        "aggregates": [ { "function": "count", "as": "n" } ] }));
+    assert!(e.to_string().contains("not grouped"), "{e}");
+    let e = refused(json!({ "type": "query_builder", "source": { "table": "t" },
+        "select": [], "aggregates": [ { "function": "sum", "as": "total" } ] }));
+    assert!(e.to_string().contains("needs a column"), "{e}");
+    let e = refused(json!({ "type": "query_builder", "source": { "table": "t" }, "select": [] }));
+    assert!(e.to_string().contains("at least one"), "{e}");
+    // Aliases are identifiers: quoted (embedded quotes doubled), never written raw.
+    let query: Query = serde_json::from_value(json!({ "type": "query_builder",
+        "source": { "table": "t" }, "select": [],
+        "aggregates": [ { "function": "count", "as": "n\" from x; --" } ] }))
+    .unwrap();
+    let rendered = render_query(Dialect::Postgres, &page(), &query, &[]).unwrap();
+    assert_eq!(
+        rendered.sql,
+        r#"select count(*) as "n"" from x; --" from "t""#
+    );
 }

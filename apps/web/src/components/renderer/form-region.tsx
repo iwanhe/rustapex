@@ -580,9 +580,9 @@ function ListControl({
 }
 
 const buttonStyles: Record<NonNullable<Button["style"]>, string> = {
-  primary: "bg-slate-900 text-white hover:bg-slate-700",
+  primary: "bg-primary text-on-primary hover:opacity-90",
   secondary: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50",
-  danger: "bg-rose-600 text-white hover:bg-rose-500",
+  danger: "bg-danger text-on-primary hover:opacity-90",
 };
 
 function FormButtons({

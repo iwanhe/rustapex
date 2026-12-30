@@ -12,6 +12,7 @@
 //! canonical JSON form and its SHA-256 checksum, which the platform stores per version.
 
 pub mod actions;
+pub mod color;
 pub mod generate;
 pub mod mask;
 pub mod migrate;
@@ -34,13 +35,13 @@ use sha2::{Digest, Sha256};
 pub use model::ApplicationDefinition;
 
 /// The latest metadata schema version; [`upgrade`] produces it.
-pub const SCHEMA_VERSION: &str = "1.5";
+pub const SCHEMA_VERSION: &str = "1.6";
 
 /// Every schema version this crate accepts, oldest first. [`migrate::STEPS`] has one step
 /// between each pair. 1.1 only adds query sources, 1.2 only adds workflows, 1.3 only adds row
 /// policies and user attributes and 1.4 only adds the REST API, so those steps change nothing
-/// but `schema_version`.
-pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"];
+/// but `schema_version`; 1.6 resets a `settings.theme` that named no theme.
+pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
@@ -226,6 +227,8 @@ fn canonicalize(definition: ApplicationDefinition) -> Result<ValidatedDefinition
     })
 }
 
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod grid_file_tests;
 #[cfg(test)]

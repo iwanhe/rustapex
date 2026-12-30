@@ -55,3 +55,21 @@ export function parseMaskedNumber(
   if (!/^\d+$/.test(integer) || !/^\d*$/.test(fraction)) return null;
   return fraction ? `${sign}${integer}.${fraction}` : `${sign}${integer}`;
 }
+
+/**
+ * Writes a number with a number mask (schema 1.6 KPI figures): as many decimals as the mask
+ * has after its decimal separator, digits grouped when it has a group separator, separators
+ * from the locale for `G`/`D`. Text that is not a number is returned unchanged.
+ */
+export function formatMaskedNumber(mask: string, value: string | number, locale: string | null | undefined): string {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!isNumberMask(mask) || !Number.isFinite(n)) return String(value);
+  const body = mask.replace(/^fm/i, "");
+  const { group, decimal } = maskSeparators(mask, locale);
+  const point = body.search(/[D.]/);
+  const decimals = point < 0 ? 0 : body.slice(point + 1).replace(/[^90]/g, "").length;
+  const grouped = /[G,]/.test(point < 0 ? body : body.slice(0, point));
+  const [integer, fraction] = Math.abs(n).toFixed(decimals).split(".");
+  const digits = grouped ? integer.replace(/\B(?=(\d{3})+(?!\d))/g, group) : integer;
+  return `${n < 0 ? "-" : ""}${digits}${fraction ? decimal + fraction : ""}`;
+}

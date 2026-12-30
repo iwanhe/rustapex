@@ -129,7 +129,8 @@ See [ADR-0011](adr/0011-sign-in-csrf-rate-limiting.md).
 | Request size limits | ✅ 2 MiB |
 | Password hashing, sessions, rotation | ✅ E07-002, E07-004 |
 | Brute-force protection, rate limiting, CSRF, sign-in | ✅ E07-003, E07-007, E07-008 (per-instance limits) |
-| SQL bind variables | ✅ (all platform SQL is static text with `$n` binds) |
+| SQL bind variables | ✅ (all platform SQL is static text with `$n` binds; query builder aggregates come from a closed list with quoted identifiers, ADR-0038) |
+| Metadata never becomes markup or CSS | ✅ components from an allowlist, text as text nodes (ADR-0005); charts are SVG from numbers; themes are `#rrggbb`, font and radius tokens, written only as known custom properties (ADR-0038) |
 | Authorization tests | ✅ role × object matrix, platform permission matrix, token scopes/expiry/revocation, next-request revocation |
 | Audit events | ✅ metadata create/update/publish/rollback/archive; security events (E07-011); role and token changes with `actor_id` |
 | Secrets management | ✅ env/secret references; ☐ encrypted secret store |

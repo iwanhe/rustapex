@@ -1,5 +1,7 @@
 /** Response shapes of the RustAPEX platform and runtime APIs. */
 
+import type { Theme } from "@/lib/metadata.generated";
+
 import type { ClientRule } from "./validation";
 
 export type ApplicationStatus = "draft" | "published" | "archived";
@@ -48,6 +50,8 @@ export interface AppShell {
   description: string | null;
   home_path: string | null;
   settings?: { theme?: string; timezone?: string; locale?: string } | null;
+  /** The chosen theme's tokens (schema 1.6, E12-002); null for the built-in look. */
+  theme?: Theme | null;
   navigation: { type: "side_menu" | "top_menu" | "none" | null; items: NavigationEntry[] } | null;
   /** Path of the workflow inbox (E09-003); set for signed-in viewers of apps with workflows. */
   inbox_path?: string | null;

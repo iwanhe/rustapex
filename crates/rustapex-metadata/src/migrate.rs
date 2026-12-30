@@ -81,7 +81,28 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: unchanged,
     },
+    Step {
+        from: "1.5",
+        to: "1.6",
+        summary: "adds chart, KPI, cards, tabs and modal regions, aggregate queries and themes; a `settings.theme` other than `default` named nothing and is reset to `default` (no change in looks)",
+        breaking: &[],
+        apply: v1_5_to_v1_6,
+    },
 ];
+
+/// 1.6 resolves `application.settings.theme` against `themes`; before 1.6 there were none, so
+/// any other value named nothing and the runtime used the default look.
+fn v1_5_to_v1_6(doc: &mut Value) -> Result<(), String> {
+    if let Some(theme) = doc
+        .get_mut("application")
+        .and_then(|a| a.get_mut("settings"))
+        .and_then(|s| s.get_mut("theme"))
+        && theme.as_str() != Some("default")
+    {
+        *theme = Value::String("default".to_owned());
+    }
+    Ok(())
+}
 
 /// One applied step, as reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
