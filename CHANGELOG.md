@@ -6,12 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-30 — Developer Ecosystem (Phase 4)
+
 ### Added
 
 - Metadata schema migrations (E03-010, #65, ADR-0033):
-  - **Chain.** `rustapex_metadata::migrate` upgrades a document step by step (1.0 → 1.1 → 1.2 →
-    1.3 → 1.4 → 1.5 → 1.6) after checking it in its own version, keeps every object `id` (a chain that changes
-    one is refused) and reports the applied steps and their breaking changes (none so far).
+  - **Chain.** `rustapex_metadata::migrate` upgrades a document step by step (1.0 → 1.1 → … →
+    1.7) after checking it in its own version, keeps every object `id` (a chain that changes one is
+    refused) and reports the applied steps and their breaking changes (none so far).
     `upgrade` uses it. A newer `schema_version` is refused, never downgraded.
   - **CLI.** `rustapex app migrate <files…>` prints the upgraded document; `--write` rewrites the
     files (IDs kept; comments and key order are not); `--check` exits 1 when a file is not current,
@@ -734,7 +736,8 @@ All notable changes to this project are documented here. The format follows
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
 
-[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.5.0
 [0.4.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.4.0
 [0.3.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.3.0
 [0.2.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.2.0

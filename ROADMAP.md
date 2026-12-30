@@ -11,7 +11,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.2.0 | Runtime alpha (Phase 1) ✅ |
 | 0.3.0 | Builder alpha (Phase 2) ✅ |
 | 0.4.0 | Enterprise essentials (Phase 3) ✅ |
-| 0.5.0 | Feature-complete MVP (Phase 4) |
+| 0.5.0 | Developer ecosystem, feature-complete MVP (Phase 4) ✅ |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
 
@@ -142,7 +142,7 @@ Carried forward:
   jobs (ADR-0026, #164), separate read and write row policies with a Builder screen (ADR-0029,
   #165), webhook retention and rate limits (ADR-0028, #166).
 
-## Phase 4 — Developer Ecosystem `0.5.0`
+## Phase 4 — Developer Ecosystem ✅ `0.5.0`
 
 CLI completeness · Git-based metadata workflow · CI deployment · application packaging · plugins
 (HTTP/webhook first, WASM later) · themes · multiple environments · test automation. Carried in
@@ -182,6 +182,29 @@ Decisions taken when planning (Dec 29, 2026):
   writing and process endpoints (#163), application-defined jobs and re-enqueueing dead jobs
   (#164), separate read and write row policies (#165) and webhook retention and rate limits (#166)
   are in the backlog.
+
+Delivered in 0.5.0 (milestone closed with 23 issues): the metadata schema migration chain and
+deployment packages, environments with promotion, a production approval gate and rollback, a
+reusable Git workflow, the tag-triggered release pipeline with SBOMs, signatures and a Helm chart,
+metrics, tracing and a benchmark suite, the platform OpenAPI document, editable grids, file upload
+and storage, charts and KPIs, tabs, cards and modals, themes, action plugins over HTTP, and the
+Builder follow-ups (moving components and renaming ids, inspector row editors, draft preview with
+data, undo for the page list and menu, master-detail generation) (ADR-0033 to ADR-0040). The
+acceptance criteria are covered by tests that run in CI:
+
+| Criterion | Covered by |
+| --- | --- |
+| An application deploys from Git | CI step *Deploy from Git, promote with approval, roll back* (`tests/deploy/git-deploy.sh` on `examples/git-deploy`, packaged as the reusable workflow `rustapex-app.yml` does); server `deployments` tests |
+| CI validates metadata | `rustapex app validate` and `app migrate --check` in `rustapex-app.yml` and in the same CI step; `rustapex-metadata` golden migration tests |
+| QA and production support versioned deployment | the same CI step: a second server plays production with `RUSTAPEX_DEPLOY_APPROVAL=required`, versions 1.0.0 and 1.1.0 are promoted, self-approval is refused; server `deployments` tests |
+| Rollback works | the same CI step rolls production back to r1 (metadata only, approved) and checks the data model is untouched; server `deployments` tests |
+
+Carried forward:
+
+- removing uploaded files that no record references, and streaming uploads larger than 5 MB
+  (ADR-0037);
+- WASM plugins (#80) and plugins that answer with values for the page (ADR-0039);
+- signing deployment packages (ADR-0035).
 
 ## Phase 5 — AI & Migration
 
