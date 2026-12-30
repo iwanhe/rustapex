@@ -25,6 +25,7 @@ pub async fn seed_admin(pool: &PgPool) -> Uuid {
                 "roles:manage",
                 "webhooks:manage",
                 "audit:read",
+                "plugins:manage",
             ],
         )),
     )

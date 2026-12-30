@@ -35,13 +35,15 @@ use sha2::{Digest, Sha256};
 pub use model::ApplicationDefinition;
 
 /// The latest metadata schema version; [`upgrade`] produces it.
-pub const SCHEMA_VERSION: &str = "1.6";
+pub const SCHEMA_VERSION: &str = "1.7";
 
 /// Every schema version this crate accepts, oldest first. [`migrate::STEPS`] has one step
 /// between each pair. 1.1 only adds query sources, 1.2 only adds workflows, 1.3 only adds row
 /// policies and user attributes and 1.4 only adds the REST API, so those steps change nothing
-/// but `schema_version`; 1.6 resets a `settings.theme` that named no theme.
-pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"];
+/// but `schema_version`; 1.6 resets a `settings.theme` that named no theme; 1.7 only adds
+/// plugin steps.
+pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] =
+    &["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
 /// may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`, …).
@@ -102,6 +104,9 @@ pub enum IssueKind {
     Semantic,
     /// The metadata references a table or column the datasource does not have.
     Catalog,
+    /// A plugin step names a plugin this server has not installed, an action it does not
+    /// offer, or inputs it does not take or was not granted (E12-001).
+    Plugin,
 }
 
 /// A single validation finding, located by a JSON-pointer-like path.
@@ -231,6 +236,8 @@ fn canonicalize(definition: ApplicationDefinition) -> Result<ValidatedDefinition
 mod display_tests;
 #[cfg(test)]
 mod grid_file_tests;
+#[cfg(test)]
+mod plugin_step_tests;
 #[cfg(test)]
 mod rest_api_tests;
 #[cfg(test)]

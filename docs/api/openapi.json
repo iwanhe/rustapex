@@ -3192,6 +3192,434 @@
         ]
       }
     },
+    "/api/v1/plugins": {
+      "get": {
+        "description": "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Plugins"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Installed plugins",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "post": {
+        "description": "Needs `apps:write`, `plugins:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Installed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write",
+              "plugins:manage"
+            ]
+          },
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Install a plugin from its manifest; the signing secret is returned once",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}": {
+      "delete": {
+        "description": "Needs `apps:write`, `plugins:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_uninstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Uninstalled"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write",
+              "plugins:manage"
+            ]
+          },
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Uninstall a plugin; its invocations are kept",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "get": {
+        "description": "Needs `apps:read` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Plugin"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "One plugin with its manifest",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "patch": {
+        "description": "Needs `apps:write`, `plugins:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Updated"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write",
+              "plugins:manage"
+            ]
+          },
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Upgrade a plugin's manifest, or change its endpoint, granted permissions or enabled flag",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/invocations": {
+      "get": {
+        "description": "Needs `apps:read`, `plugins:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_invocations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Most rows to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invocations"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read",
+              "plugins:manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent invocations of a plugin and their results",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{id}/rotate-secret": {
+      "post": {
+        "description": "Needs `apps:write`, `plugins:manage` (personal API token scopes, or the signed-in user’s platform roles).",
+        "operationId": "plugins_rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "New secret"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write",
+              "plugins:manage"
+            ]
+          },
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Rotate the signing secret; the new one is returned once",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/rest/{slug}/openapi.json": {
       "get": {
         "operationId": "rest_document",
@@ -5522,6 +5950,10 @@
     {
       "description": "Outgoing webhooks of an application.",
       "name": "webhooks"
+    },
+    {
+      "description": "Installed action plugins: manifests, granted permissions, invocations.",
+      "name": "plugins"
     },
     {
       "description": "The environment this server serves.",

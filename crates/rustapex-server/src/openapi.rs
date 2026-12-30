@@ -17,7 +17,7 @@ pub const PATH: &str = "/api/v1/openapi.json";
 
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-const TAGS: [(&str, &str); 15] = [
+const TAGS: [(&str, &str); 16] = [
     ("health", "Liveness and readiness probes."),
     ("auth", "Sign-in, the current session and sign-out."),
     ("tokens", "Personal API tokens of the caller."),
@@ -29,6 +29,10 @@ const TAGS: [(&str, &str); 15] = [
     ("roles", "Application roles and their holders."),
     ("attributes", "User attributes read by row policies."),
     ("webhooks", "Outgoing webhooks of an application."),
+    (
+        "plugins",
+        "Installed action plugins: manifests, granted permissions, invocations.",
+    ),
     ("environment", "The environment this server serves."),
     (
         "deployments",

@@ -3,6 +3,7 @@
 mod client;
 mod init;
 mod package;
+mod plugin;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -58,6 +59,9 @@ enum Command {
     /// Outgoing webhooks of an application (through the API; needs `webhooks:manage`).
     #[command(subcommand)]
     Webhook(WebhookCommand),
+    /// Action plugins of this server (through the API; changing them needs `plugins:manage`).
+    #[command(subcommand)]
+    Plugin(plugin::PluginCommand),
     /// Print the metadata JSON Schema (v1) for editor integration.
     Schema,
     /// Check that a running server is healthy and ready.
@@ -371,7 +375,8 @@ enum TokenCommand {
         #[arg(long)]
         name: String,
         /// Scopes (repeatable): apps:read, apps:write, apps:deploy, roles:manage,
-        /// webhooks:manage, audit:read, data:api. Default: everything the user may do.
+        /// webhooks:manage, plugins:manage, deployments:approve, audit:read, data:api.
+        /// Default: everything the user may do.
         #[arg(long = "scope")]
         scopes: Vec<String>,
         /// Days until the token expires (1–365).
@@ -422,13 +427,13 @@ enum DbCommand {
 }
 
 #[derive(Debug, Args)]
-struct RemoteArgs {
+pub(crate) struct RemoteArgs {
     /// Base URL of the RustAPEX server.
     #[arg(long, env = "RUSTAPEX_URL", default_value = "http://localhost:8080")]
-    url: String,
+    pub(crate) url: String,
     /// Personal API token (`rpx_…`) for the platform API; create one with `rustapex token create`.
     #[arg(long, env = "RUSTAPEX_TOKEN", hide_env_values = true)]
-    token: Option<String>,
+    pub(crate) token: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -756,6 +761,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::User(cmd) => user(cmd).await,
         Command::Token(cmd) => token(cmd).await,
         Command::Webhook(cmd) => webhook(cmd).await,
+        Command::Plugin(cmd) => plugin::run(cmd).await.map(|()| ExitCode::SUCCESS),
     }
 }
 

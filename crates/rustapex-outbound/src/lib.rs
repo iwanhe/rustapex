@@ -85,6 +85,25 @@ impl CheckedUrl {
     pub fn url(&self) -> &Url {
         &self.url
     }
+
+    /// The lower-case host name or IP literal.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+/// Whether `host` (lower case) matches `pattern`: the same host name or IP literal, or for
+/// `*.example.com` a subdomain of `example.com` (not `example.com` itself).
+#[must_use]
+pub fn host_matches(pattern: &str, host: &str) -> bool {
+    pattern
+        .strip_prefix("*.")
+        .map_or(pattern == host, |suffix| {
+            host.len() > suffix.len()
+                && host.ends_with(suffix)
+                && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
+        })
 }
 
 impl OutboundPolicy {
@@ -191,15 +210,7 @@ impl OutboundPolicy {
     }
 
     fn allows(&self, host: &str) -> bool {
-        self.allowed_hosts.iter().any(|pattern| {
-            pattern
-                .strip_prefix("*.")
-                .map_or(pattern == host, |suffix| {
-                    host.len() > suffix.len()
-                        && host.ends_with(suffix)
-                        && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
-                })
-        })
+        self.allowed_hosts.iter().any(|p| host_matches(p, host))
     }
 
     /// Resolves a checked URL's host and returns the addresses to connect to (empty for an IP
@@ -231,6 +242,16 @@ impl OutboundPolicy {
         }
         Ok(addrs)
     }
+}
+
+/// Trims and lower-cases host patterns (names, `*.` suffix patterns, IP literals), refusing an
+/// entry with a scheme, port, path or user name: the form [`host_matches`] expects.
+pub fn host_patterns<I>(entries: I) -> Result<Vec<String>, OutboundError>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    normalise(entries, true)
 }
 
 fn normalise<I>(entries: I, patterns: bool) -> Result<Vec<String>, OutboundError>

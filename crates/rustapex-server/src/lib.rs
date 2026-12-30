@@ -7,6 +7,7 @@
 //! | Probes | `/health`, `/ready` | public |
 //! | Platform API | `/api/v1/applications`, `/api/v1/metadata` | personal API token or session, by platform role (E07-005/010) |
 //! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session; pages, regions, items and buttons by application role (E07-006) |
+//! | Plugins | `/api/v1/plugins` | installed action plugins: `apps:read` to list, `plugins:manage` to change (E12-001) |
 //! | Auth API | `/api/v1/auth` | sign-in, session, sign-out, personal API tokens (E07) |
 //! | API description | `/api/v1/openapi.json` | public: the OpenAPI 3.1 document of all of the above (E11-006) |
 
@@ -24,6 +25,7 @@ mod metadata_cache;
 mod notifications;
 mod openapi;
 mod page_state;
+mod plugins;
 mod queries;
 mod routes;
 mod row_access;
@@ -80,6 +82,7 @@ fn api(state: &AppState) -> OpenApiRouter<AppState> {
             routes::deployments::environment_router(state.clone()),
         )
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
+        .nest("/api/v1/plugins", routes::plugins::router(state.clone()))
         .nest("/api/v1/audit", routes::audit::router(state.clone()))
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/rest", routes::rest::router())

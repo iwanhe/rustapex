@@ -356,7 +356,7 @@ fn migrate_resets_a_theme_that_named_nothing() {
     d["pages"] = json!([{ "id": "home", "page_number": 1, "name": "Home", "path": "/" }]);
     d["application"]["settings"]["theme"] = json!("corporate");
     let (upgraded, _) = crate::migrate::migrate(&d).unwrap();
-    assert_eq!(upgraded.definition.schema_version, "1.6");
+    assert_eq!(upgraded.definition.schema_version, crate::SCHEMA_VERSION);
     let settings = upgraded.definition.application.settings.unwrap();
     assert_eq!(settings.theme.as_deref(), Some("default"));
 }

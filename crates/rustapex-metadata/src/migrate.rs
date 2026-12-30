@@ -88,6 +88,13 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: v1_5_to_v1_6,
     },
+    Step {
+        from: "1.6",
+        to: "1.7",
+        summary: "adds plugin steps in dynamic actions",
+        breaking: &[],
+        apply: unchanged,
+    },
 ];
 
 /// 1.6 resolves `application.settings.theme` against `themes`; before 1.6 there were none, so

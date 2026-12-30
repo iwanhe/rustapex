@@ -16,6 +16,7 @@ rustapex-auth = { path = "crates/rustapex-auth", version = "0.4.0" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.4.0" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.4.0" }
 rustapex-outbound = { path = "crates/rustapex-outbound", version = "0.4.0" }
+rustapex-plugins = { path = "crates/rustapex-plugins", version = "0.4.0" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.4.0" }
 rustapex-data = { path = "crates/rustapex-data", version = "0.4.0" }
 rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.4.0" }
@@ -45,6 +46,8 @@ jsonschema = { version = "0.66", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+# Plugin manifests declare the RustAPEX versions they work with (E12-001).
+semver = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
