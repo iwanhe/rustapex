@@ -14,9 +14,9 @@ Status: ✅ done · ◐ partial · ☐ not started. Status reflects `0.0.1` (WP-
 | FR-APP-005 | Export to YAML/JSON | P0 | ✅ |
 | FR-APP-006 | Import | P0 | ✅ idempotent |
 | FR-APP-007 | Clone | P1 | ☐ |
-| FR-APP-008 | Environment management | P1 | ☐ |
+| FR-APP-008 | Environment management | P1 | ✅ one server per environment, promotion, approval for protected environments (E10-007) |
 | FR-APP-009 | Lifecycle draft/published | P0 | ✅ draft → published → superseded, rollback |
-| FR-APP-010 | Deployment | P0 | ◐ publish; packaging in Phase 4 |
+| FR-APP-010 | Deployment | P0 | ✅ packages, deploy from Git, promotion and rollback (E10-006, E10-007, E10-009) |
 
 Application structure: navigation · pages · shared components · data sources · security ·
 workflows · REST APIs · settings · deployment.
