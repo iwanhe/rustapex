@@ -12,6 +12,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.3.0 | Builder alpha (Phase 2) ✅ |
 | 0.4.0 | Enterprise essentials (Phase 3) ✅ |
 | 0.5.0 | Developer ecosystem, feature-complete MVP (Phase 4) ✅ |
+| 0.6.0 | AI & migration (Phase 5) |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
 
@@ -202,9 +203,11 @@ acceptance criteria are covered by tests that run in CI:
 Carried forward:
 
 - removing uploaded files that no record references, and streaming uploads larger than 5 MB
-  (ADR-0037);
-- WASM plugins (#80) and plugins that answer with values for the page (ADR-0039);
-- signing deployment packages (ADR-0035).
+  (ADR-0037, #183);
+- WASM plugins (#80) and plugins that answer with values for the page (ADR-0039, #184);
+- signing deployment packages (ADR-0035, #185);
+- inspector editors for grid, file, chart, KPI, cards and modal options, and a theme editor
+  (ADR-0037, ADR-0038, #186).
 
 ## Phase 5 — AI & Migration
 
@@ -212,7 +215,43 @@ AI application/page generation (schema- and security-validated) · Oracle adapte
 APEX metadata analysis and importer · migration assistant (with PANDAWA / APEX2NEXT).
 
 Acceptance: AI generates valid metadata, APEX import produces a migration report, Oracle connection
-works, migration defects are categorised.
+works, migration defects are categorised. In CI this means: with a fake provider, generated
+metadata always passes validation and is never published; a sample APEX export produces a
+migration report with categorised defects; a read-only report runs over a table in Oracle Database
+Free; the application imported from the sample export validates and its pages open.
+
+Plan (milestone `0.6.0 — Phase 5: AI & Migration`), one pull request per session:
+
+| Session | Issues | Scope |
+| --- | --- | --- |
+| 29 | #73 (part 1) | Oracle driver evaluation and ADR; `rustapex-db-oracle` adapter behind a cargo feature (connection, queries with binds, schema discovery, NUMBER/DATE/TIMESTAMP/CLOB); Oracle Database Free in CI |
+| 30 | #73 (part 2) | `oracle` datasource type and SQL dialect in the metadata schema; reports, LOVs, charts and KPIs over Oracle tables, read-only; forms and grids that write to Oracle are refused by validation; separate `-oracle` server image |
+| 31 | #74 (part 1) | AI draft generation: provider trait with a fake provider, Anthropic and OpenAI-compatible adapters; output constrained by the JSON Schema; self-correction from issue paths; API and CLI; drafts only, audited |
+| 32 | #74 (part 2), #81 | Builder "Generate with AI" dialog with diff preview and approval; region generation in the page designer |
+| 33 | #75 | APEX export analyzer (SQL export, single file or split) and a migration report in five categories |
+| 34 | #76 | APEX importer to RustAPEX drafts; SQL rewritten to binds; queries run on an Oracle datasource |
+| 35 | #77 | versioned JSON contract of the migration report for APEX2NEXT, with docs and an example; Phase 5 acceptance in CI |
+
+Decisions taken when planning (Dec 31, 2026):
+
+- Phase 5 is release 0.6.0;
+- the Oracle driver is chosen in Session 29 (front-runner: the `oracle` crate on ODPI-C, which needs
+  Oracle Instant Client); it is built only with a cargo feature and shipped in a separate `-oracle`
+  server image, so the default image needs no Instant Client; CI uses Oracle Database Free, 19c is
+  tested manually;
+- Oracle datasources are read-only in Phase 5: data in an ERP such as Oracle EBS is written
+  through the ERP's own APIs, not into its tables;
+- AI is off by default; providers are adapters behind a trait (Anthropic and OpenAI-compatible
+  APIs, which covers local models such as Ollama); CI uses a fake provider and needs no API key;
+- AI sees the schema, the application metadata and table structure, never row data; generating
+  needs its own permission; AI saves drafts only and never publishes;
+- the APEX input is the SQL export (single file or split); readable YAML exports and APEXlang come
+  later; test fixtures in the repository are synthetic, real exports are only tested locally and
+  never committed;
+- the analyzer lives in this repository and writes a versioned JSON report, the contract APEX2NEXT
+  reads; PL/SQL is not converted and is reported as manual conversion;
+- the items carried forward from Phase 4 (#183 to #186) are in the backlog; AI component
+  generation in the Builder (#81) moves into Phase 5.
 
 ## MVP scope guard (release 0.5)
 
