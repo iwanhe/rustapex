@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-31 — AI & Migration (Phase 5)
+
 ### Added
 
 - Oracle adapter, read-only proof of concept (E05-010, #73, ADR-0041):
@@ -846,7 +848,8 @@ All notable changes to this project are documented here. The format follows
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
 
-[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.6.0
 [0.5.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.5.0
 [0.4.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.4.0
 [0.3.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.3.0
