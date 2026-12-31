@@ -176,7 +176,7 @@ changed (with the changed properties) or removed, then the YAML text diff.
 | UI-008 | Undo/redo | P1 ✅ |
 | UI-009 | Responsive preview | P1 ✅ |
 | UI-010 | Keyboard shortcuts | P1 ✅ |
-| UI-011 | AI component generation | P2 |
+| UI-011 | AI component generation | P2 ✅ (E08-014, ADR-0043) |
 
 ## Acceptance (AC-02)
 

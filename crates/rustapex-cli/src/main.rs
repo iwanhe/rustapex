@@ -570,6 +570,10 @@ enum AppCommand {
         /// The datasource the tables are in.
         #[arg(long)]
         datasource: Option<String>,
+        /// With --app: change only this page (for example, add regions to it); nothing else
+        /// in the application may change.
+        #[arg(long)]
+        page: Option<String>,
         /// A table whose structure (columns, types, keys; never rows) the AI may see. Repeat
         /// for more tables (up to 20).
         #[arg(long = "table")]
@@ -1488,6 +1492,7 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             prompt,
             app,
             datasource,
+            page,
             tables,
             schema,
             connection_secret,
@@ -1517,9 +1522,15 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
                     if let Some(ds) = &datasource {
                         body["datasource"] = ds.clone().into();
                     }
+                    if let Some(page) = &page {
+                        body["page"] = page.clone().into();
+                    }
                     format!("/api/v1/applications/{}/ai", client::encode(slug))
                 }
                 None => {
+                    if page.is_some() {
+                        bail!("--page changes a page of an existing application; add --app");
+                    }
                     if let Some(secret) = connection_secret {
                         let name = datasource.clone().unwrap_or_else(|| "primary".to_owned());
                         let kind = match datasource_type {

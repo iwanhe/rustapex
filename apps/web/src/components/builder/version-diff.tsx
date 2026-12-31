@@ -125,16 +125,21 @@ const LINE_SIGNS = { same: " ", add: "+", remove: "-" };
 /** The YAML text diff, in hunks with a few unchanged lines around each change. */
 export function YamlDiff({ hunks, from, to }: { hunks: Hunk[]; from: number; to: number }) {
   if (hunks.length === 0) return <p className="text-sm text-slate-600">The YAML of r{from} and r{to} is the same.</p>;
+  return <TextDiff hunks={hunks} label={`YAML changes from r${from} to r${to}`} from={`r${from}`} to={`r${to}`} />;
+}
+
+/** A text diff in hunks; `from` and `to` name the two sides in each hunk's header. */
+export function TextDiff({ hunks, label, from, to }: { hunks: Hunk[]; label: string; from: string; to: string }) {
   return (
     <pre
-      aria-label={`YAML changes from r${from} to r${to}`}
+      aria-label={label}
       className="max-h-[70vh] overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-4 text-xs leading-relaxed"
     >
       <code>
         {hunks.map((h) => (
           <span key={`${h.oldStart}:${h.newStart}`} className="block">
             <span className="block text-sky-300">
-              @@ r{from} line {h.oldStart}, r{to} line {h.newStart} @@
+              @@ {from} line {h.oldStart}, {to} line {h.newStart} @@
             </span>
             {h.lines.map((line, i) => (
               <span key={i} className={`block whitespace-pre ${LINE_STYLES[line.op]}`} data-line={line.op}>

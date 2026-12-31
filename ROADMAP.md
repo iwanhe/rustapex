@@ -270,6 +270,11 @@ Progress:
   with their paths, three attempts at most. Results are proposals, saved only as drafts on
   request, never published; `ai:generate` permission; every request audited. AI is off by
   default (`RUSTAPEX_AI_PROVIDER`). Workspace MSRV 1.94.1 (the SDK needs it).
+- Session 32: "Generate with AI" in the Builder (ADR-0043): describe a change, review it as a
+  component list and a document diff against the draft, then save exactly that document to the
+  draft or discard it. The Page Designer's "Generate regions with AI" limits the change to its
+  page, enforced by a server guard (`page`, also `rustapex app ai --page`). `GET /api/v1/ai`
+  tells the Builder whether AI is on and whether the user may ask. Closes #74 and #81.
 
 ## MVP scope guard (release 0.5)
 

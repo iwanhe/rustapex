@@ -10,6 +10,7 @@ import {
   getApplication,
   getDefinition,
   getSession,
+  proposeWithAi,
   publishApplication,
   rollbackApplication,
   saveDraft,
@@ -44,10 +45,17 @@ import {
   type ComponentKind,
   type DesignEdit,
 } from "@/lib/builder/design";
+import { diffDefinitions, diffLines, hunks } from "@/lib/builder/diff";
 import { restoreDefinition } from "@/lib/builder/history";
 import { loadDiscovery } from "@/lib/builder/discovery";
 import { NO_DISCOVERY, parseTab, setProperties, type Discovery } from "@/lib/builder/inspector";
-import { editableRevision, type ActionState, type GenerateState, type NewApplicationState } from "@/lib/builder/state";
+import {
+  editableRevision,
+  type ActionState,
+  type AiDraftState,
+  type GenerateState,
+  type NewApplicationState,
+} from "@/lib/builder/state";
 
 /**
  * Builder Server Actions (E08-002, E08-003, E08-010). They run on the Next.js server and act
@@ -439,5 +447,140 @@ export async function generatePagesAction(_prev: GenerateState, form: FormData):
     };
   } catch (error) {
     return failure(error, "The pages could not be generated. Try again.");
+  }
+}
+
+// --- Generate with AI (E08-014, E13) ----------------------------------------------------
+
+/** The server's limits (ADR-0042): checked here too, so a bad request never reaches it. */
+const AI_PROMPT_MAX = 4000;
+const AI_TABLES_MAX = 20;
+/** An approved proposal comes back from the browser as JSON; a definition is far smaller. */
+const AI_DOCUMENT_MAX = 4_000_000;
+
+/**
+ * Asks AI for a change of the draft and returns it for review, without saving (`save: false`).
+ * The Rust server checks `ai:generate` and `apps:write`, validates the result against the
+ * schema, the rules and the catalogue, and keeps AI away from datasources, sign-in, row
+ * policies, the REST API and plugins. With `page`, only that page may change (E08-014).
+ */
+export async function proposeAiDraftAction(_prev: AiDraftState, form: FormData): Promise<AiDraftState> {
+  const slug = text(form, "slug", 63);
+  const base = text(form, "base", 64);
+  const page = text(form, "page", 63);
+  const datasource = text(form, "datasource", 63);
+  const raw = form.get("prompt");
+  const prompt = typeof raw === "string" ? raw.trim() : "";
+  const tables = text(form, "tables", 2000)
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const echo = { prompt: prompt.slice(0, AI_PROMPT_MAX) };
+  const refuse = (message: string): AiDraftState => ({ status: "error", message, issues: [], ...echo });
+  if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(base) || (page && !IDENTIFIER.test(page))) {
+    return refuse("The request is not valid. Reload the page.");
+  }
+  if (!prompt) return refuse("Describe the change you want.");
+  if (prompt.length > AI_PROMPT_MAX) return refuse(`Keep the description under ${AI_PROMPT_MAX} characters.`);
+  if (tables.length > AI_TABLES_MAX) return refuse(`Name at most ${AI_TABLES_MAX} tables.`);
+  if (tables.some((t) => !SQL_NAME.test(t))) {
+    return refuse("Table names are lowercase letters, digits and underscores, separated by commas.");
+  }
+  if (datasource && !IDENTIFIER.test(datasource)) {
+    return refuse("Datasource names are lowercase letters, digits and underscores.");
+  }
+  const token = await csrfToken();
+  if (!token) return refuse("Your session has ended. Sign in again.");
+  try {
+    const proposal = await proposeWithAi(
+      slug,
+      token,
+      {
+        prompt,
+        ...(tables.length > 0 ? { tables } : {}),
+        ...(datasource && tables.length > 0 ? { datasource } : {}),
+        ...(page ? { page } : {}),
+      },
+      base,
+    );
+    // The diff is against the version the user looked at; the server answered 412 otherwise.
+    const { versions } = await getApplication(slug);
+    const editable = editableRevision(versions);
+    const current = editable ? await getDefinition(slug, editable.revision) : null;
+    if (!current || current.checksum !== base) {
+      return refuse("Someone else changed this application since you opened it. Reload the page and ask again.");
+    }
+    const changes = diffDefinitions(current.definition, proposal.document);
+    const pretty = (d: unknown) => JSON.stringify(d, null, 2);
+    return {
+      status: "ok",
+      message:
+        changes.length === 0
+          ? "AI proposed no change to the application. Try describing it differently."
+          : `AI proposed ${changes.length} change${changes.length === 1 ? "" : "s"}. Review them, then save them to the draft or discard them.`,
+      issues: [],
+      ...echo,
+      proposal: {
+        id: crypto.randomUUID(),
+        base,
+        document: proposal.document,
+        changes,
+        hunks: hunks(diffLines(pretty(current.definition), pretty(proposal.document))),
+        model: proposal.ai.model,
+        attempts: proposal.ai.attempts.length,
+      },
+    };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      const message =
+        error.status === 503
+          ? "AI drafts are off on this server. An administrator can turn them on (RUSTAPEX_AI_PROVIDER)."
+          : error.status === 403
+            ? "You may not ask AI for drafts: it needs the ai:generate permission and apps:write."
+            : error.status === 429
+              ? "AI is busy with other drafts. Try again in half a minute."
+              : error.code === "ai_draft_invalid"
+                ? "AI could not produce a valid change in three attempts, so nothing was proposed. The issues are below; try describing it differently."
+                : null;
+      if (message) return { status: "error", message, issues: error.issues, requestId: error.requestId, ...echo };
+    }
+    return { ...failure(error, "AI could not be asked. Try again."), ...echo };
+  }
+}
+
+/**
+ * Saves the reviewed proposal to the draft, exactly as shown, with the base checksum the
+ * proposal was made from (412 when the draft changed since). The Rust server validates it again,
+ * as any draft save; nothing is published.
+ */
+export async function applyAiDraftAction(_prev: AiDraftState, form: FormData): Promise<AiDraftState> {
+  const slug = text(form, "slug", 63);
+  const base = text(form, "base", 64);
+  const raw = form.get("document");
+  const proposalId = text(form, "proposal_id", 36);
+  if (!SLUG_PARAM.test(slug) || !CHECKSUM.test(base) || typeof raw !== "string" || raw.length > AI_DOCUMENT_MAX) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  let document: Definition;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+    document = parsed as Definition;
+  } catch {
+    return { status: "error", message: "The proposal could not be read. Ask again.", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    const saved = await saveDraft(slug, token, document, base);
+    revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`, "layout");
+    return {
+      status: "ok",
+      message: `Saved the AI change to draft r${saved.version.revision}. Publish the draft from the application page to run it.`,
+      issues: [],
+      revision: saved.version.revision,
+      proposalId,
+    };
+  } catch (error) {
+    return failure(error, "The change could not be saved. Try again.");
   }
 }

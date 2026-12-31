@@ -324,6 +324,59 @@ export async function generatePages(
   });
 }
 
+/** Whether AI drafts are on (E13, ADR-0042), with which model, and whether the user may ask. */
+export interface AiStatus {
+  enabled: boolean;
+  allowed: boolean;
+  provider?: string;
+  model?: string;
+  max_prompt_chars?: number;
+  max_tables?: number;
+}
+
+/** `GET /api/v1/ai`; needs a signed-in user (`apps:read`). */
+export async function getAiStatus(): Promise<AiStatus> {
+  return request("/api/v1/ai", { session: true });
+}
+
+/** What `POST /applications/{slug}/ai` takes: the instruction, the tables to describe, the page. */
+export interface AiChangeRequest {
+  prompt: string;
+  tables?: string[];
+  datasource?: string;
+  schema?: string;
+  /** Limits the change to this page (the Page Designer's region generation, E08-014). */
+  page?: string;
+}
+
+/** A valid AI proposal: the canonical document, not saved. */
+export interface AiProposal {
+  valid: true;
+  saved: boolean;
+  checksum: string;
+  document: Definition;
+  ai: { model: string; attempts: unknown[]; usage: { input_tokens?: number; output_tokens?: number } };
+}
+
+/**
+ * Asks AI for a change of the editable version and gets the proposal back without saving it
+ * (`save: false`), so the user reviews it first. `baseChecksum` is the version the user looked
+ * at; the server answers 412 when the draft changed since, before asking the model.
+ */
+export async function proposeWithAi(
+  slug: string,
+  csrfToken: string,
+  body: AiChangeRequest,
+  baseChecksum: string,
+): Promise<AiProposal> {
+  return request(`/api/v1/applications/${enc(slug)}/ai`, {
+    method: "POST",
+    session: true,
+    body: { ...body, save: false },
+    extraHeaders: { "x-csrf-token": csrfToken, "if-match": `"${baseChecksum}"` },
+  });
+}
+
 /** Makes a superseded revision live again. */
 export async function rollbackApplication(slug: string, csrfToken: string, revision: number): Promise<SavedVersion> {
   return request(`/api/v1/applications/${enc(slug)}/rollback`, {
