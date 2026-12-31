@@ -1,0 +1,28 @@
+[package]
+name = "rustapex-ai"
+description = "RustAPEX AI drafts: providers behind a trait (Anthropic, OpenAI-compatible, a fake for tests) and the validate-and-correct loop that turns a prompt into valid application metadata"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+anthropic.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+rustapex-metadata.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+anthropic = { workspace = true, features = ["test-util"] }
+axum.workspace = true
+
+[lints]
+workspace = true

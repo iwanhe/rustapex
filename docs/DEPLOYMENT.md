@@ -60,6 +60,11 @@ Start-up order: postgres healthy → server runs migrations (`server --migrate`)
 | `RUSTAPEX_CLAMAV_ADDR` | empty | ClamAV daemon (`host:3310`) that scans every upload. When set and unreachable, uploads are refused. |
 | `RUSTAPEX_FILE_LINK_SECRET` | random per process | Secret (32 bytes or more) that signs download links. Set the same value on every replica, or links from one replica fail on another. |
 | `RUSTAPEX_FILE_LINK_TTL_SECONDS` | `300` | How long a download link is valid (30 s – 24 h). |
+| `RUSTAPEX_AI_PROVIDER` | `off` | AI drafts of metadata ([ADR-0042](adr/0042-ai-drafts.md)): `anthropic` (Claude through Anthropic's SDK; the credential comes from `ANTHROPIC_API_KEY`), `openai` (any OpenAI-compatible Chat Completions API: OpenAI, Azure OpenAI, Ollama, vLLM), or `off`. Wrong settings stop the server at start. |
+| `RUSTAPEX_AI_MODEL` | empty | The model. Empty: `claude-opus-5-6` for `anthropic` (it needs an Anthropic organization with 30-day data retention; under zero data retention use `claude-opus-5-5`); required for `openai`. |
+| `RUSTAPEX_AI_EFFORT` | `medium` | `anthropic` only: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `RUSTAPEX_AI_BASE_URL`, `RUSTAPEX_AI_API_KEY` | — | `openai` only: the API's base address (`https://api.openai.com/v1`, `http://ollama:11434/v1`) and its key, if it needs one (never logged). |
+| `RUSTAPEX_AI_TIMEOUT_SECONDS` | `300` | Seconds one request to the provider may take (10–1800). |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter. |
 
 ### Email (Google Workspace)

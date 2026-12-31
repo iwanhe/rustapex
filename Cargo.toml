@@ -5,13 +5,14 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.5.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.94.1"
 license = "Apache-2.0"
 repository = "https://github.com/iwanhe/rustapex"
 authors = ["RustAPEX contributors"]
 
 [workspace.dependencies]
 # Internal crates
+rustapex-ai = { path = "crates/rustapex-ai", version = "0.5.0" }
 rustapex-auth = { path = "crates/rustapex-auth", version = "0.5.0" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.5.0" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.5.0" }
@@ -29,6 +30,9 @@ rustapex-storage = { path = "crates/rustapex-storage", version = "0.5.0" }
 rustapex-workflow = { path = "crates/rustapex-workflow", version = "0.5.0" }
 
 # External crates
+# Anthropic's official Rust SDK for the Claude API (public beta), used only by `rustapex-ai`
+# (ADR-0042). It needs Rust 1.94.1.
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
 anyhow = "1"
 argon2 = "0.6"
 async-trait = "0.1"

@@ -21,6 +21,7 @@ rustapex-db-postgres.workspace = true
 rustapex-jobs.workspace = true
 rustapex-mail.workspace = true
 rustapex-outbound.workspace = true
+rustapex-ai.workspace = true
 rustapex-plugins.workspace = true
 rustapex-storage.workspace = true
 jiff.workspace = true

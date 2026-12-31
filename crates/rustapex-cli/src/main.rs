@@ -181,6 +181,34 @@ struct ServerArgs {
     outbound_timeout_seconds: u64,
     #[command(flatten)]
     files: FileArgs,
+    #[command(flatten)]
+    ai: AiArgs,
+}
+
+/// AI drafts of application metadata (E13-001, ADR-0042). Off unless a provider is set.
+#[derive(Debug, clap::Args)]
+struct AiArgs {
+    /// `anthropic` (Claude, through Anthropic's SDK; its credential comes from
+    /// ANTHROPIC_API_KEY), `openai` (any OpenAI-compatible Chat Completions API, including
+    /// Ollama and vLLM), or `off`.
+    #[arg(long, env = "RUSTAPEX_AI_PROVIDER", default_value = "off")]
+    ai_provider: String,
+    /// The model. Empty: claude-opus-5-6 for anthropic; required for openai.
+    #[arg(long, env = "RUSTAPEX_AI_MODEL", default_value = "")]
+    ai_model: String,
+    /// Anthropic only: low, medium, high, xhigh or max.
+    #[arg(long, env = "RUSTAPEX_AI_EFFORT", default_value = "medium")]
+    ai_effort: String,
+    /// openai only: the API's base address, e.g. https://api.openai.com/v1 or
+    /// http://localhost:11434/v1 (Ollama).
+    #[arg(long, env = "RUSTAPEX_AI_BASE_URL", default_value = "")]
+    ai_base_url: String,
+    /// openai only: the API key, if the server needs one. Never logged.
+    #[arg(long, env = "RUSTAPEX_AI_API_KEY", hide_env_values = true)]
+    ai_api_key: Option<String>,
+    /// Seconds one request to the provider may take (10–1800).
+    #[arg(long, env = "RUSTAPEX_AI_TIMEOUT_SECONDS", default_value_t = 300)]
+    ai_timeout_seconds: u64,
 }
 
 /// File storage of file items (E06-015, ADR-0037).
@@ -375,7 +403,8 @@ enum TokenCommand {
         #[arg(long)]
         name: String,
         /// Scopes (repeatable): apps:read, apps:write, apps:deploy, roles:manage,
-        /// webhooks:manage, plugins:manage, deployments:approve, audit:read, data:api.
+        /// webhooks:manage, plugins:manage, deployments:approve, ai:generate, audit:read,
+        /// data:api.
         /// Default: everything the user may do.
         #[arg(long = "scope")]
         scopes: Vec<String>,
@@ -451,6 +480,12 @@ impl From<FormatArg> for Format {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum DatasourceTypeArg {
+    Postgres,
+    Oracle,
+}
+
 #[derive(Debug, Subcommand)]
 enum AppCommand {
     /// Validate metadata files locally (no server needed). Exit code 1 on any error.
@@ -519,6 +554,47 @@ enum AppCommand {
         /// page lists the open record's rows of it (master-detail).
         #[arg(long)]
         detail: Option<String>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Ask the server's AI provider for a draft (E13-001): changes the application `--app`, or
+    /// drafts a new one. The result has passed validation; it is printed (or written to
+    /// --output) as a proposal, and saved as the draft only with --save. AI never publishes.
+    /// Needs the `ai:generate` and `apps:write` scopes.
+    Ai {
+        /// What you want, in your own words (up to 4000 characters).
+        prompt: String,
+        /// The application to change; without it a new application is drafted.
+        #[arg(long)]
+        app: Option<String>,
+        /// The datasource the tables are in.
+        #[arg(long)]
+        datasource: Option<String>,
+        /// A table whose structure (columns, types, keys; never rows) the AI may see. Repeat
+        /// for more tables (up to 20).
+        #[arg(long = "table")]
+        tables: Vec<String>,
+        /// Schema of the tables (default: public, or the user's own schema on Oracle).
+        #[arg(long)]
+        schema: Option<String>,
+        /// A new application's datasource: its connection secret (e.g. RUSTAPEX_DB_PRIMARY).
+        #[arg(long)]
+        connection_secret: Option<String>,
+        /// A new application's datasource type.
+        #[arg(long, value_enum, default_value_t = DatasourceTypeArg::Postgres)]
+        datasource_type: DatasourceTypeArg,
+        /// Save a valid draft (a new application, or the application's draft).
+        #[arg(long)]
+        save: bool,
+        #[arg(long, value_enum, default_value_t = FormatArg::Yaml)]
+        format: FormatArg,
+        /// Write the proposal to this file instead of stdout (also the last attempt when it is
+        /// still invalid).
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+        /// Seconds to wait for the server (the AI may take minutes).
+        #[arg(long, default_value_t = 900)]
+        wait_seconds: u64,
         #[command(flatten)]
         remote: RemoteArgs,
     },
@@ -730,6 +806,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 .context("RUSTAPEX_ENVIRONMENT")?,
                 metrics_bind: metrics_bind(&args.metrics_bind)?,
                 files: Some(file_store(&args.files)?),
+                ai: ai_provider(&args.ai)?,
             })
             .await?;
             Ok(ExitCode::SUCCESS)
@@ -1407,6 +1484,129 @@ async fn app(cmd: AppCommand) -> anyhow::Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        AppCommand::Ai {
+            prompt,
+            app,
+            datasource,
+            tables,
+            schema,
+            connection_secret,
+            datasource_type,
+            save,
+            format,
+            output,
+            wait_seconds,
+            remote,
+        } => {
+            let client = Client::with_timeout(
+                &remote.url,
+                remote.token.as_deref(),
+                std::time::Duration::from_secs(wait_seconds.max(30)),
+            )?;
+            let mut body = serde_json::json!({ "prompt": prompt, "tables": tables, "save": save });
+            if let Some(schema) = schema {
+                body["schema"] = schema.into();
+            }
+            let path = match &app {
+                Some(slug) => {
+                    if connection_secret.is_some() {
+                        bail!(
+                            "--connection-secret is for a new application; --app uses its own datasources"
+                        );
+                    }
+                    if let Some(ds) = &datasource {
+                        body["datasource"] = ds.clone().into();
+                    }
+                    format!("/api/v1/applications/{}/ai", client::encode(slug))
+                }
+                None => {
+                    if let Some(secret) = connection_secret {
+                        let name = datasource.clone().unwrap_or_else(|| "primary".to_owned());
+                        let kind = match datasource_type {
+                            DatasourceTypeArg::Postgres => "postgres",
+                            DatasourceTypeArg::Oracle => "oracle",
+                        };
+                        body["datasources"] = serde_json::json!({
+                            name.clone(): { "type": kind, "connection_secret": secret }
+                        });
+                        body["datasource"] = name.into();
+                    } else if datasource.is_some()
+                        || !body["tables"].as_array().is_none_or(Vec::is_empty)
+                    {
+                        bail!(
+                            "a new application needs --connection-secret for the datasource its tables are in"
+                        );
+                    }
+                    "/api/v1/ai/applications".to_owned()
+                }
+            };
+            eprintln!("… asking the AI provider (this can take a few minutes)");
+            let (status, res) = client.post_json_or_invalid(&path, &body).await?;
+            let attempts = res["ai"]["attempts"].as_array().map_or(0, Vec::len);
+            let model = res["ai"]["model"].as_str().unwrap_or("?");
+            let write = |document: &serde_json::Value| -> anyhow::Result<()> {
+                let typed = serde_json::from_value::<rustapex_metadata::ApplicationDefinition>(
+                    document.clone(),
+                );
+                let text = match (format, typed) {
+                    (FormatArg::Yaml, Ok(definition)) => {
+                        rustapex_metadata::to_string(&definition, Format::Yaml)
+                            .map_err(anyhow::Error::msg)?
+                    }
+                    // JSON, or a last attempt that does not even fit the model.
+                    _ => {
+                        let mut s = serde_json::to_string_pretty(document)?;
+                        s.push('\n');
+                        s
+                    }
+                };
+                match &output {
+                    Some(out) => {
+                        std::fs::write(out, text)
+                            .with_context(|| format!("writing {}", out.display()))?;
+                        eprintln!("  written to {}", out.display());
+                    }
+                    None => print!("{text}"),
+                }
+                Ok(())
+            };
+            if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+                eprintln!(
+                    "✘ {} ({model}, {attempts} attempt(s)); nothing was saved",
+                    res["error"]["message"]
+                        .as_str()
+                        .unwrap_or("the draft is invalid")
+                );
+                for i in res["error"]["issues"].as_array().into_iter().flatten() {
+                    eprintln!(
+                        "  [{}] {}: {}",
+                        i["kind"].as_str().unwrap_or("?"),
+                        i["path"].as_str().unwrap_or(""),
+                        i["message"].as_str().unwrap_or("")
+                    );
+                }
+                if !res["document"].is_null() && output.is_some() {
+                    write(&res["document"])?;
+                }
+                return Ok(ExitCode::FAILURE);
+            }
+            let slug = res["slug"].as_str().unwrap_or_default();
+            if res["saved"].as_bool() == Some(true) {
+                eprintln!(
+                    "✔ {slug} draft r{} saved from an AI draft ({model}, {attempts} attempt(s)); review it, then publish",
+                    res["version"]["revision"]
+                );
+                if output.is_some() {
+                    write(&res["document"])?;
+                }
+            } else {
+                eprintln!(
+                    "✔ valid proposal for {slug} ({model}, {attempts} attempt(s)); not saved (add --save, or import the file)"
+                );
+                write(&res["document"])?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         AppCommand::Publish { slug, remote } => {
             let client = Client::new(&remote.url, remote.token.as_deref())?;
             let res = client
@@ -1713,6 +1913,24 @@ fn outbound_policy(
     Ok(policy.with_timeout(std::time::Duration::from_secs(timeout_seconds)))
 }
 
+/// The AI provider of the server settings; `None` when AI is off.
+fn ai_provider(args: &AiArgs) -> anyhow::Result<Option<std::sync::Arc<dyn rustapex_ai::Provider>>> {
+    if !(10..=1800).contains(&args.ai_timeout_seconds) {
+        anyhow::bail!("RUSTAPEX_AI_TIMEOUT_SECONDS must be between 10 and 1800");
+    }
+    let settings = rustapex_ai::Settings {
+        kind: args.ai_provider.parse()?,
+        model: args.ai_model.clone(),
+        effort: args.ai_effort.clone(),
+        base_url: args.ai_base_url.clone(),
+        timeout: std::time::Duration::from_secs(args.ai_timeout_seconds),
+    };
+    Ok(rustapex_ai::provider(
+        &settings,
+        args.ai_api_key.as_deref(),
+    )?)
+}
+
 /// The web app's public address: http(s), without a trailing slash.
 fn public_url(url: Option<String>) -> anyhow::Result<Option<String>> {
     match url.filter(|s| !s.trim().is_empty()) {
@@ -1736,6 +1954,32 @@ mod tests {
         );
         assert!(super::metrics_bind("localhost").is_err());
         assert!(super::metrics_bind("0.0.0.0:99999").is_err());
+    }
+
+    #[test]
+    fn ai_settings_are_checked() {
+        let args = |provider: &str, base: &str, model: &str, timeout: u64| super::AiArgs {
+            ai_provider: provider.to_owned(),
+            ai_model: model.to_owned(),
+            ai_effort: "medium".to_owned(),
+            ai_base_url: base.to_owned(),
+            ai_api_key: None,
+            ai_timeout_seconds: timeout,
+        };
+        assert!(
+            super::ai_provider(&args("off", "", "", 300))
+                .unwrap()
+                .is_none()
+        );
+        let local =
+            super::ai_provider(&args("openai", "http://localhost:11434/v1", "llama3.3", 60))
+                .unwrap()
+                .unwrap();
+        assert_eq!((local.name(), local.model()), ("openai", "llama3.3"));
+        assert!(super::ai_provider(&args("openai", "", "llama3.3", 60)).is_err());
+        assert!(super::ai_provider(&args("openai", "http://x/v1", "", 60)).is_err());
+        assert!(super::ai_provider(&args("gemini", "", "", 60)).is_err());
+        assert!(super::ai_provider(&args("off", "", "", 5)).is_err());
     }
 
     #[test]

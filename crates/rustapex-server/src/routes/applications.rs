@@ -49,7 +49,7 @@ use utoipa_axum::routes;
 
 /// In an environment that needs approved deployments (E10-007), metadata changes only through
 /// them: creating, saving, generating, publishing and archiving are refused there.
-fn unprotected(state: &AppState) -> ApiResult<()> {
+pub(crate) fn unprotected(state: &AppState) -> ApiResult<()> {
     let env = state.environment_config();
     if env.deploy_approval {
         return Err(ApiError::ProtectedEnvironment(format!(
@@ -77,6 +77,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(super::attributes::router())
         .merge(super::webhooks::router())
         .merge(super::preview::router())
+        .merge(super::ai::application_router())
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::authz::require_platform,
@@ -766,7 +767,7 @@ async fn describe_table(
     Ok(Json(json!({ "datasource": name, "table": *meta })))
 }
 
-fn discovery_error(e: rustapex_db::DatabaseError) -> ApiError {
+pub(crate) fn discovery_error(e: rustapex_db::DatabaseError) -> ApiError {
     match e {
         rustapex_db::DatabaseError::NotFound(what) => {
             ApiError::NotFound(format!("`{what}` not found"))
@@ -781,7 +782,7 @@ fn discovery_error(e: rustapex_db::DatabaseError) -> ApiError {
 /// The checksum in an `If-Match` header: one entity tag, quoted (`"…"`) or bare, made of the
 /// 64 hex digits of a metadata checksum. `*` and absence mean "no precondition". Weak tags
 /// and lists are refused: a checksum is an exact match or nothing.
-fn if_match(headers: &HeaderMap) -> ApiResult<Option<String>> {
+pub(crate) fn if_match(headers: &HeaderMap) -> ApiResult<Option<String>> {
     let Some(value) = headers.get(header::IF_MATCH) else {
         return Ok(None);
     };

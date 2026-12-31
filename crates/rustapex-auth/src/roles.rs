@@ -55,7 +55,11 @@ impl PlatformRole {
     pub const fn permissions(self) -> &'static [Permission] {
         match self {
             Self::Admin => &Permission::ALL,
-            Self::Developer => &[Permission::AppsRead, Permission::AppsWrite],
+            Self::Developer => &[
+                Permission::AppsRead,
+                Permission::AppsWrite,
+                Permission::AiGenerate,
+            ],
             Self::Auditor => &[Permission::AppsRead, Permission::AuditRead],
         }
     }
@@ -112,10 +116,15 @@ pub enum Permission {
     /// invocations (E12-001, ADR-0039). A plugin receives page data outside the platform.
     #[serde(rename = "plugins:manage")]
     PluginsManage,
+    /// Ask the configured AI provider for draft metadata (E13-001, ADR-0042). The provider
+    /// receives the application's metadata and the structure of the tables named, never rows;
+    /// saving the result also needs `apps:write`, and nothing AI drafts is published by AI.
+    #[serde(rename = "ai:generate")]
+    AiGenerate,
 }
 
 impl Permission {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
@@ -125,6 +134,7 @@ impl Permission {
         Self::AppsDeploy,
         Self::DeploymentsApprove,
         Self::PluginsManage,
+        Self::AiGenerate,
     ];
 
     /// Permissions every user holds, whatever their platform roles.
@@ -142,6 +152,7 @@ impl Permission {
             Self::AppsDeploy => "apps:deploy",
             Self::DeploymentsApprove => "deployments:approve",
             Self::PluginsManage => "plugins:manage",
+            Self::AiGenerate => "ai:generate",
         }
     }
 }
@@ -635,7 +646,8 @@ mod tests {
             BTreeSet::from([
                 Permission::AppsRead,
                 Permission::AppsWrite,
-                Permission::AuditRead
+                Permission::AuditRead,
+                Permission::AiGenerate
             ])
         );
         assert_eq!(

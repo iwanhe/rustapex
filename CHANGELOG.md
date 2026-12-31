@@ -23,6 +23,29 @@ All notable changes to this project are documented here. The format follows
     quote refused).
   - **CI** runs the adapter tests against Oracle Database 23ai Free and 21c XE (`ORACLE_URL`).
 
+- AI drafts of application metadata (E13-001, #74 part 1, ADR-0042):
+  - **Off by default.** `RUSTAPEX_AI_PROVIDER=anthropic` (Claude through Anthropic's official
+    Rust SDK; credential from `ANTHROPIC_API_KEY`; default model `claude-opus-5-6`, streaming,
+    cached instructions, server-side refusal fallbacks) or `openai` (any OpenAI-compatible API,
+    including Ollama and vLLM), with `RUSTAPEX_AI_MODEL`, `_EFFORT`, `_BASE_URL`, `_API_KEY` and
+    `_TIMEOUT_SECONDS`.
+  - **API and CLI.** `POST /api/v1/ai/applications` drafts a new application,
+    `POST /api/v1/applications/{slug}/ai` changes one; `rustapex app ai "<prompt>"`. The result
+    is a proposal; `save` stores it as a draft. Nothing is ever published by AI.
+  - **Validated and corrected.** Every reply passes schema, semantic and catalogue validation;
+    issues go back to the model with their paths, three attempts at most. A result that stays
+    invalid answers 422 `ai_draft_invalid` and is not saved.
+  - **Guards.** AI may not change datasources, the application's id and slug, sign-in, row
+    policies, the REST API or plugin steps.
+  - **Data.** The provider sees the JSON Schema, the metadata and the structure of the tables
+    named; never rows.
+  - **Access.** New permission and scope `ai:generate` (ADMIN, DEVELOPER; migration
+    `20261231000001_ai_generate.sql`); every request audited as `ai_draft`; four drafts at once
+    per replica.
+  - **Build.** New crate `rustapex-ai`; minimum Rust version 1.94.1. The SDK turns on
+    `serde_json`'s `preserve_order`, so JSON objects in API answers keep their written order
+    (the committed OpenAPI document was regenerated).
+
 - Oracle datasources in the runtime (E05-010, #73, ADR-0041), schema **1.8**:
   - **Metadata.** `datasources.<name>.type: oracle` and the `oracle` SQL dialect. `app migrate`
     takes 1.7 to 1.8 without changes.

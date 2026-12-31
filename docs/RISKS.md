@@ -13,7 +13,7 @@
 | R09 | Dependency bloat | Medium | Modular crates, cargo-deny | Only crates needed now exist |
 | R10 | Low developer adoption | High | CLI, examples, documentation | CLI + 2 examples + docs |
 | R11 | Metadata not Git-friendly | High | YAML export, canonical form | Round trip verified by checksum |
-| R12 | Invalid AI-generated metadata | High | Schema + security validator | Same pipeline AI will use |
+| R12 | Invalid AI-generated metadata | High | Schema + security validator | AI output goes through schema, semantic and catalogue validation plus guards on datasources, sign-in, row policies, REST and plugins; three corrections at most; saved only as a draft, never published (ADR-0042) |
 | R13 | Multi-tenant security | Critical | Tenant isolation testing | Workspace column on every tenant table |
 | R14 | Oracle driver complexity | High | Early POC, optional adapter | POC on Oracle's pure-Rust driver, pinned beta, tested on 23ai and 21c in CI (ADR-0041) |
 | R15 | Becoming an APEX clone | High | Focus on modern enterprise use cases | Product vision |

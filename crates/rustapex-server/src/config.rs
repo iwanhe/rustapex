@@ -49,6 +49,8 @@ pub struct ServerConfig {
     /// File storage of file items (E06-015): backend, virus scanner, upload limit and the
     /// download link secret. `None`: a temporary directory (development only).
     pub files: Option<crate::files::FileStore>,
+    /// The AI provider of draft generation (E13-001, ADR-0042). `None`: AI is off.
+    pub ai: Option<std::sync::Arc<dyn rustapex_ai::Provider>>,
 }
 
 /// Credentials for the one-time initial user. The password is redacted in `Debug`.

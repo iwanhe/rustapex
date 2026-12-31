@@ -906,7 +906,7 @@ async fn tokens_are_created_from_a_session_and_shown_once(pool: PgPool) {
     // Everything the roles allow, plus `data:api` (application REST APIs), which every user has.
     assert_eq!(
         body["info"]["scopes"],
-        json!(["apps:read", "apps:write", "data:api"])
+        json!(["apps:read", "apps:write", "data:api", "ai:generate"])
     );
     assert!(body["info"]["expires_at"].is_string(), "90 days by default");
     let token_id = body["info"]["id"].as_str().unwrap().to_owned();
