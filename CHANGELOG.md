@@ -46,6 +46,17 @@ All notable changes to this project are documented here. The format follows
     `serde_json`'s `preserve_order`, so JSON objects in API answers keep their written order
     (the committed OpenAPI document was regenerated).
 
+- APEX export analyzer (E13-002, #75, ADR-0044, [APEX-MIGRATION.md](docs/APEX-MIGRATION.md)):
+  - **`rustapex apex analyze <file-or-directory>`** reads an Oracle APEX SQL export, one file
+    (`f100.sql`) or split, and writes a migration report: Markdown, or JSON
+    (`rustapex-apex-analysis` v1) with `--format json`; `--fail-on <category>` for CI.
+  - **Five categories** per component: fully supported, supported with changes, manual
+    conversion (PL/SQL is never converted), unsupported, and security review (public pages,
+    unescaped output, substitution strings in SQL, dynamic SQL, authorization and authentication
+    schemes), each with the RustAPEX component it becomes and the file and line.
+  - **Safe to run on any export**: nothing in it is executed; new crate `rustapex-apex` with no
+    database dependency. Synthetic sample in `examples/apex/`.
+
 - "Generate with AI" in the Builder (E13-001 part 2, E08-014, #74, #81, ADR-0043):
   - **Review first.** Describe a change; the dialog shows what AI proposes as a list of changed
     components and a document diff against the draft. **Save to draft** saves exactly that

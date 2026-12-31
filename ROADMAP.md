@@ -275,6 +275,11 @@ Progress:
   draft or discard it. The Page Designer's "Generate regions with AI" limits the change to its
   page, enforced by a server guard (`page`, also `rustapex app ai --page`). `GET /api/v1/ai`
   tells the Builder whether AI is on and whether the user may ask. Closes #74 and #81.
+- Session 33: `rustapex apex analyze` (ADR-0044, new crate `rustapex-apex`) reads an APEX SQL
+  export, one file or split, without running it, maps each component and writes the migration
+  report in five categories (JSON `rustapex-apex-analysis` v1 and Markdown); PL/SQL is reported
+  as manual. The synthetic `examples/apex/f100.sql` gets findings in all five categories in CI,
+  which meets Phase 5's "migration defects are categorised". Closes #75.
 
 ## MVP scope guard (release 0.5)
 

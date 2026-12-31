@@ -2524,6 +2524,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustapex-apex"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "rustapex-auth"
 version = "0.5.0"
 dependencies = [
@@ -2551,6 +2560,7 @@ dependencies = [
  "clap",
  "reqwest",
  "rustapex-ai",
+ "rustapex-apex",
  "rustapex-auth",
  "rustapex-core",
  "rustapex-db-postgres",
