@@ -263,6 +263,13 @@ Progress:
   Oracle datasource; metadata names stay lower case and map to Oracle's upper-case names. CI runs
   it end to end on 23ai Free and 21c XE. The adapter is in the default build. Phase 5's Oracle
   acceptance (a read-only report over an Oracle table) is met.
+- Session 31: AI drafts through the API and `rustapex app ai` (ADR-0042). New crate
+  `rustapex-ai` with a provider trait: Anthropic through its official Rust SDK (default
+  `claude-opus-5-6`), any OpenAI-compatible API, and a fake provider for CI. Replies pass
+  schema, semantic and catalogue validation and guards on what AI may not change; issues go back
+  with their paths, three attempts at most. Results are proposals, saved only as drafts on
+  request, never published; `ai:generate` permission; every request audited. AI is off by
+  default (`RUSTAPEX_AI_PROVIDER`). Workspace MSRV 1.94.1 (the SDK needs it).
 
 ## MVP scope guard (release 0.5)
 

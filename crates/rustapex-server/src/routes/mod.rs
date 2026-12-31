@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod applications;
 pub mod attributes;
 pub mod audit;

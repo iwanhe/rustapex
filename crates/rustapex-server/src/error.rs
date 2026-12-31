@@ -55,6 +55,12 @@ pub enum ApiError {
     /// Submitted page items failed validation (422); nothing was written.
     #[error("some items are not valid")]
     ValidationFailed(Vec<ItemError>),
+    /// AI is not configured, or its provider failed or timed out (503, E13-001).
+    #[error("{0}")]
+    AiUnavailable(String),
+    /// The AI model declined the request (422, E13-001).
+    #[error("{0}")]
+    AiRefused(String),
     #[error("internal server error")]
     Internal(#[source] anyhow::Error),
 }
@@ -101,6 +107,8 @@ impl ApiError {
             Self::ProtectedEnvironment(_) => (StatusCode::CONFLICT, "protected_environment"),
             Self::InvalidPackage(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_package"),
             Self::DeploymentFailed(_) => (StatusCode::UNPROCESSABLE_ENTITY, "deployment_failed"),
+            Self::AiUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "ai_unavailable"),
+            Self::AiRefused(_) => (StatusCode::UNPROCESSABLE_ENTITY, "ai_refused"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }

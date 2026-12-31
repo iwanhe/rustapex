@@ -7,10 +7,12 @@
 //! | Probes | `/health`, `/ready` | public |
 //! | Platform API | `/api/v1/applications`, `/api/v1/metadata` | personal API token or session, by platform role (E07-005/010) |
 //! | Runtime API | `/api/v1/runtime` | public apps, or a signed-in session; pages, regions, items and buttons by application role (E07-006) |
+//! | AI drafts | `/api/v1/ai`, `/api/v1/applications/{slug}/ai` | `ai:generate` and `apps:write`; off unless `RUSTAPEX_AI_PROVIDER` is set (E13-001) |
 //! | Plugins | `/api/v1/plugins` | installed action plugins: `apps:read` to list, `plugins:manage` to change (E12-001) |
 //! | Auth API | `/api/v1/auth` | sign-in, session, sign-out, personal API tokens (E07) |
 //! | API description | `/api/v1/openapi.json` | public: the OpenAPI 3.1 document of all of the above (E11-006) |
 
+mod ai;
 mod authz;
 mod catalog;
 mod config;
@@ -83,6 +85,7 @@ fn api(state: &AppState) -> OpenApiRouter<AppState> {
         )
         .nest("/api/v1/jobs", routes::jobs::router(state.clone()))
         .nest("/api/v1/plugins", routes::plugins::router(state.clone()))
+        .nest("/api/v1/ai", routes::ai::router(state.clone()))
         .nest("/api/v1/audit", routes::audit::router(state.clone()))
         .nest("/api/v1/runtime", routes::runtime::router())
         .nest("/api/v1/rest", routes::rest::router())
@@ -190,7 +193,19 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
 
     bootstrap_access(&pool, &config).await?;
 
-    let state = AppState::builder(pool)
+    let mut builder = AppState::builder(pool);
+    match &config.ai {
+        Some(provider) => {
+            tracing::info!(
+                provider = provider.name(),
+                model = provider.model(),
+                "AI drafts enabled"
+            );
+            builder = builder.ai(std::sync::Arc::clone(provider));
+        }
+        None => tracing::info!("AI drafts disabled (RUSTAPEX_AI_PROVIDER is not set)"),
+    }
+    let state = builder
         .security(config.security.clone())
         .metadata_cache_ttl(config.metadata_cache_ttl)
         .outbound(config.outbound.clone())

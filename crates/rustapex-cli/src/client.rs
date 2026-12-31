@@ -14,9 +14,18 @@ pub struct Client {
 
 impl Client {
     pub fn new(base: &str, token: Option<&str>) -> anyhow::Result<Self> {
+        Self::with_timeout(base, token, std::time::Duration::from_secs(30))
+    }
+
+    /// A client for calls that take longer than 30 s, such as an AI draft.
+    pub fn with_timeout(
+        base: &str,
+        token: Option<&str>,
+        timeout: std::time::Duration,
+    ) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("rustapex-cli/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout(timeout)
             .build()?;
         Ok(Self {
             http,
@@ -58,6 +67,26 @@ impl Client {
             req = req.json(b);
         }
         Ok(self.send(req).await?.json().await?)
+    }
+
+    /// Posts JSON and returns the answer with its status; only 422 is returned as an answer,
+    /// other failures are errors like [`Self::post_json`].
+    pub async fn post_json_or_invalid(
+        &self,
+        path: &str,
+        body: &Value,
+    ) -> anyhow::Result<(StatusCode, Value)> {
+        let res = self
+            .request(Method::POST, path)
+            .json(body)
+            .send()
+            .await
+            .with_context(|| format!("connecting to {}", self.base))?;
+        if res.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            return Ok((res.status(), res.json().await?));
+        }
+        let res = check(res).await?;
+        Ok((res.status(), res.json().await?))
     }
 
     pub async fn patch_json(&self, path: &str, body: &Value) -> anyhow::Result<Value> {

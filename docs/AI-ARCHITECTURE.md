@@ -3,8 +3,10 @@
 AI is not a chatbot bolted on. It operates **on metadata through constrained tools**, and its
 output goes through exactly the same validation as anything a human writes.
 
-> Status: design only. The foundations AI depends on — a strict JSON Schema, semantic validation
-> with precise error paths, draft/publish separation and idempotent import — are in place in WP-00.
+> Status: drafts through the API and CLI since Phase 5 Session 31 (E13-001,
+> [ADR-0042](adr/0042-ai-drafts.md)): `POST /api/v1/ai/applications`,
+> `POST /api/v1/applications/{slug}/ai` and `rustapex app ai`, off unless the server has a
+> provider (`RUSTAPEX_AI_PROVIDER`). The Builder dialog with a diff preview is Session 32.
 
 ## Use cases
 
@@ -36,7 +38,11 @@ after a bounded number of attempts the user sees the remaining issues.
 2. AI writes **drafts only**; publishing is a human action (and audited).
 3. AI sees schema, metadata and table structure — not business data — unless the user explicitly
    grants it for a task.
-4. Provider integration is a plugin (`AI` plugin type); no provider is hard-wired.
+4. Provider integration sits behind a trait (`rustapex-ai`): Anthropic through its official SDK,
+   any OpenAI-compatible API (local models included), and a fake provider for tests; no
+   provider is hard-wired, and none is on by default.
+5. Some parts are a person's to change, whatever the prompt says: datasources, the application's
+   id and slug, sign-in, row policies, the REST API and plugin steps (ADR-0042).
 
 ## Example
 

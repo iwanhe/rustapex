@@ -45,6 +45,7 @@ struct Inner {
     environment: EnvironmentConfig,
     metrics: crate::telemetry::metrics::Metrics,
     files: crate::files::FileStore,
+    ai: Option<crate::ai::Ai>,
 }
 
 /// Builds an [`AppState`]; every setting has a production default.
@@ -58,9 +59,17 @@ pub struct AppStateBuilder {
     outbound: OutboundPolicy,
     environment: EnvironmentConfig,
     files: Option<crate::files::FileStore>,
+    ai: Option<Arc<dyn rustapex_ai::Provider>>,
 }
 
 impl AppStateBuilder {
+    /// The AI provider of draft generation (E13-001); without one AI is off.
+    #[must_use]
+    pub fn ai(mut self, provider: Arc<dyn rustapex_ai::Provider>) -> Self {
+        self.ai = Some(provider);
+        self
+    }
+
     /// Where uploaded files go and how uploads are checked (E06-015; default: a temporary
     /// directory, no scanner, a per-process link secret).
     #[must_use]
@@ -151,6 +160,7 @@ impl AppStateBuilder {
                 files: self
                     .files
                     .unwrap_or_else(crate::files::FileStore::temporary),
+                ai: self.ai.map(crate::ai::Ai::new),
             }),
         }
     }
@@ -175,6 +185,7 @@ impl AppState {
             outbound: OutboundPolicy::default(),
             environment: EnvironmentConfig::default(),
             files: None,
+            ai: None,
         }
     }
 
@@ -188,6 +199,11 @@ impl AppState {
     #[must_use]
     pub fn with_secrets(pool: PgPool, secrets: Arc<dyn SecretResolver>) -> Self {
         Self::builder(pool).secrets(secrets).build()
+    }
+
+    /// The AI provider and its concurrency limit, when AI is on (E13-001).
+    pub(crate) fn ai(&self) -> Option<&crate::ai::Ai> {
+        self.inner.ai.as_ref()
     }
 
     /// File storage of file items (E06-015).
