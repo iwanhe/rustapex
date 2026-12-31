@@ -2,7 +2,8 @@
 //!
 //! The runtime never talks to a concrete database driver directly; it goes through
 //! [`DatabaseAdapter`]. PostgreSQL is the first implementation (`rustapex-db-postgres`);
-//! Oracle and others follow as separate crates so their driver dependencies stay optional.
+//! Oracle (`rustapex-db-oracle`, read-only, ADR-0041) and others are separate crates so their
+//! driver dependencies stay optional.
 //!
 //! Data access is **always parameterised** (ADR-0008): SQL text and values travel separately
 //! in a [`QueryRequest`]; values are typed [`Value`]s bound by the driver. Metadata SQL uses
@@ -71,6 +72,8 @@ impl std::fmt::Display for ConstraintKind {
 #[serde(rename_all = "snake_case")]
 pub enum Dialect {
     Postgres,
+    /// Oracle Database 19c and later (ADR-0041).
+    Oracle,
 }
 
 impl Dialect {
@@ -79,6 +82,7 @@ impl Dialect {
     pub fn placeholder(self, index: usize) -> String {
         match self {
             Self::Postgres => format!("${index}"),
+            Self::Oracle => format!(":{index}"),
         }
     }
 
@@ -87,6 +91,8 @@ impl Dialect {
     pub fn max_identifier_len(self) -> usize {
         match self {
             Self::Postgres => 63,
+            // Oracle 12.2 and later (long identifiers); older releases are not supported.
+            Self::Oracle => 128,
         }
     }
 
@@ -115,6 +121,11 @@ impl Dialect {
         }
         match self {
             Self::Postgres => Ok(format!("\"{}\"", ident.replace('"', "\"\""))),
+            // Oracle cannot escape a double quote inside a quoted identifier at all.
+            Self::Oracle if ident.contains('"') => Err(DatabaseError::InvalidRequest(
+                "identifier must not contain a double quote".to_owned(),
+            )),
+            Self::Oracle => Ok(format!("\"{ident}\"")),
         }
     }
 
@@ -344,6 +355,29 @@ mod tests {
         assert!(pg.quote_ident("a\0b").is_err());
         assert!(pg.quote_ident(&"x".repeat(64)).is_err());
         assert!(pg.quote_ident(&"x".repeat(63)).is_ok());
+    }
+
+    #[test]
+    fn oracle_placeholders_and_identifiers() {
+        let ora = Dialect::Oracle;
+        assert_eq!(ora.placeholder(1), ":1");
+        assert_eq!(ora.placeholder(12), ":12");
+        assert_eq!(ora.quote_ident("ORDERS").unwrap(), r#""ORDERS""#);
+        assert_eq!(ora.quote_ident("select").unwrap(), r#""select""#);
+        assert_eq!(
+            ora.quote_qualified(Some("HR"), "EMPLOYEES").unwrap(),
+            r#""HR"."EMPLOYEES""#
+        );
+        assert!(ora.quote_ident(&"X".repeat(128)).is_ok());
+        assert!(ora.quote_ident(&"X".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn oracle_refuses_quotes_and_nul_in_identifiers() {
+        let ora = Dialect::Oracle;
+        for input in [r#"a"b"#, r#"x" or 1=1 --"#, r#"""#, "", "a\0b"] {
+            assert!(ora.quote_ident(input).is_err(), "{input:?}");
+        }
     }
 
     #[test]

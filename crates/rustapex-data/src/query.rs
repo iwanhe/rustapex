@@ -89,6 +89,7 @@ fn render_sql(
 ) -> Result<RenderedQuery, DataError> {
     let compatible = match (query.dialect, dialect) {
         (SqlDialect::Postgres, Dialect::Postgres) => true,
+        (SqlDialect::Postgres, Dialect::Oracle) => false,
     };
     if !compatible {
         return Err(DataError::Unsupported(format!(
@@ -259,6 +260,7 @@ fn condition(
                 "strpos(lower({column}::text), lower({}::text)) > 0",
                 operand()?
             ),
+            Dialect::Oracle => return Err(oracle_not_yet()),
         },
         FilterOperator::IsNull if filter.bind.is_none() && filter.value.is_none() => {
             format!("{column} is null")
@@ -273,6 +275,12 @@ fn condition(
             )));
         }
     })
+}
+
+/// Runtime SQL for Oracle datasources is Session 30 of Phase 5 (ADR-0041); until then the
+/// Oracle-specific parts of generated SQL refuse instead of emitting PostgreSQL syntax.
+pub(crate) fn oracle_not_yet() -> DataError {
+    DataError::Unsupported("runtime queries on Oracle datasources are not available yet".to_owned())
 }
 
 fn item_param(page: &Page, bind: &str) -> Result<ParamSource, DataError> {

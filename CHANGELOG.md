@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Oracle adapter, read-only proof of concept (E05-010, #73, ADR-0041):
+  - **Driver.** New crate `rustapex-db-oracle` on `oracledb`, Oracle's pure-Rust driver (pinned
+    `=26.0.0-beta.7`): no Oracle Client libraries are needed. Blocking calls run on Tokio's
+    blocking pool with the adapter's own pool (acquire timeout, idle connections pinged).
+  - **Read-only.** Only queries reach the database; `execute` and scripts are refused;
+    transactions run as `set transaction read only`. The datasource user should hold `READ`
+    grants only.
+  - **Types.** NUMBER, BINARY_DOUBLE, VARCHAR2, CLOB, DATE, TIMESTAMP, TIMESTAMP WITH TIME ZONE,
+    BOOLEAN and RAW map to RustAPEX values; other types are refused with the column's name.
+  - **Discovery.** Tables, views, columns, primary keys and single-column foreign keys from the
+    `ALL_*` views; `describe_query` parses without running.
+  - **Dialect.** `Dialect::Oracle` (`:n` placeholders, 128-byte identifiers, names with a double
+    quote refused). The runtime does not use Oracle datasources yet (Session 30).
+  - **CI** runs the adapter tests against Oracle Database 23ai Free and 21c XE (`ORACLE_URL`).
+
 - CI calls the reusable application workflow (`rustapex-app.yml`) on `examples/git-deploy` and
   checks the package artifact it uploads, so changes to that workflow are tested before an
   application repository uses them.

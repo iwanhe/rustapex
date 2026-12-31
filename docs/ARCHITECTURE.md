@@ -25,7 +25,7 @@
 │  Metadata engine (rustapex-metadata): parse → JSON Schema →       │
 │  semantic checks → canonical document + SHA-256                   │
 │  Platform store (server::store): versions, publish, audit (SQLx)  │
-│  Adapter layer (rustapex-db trait, rustapex-db-postgres)          │
+│  Adapter layer (rustapex-db trait, rustapex-db-postgres, -oracle) │
 └───────────────────────────────┬──────────────────────────────────┘
                                 ▼
                    PostgreSQL — platform database
@@ -50,6 +50,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-metadata` | Typed application definition, JSON Schema + semantic validation, checksum, YAML/JSON I/O | ✅ |
 | `rustapex-db` | `DatabaseAdapter` trait: health, table discovery, parameterised `query`/`execute`; typed `Value`s; `NamedQuery` (`:NAME` → positional); transactions in E05-008 | ✅ |
 | `rustapex-db-postgres` | PostgreSQL adapter, connection pool, embedded platform migrations | ✅ |
+| `rustapex-db-oracle` | Read-only Oracle adapter (E05-010, ADR-0041): Oracle's pure-Rust driver `oracledb` (no client libraries) on Tokio's blocking pool, own pool with acquire timeout, queries only, read-only transactions, `ALL_*` discovery; not yet used by the runtime (Session 30) | ◐ |
 | `rustapex-auth` | Platform users, Argon2id password hashing + policy, server-side sessions (hashed tokens, idle/absolute expiry, rotation, revocation), session cookie helpers | ✅ |
 | `rustapex-workflow` | Workflow engine (E09-002): instances, tasks and the append-only event trail in the platform database; submit, approve, reject, return and cancel as locked, idempotent transactions; route conditions on the submitted row; status written to the subject row through a `SubjectResolver` | ✅ |
 | `rustapex-jobs` | Background jobs (E11-004, ADR-0026): PostgreSQL queue claimed with `for update skip locked` under a lease, fenced completion, exponential backoff and dead jobs, slot schedules deduplicated across replicas, `job_events` trail, workers with handler timeouts | ✅ |
@@ -63,7 +64,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time
-and no value): `runtime`, `renderer`, `components`, `db-oracle`, `security`, `auth`,
+and no value): `runtime`, `renderer`, `components`, `security`, `auth`,
 `session`, `actions`, `validation`, `workflow`, `rest`, `audit`, `storage`,
 `observability`, `schema`. Today the JSON Schema lives in `/schema` and is embedded by
 `rustapex-metadata`; audit writes live in the platform store.

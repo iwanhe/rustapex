@@ -5,7 +5,7 @@
 | R01 | Scope too large | Critical | Fixed MVP scope (ROADMAP), capability milestones | Scope guard documented |
 | R02 | Metadata schema churn | High | `schema_version`, migrations, generated TS types | Versioned v1.0, CI drift check |
 | R03 | Dynamic SQL security | Critical | Bind variables, query builder, SQL validation | Policy in ADR-0008; identifiers restricted by schema |
-| R04 | Oracle compatibility complexity | High | Separate adapter crate | Adapter trait in place |
+| R04 | Oracle compatibility complexity | High | Separate adapter crate | Read-only adapter crate (ADR-0041); runtime SQL per dialect in Phase 5 |
 | R05 | Page Designer complexity | High | Constrained canvas first | Spec in PAGE-DESIGNER.md |
 | R06 | Runtime component inconsistency | High | One component contract (schema ↔ Rust ↔ TS registry) | Registry test covers all schema types |
 | R07 | Arbitrary code execution | Critical | No unrestricted code in metadata | Enforced + tested (ADR-0005) |
@@ -15,5 +15,5 @@
 | R11 | Metadata not Git-friendly | High | YAML export, canonical form | Round trip verified by checksum |
 | R12 | Invalid AI-generated metadata | High | Schema + security validator | Same pipeline AI will use |
 | R13 | Multi-tenant security | Critical | Tenant isolation testing | Workspace column on every tenant table |
-| R14 | Oracle driver complexity | High | Early POC, optional adapter | Phase 5 / E05-010 |
+| R14 | Oracle driver complexity | High | Early POC, optional adapter | POC on Oracle's pure-Rust driver, pinned beta, tested on 23ai and 21c in CI (ADR-0041) |
 | R15 | Becoming an APEX clone | High | Focus on modern enterprise use cases | Product vision |
