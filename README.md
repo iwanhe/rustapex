@@ -7,14 +7,15 @@ RustAPEX is a low-code / high-productivity platform inspired by Oracle APEX, red
 modern, open, database-agnostic and AI-ready architecture. Applications are **versioned,
 schema-validated metadata**; a single Rust runtime serves any number of them.
 
-> **Status: `0.5.0` — Developer Ecosystem (Phase 4).** Applications are built in the browser
+> **Status: `0.6.0` — AI & Migration (Phase 5).** Applications are built in the browser
 > (pages, menu, Page Designer, CRUD generator, publish and roll back) and run with sign-in, roles,
 > row policies, real PostgreSQL data, validation, LOVs, dynamic actions, approval workflows, audit
-> and a REST API. Phase 4 added deployment from Git with packages, environments, an approval gate
-> for production and rollback, signed releases with a Helm chart, metrics and tracing, editable
-> grids, file upload, charts and KPIs, tabs, cards and modals, themes, action plugins over HTTP,
-> and a draft preview with data in the Builder. AI generation and migration from Oracle APEX are
-> next ([Phase 5](ROADMAP.md)). Not for production use yet.
+> and a REST API, deployed from Git with environments, approval and rollback. Phase 5 added
+> read-only Oracle datasources for reports, charts, KPIs, cards and lists of values, AI drafts of
+> applications and pages (off by default, validated, never published), and migration from Oracle
+> APEX: an export analyzer with a migration report in five categories, an importer to a draft
+> that always validates, and a versioned JSON contract of the report for APEX2NEXT. The beta is
+> next ([roadmap](ROADMAP.md)). Not for production use yet.
 
 ## What works today
 
@@ -35,6 +36,9 @@ schema-validated metadata**; a single Rust runtime serves any number of them.
 | Releases: images on GHCR, CLI binaries, Helm chart, CycloneDX SBOMs, keyless signatures | [`docs/RELEASING.md`](docs/RELEASING.md), [`deploy/helm/rustapex`](deploy/helm/rustapex) |
 | Prometheus metrics, OpenTelemetry tracing, k6 benchmark, OpenAPI document of the platform API | `RUSTAPEX_METRICS_BIND`, [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/api/openapi.json`](docs/api/openapi.json) |
 | Editable grids, file upload and storage, charts and KPIs, tabs, cards and modals, themes, action plugins over HTTP | [`docs/adr/0037-editable-grids-and-file-storage.md`](docs/adr/0037-editable-grids-and-file-storage.md), [`docs/adr/0038-dashboards-layout-regions-and-themes.md`](docs/adr/0038-dashboards-layout-regions-and-themes.md), [`docs/adr/0039-action-plugins-over-http.md`](docs/adr/0039-action-plugins-over-http.md) |
+| Oracle datasources, read-only: reports, interactive reports, charts, KPIs, cards and lists of values over Oracle tables (23ai and 21c tested) | [`docs/adr/0041-oracle-adapter.md`](docs/adr/0041-oracle-adapter.md) |
+| AI drafts of applications and pages through the API, `rustapex app ai` and the Builder, with a diff to review; off by default, never published | [`docs/adr/0042-ai-drafts.md`](docs/adr/0042-ai-drafts.md), [`docs/adr/0043-ai-review-in-the-builder.md`](docs/adr/0043-ai-review-in-the-builder.md) |
+| Oracle APEX migration: export analyzer with a report in five categories, importer to a valid draft, JSON report contract for APEX2NEXT | `rustapex apex analyze`, `import`, `check`, [`docs/APEX-MIGRATION.md`](docs/APEX-MIGRATION.md) |
 | Purchase Request reference application: report, form, table LOV, validation, roles, audit | [`examples/purchase-request`](examples/purchase-request/README.md) |
 | `/health` and `/ready` probes, Docker Compose stack, CI with an end-to-end smoke test and Playwright browser tests | [`deploy/`](deploy), [`.github/workflows`](.github/workflows), [`tests/e2e`](tests/e2e) |
 

@@ -12,7 +12,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.3.0 | Builder alpha (Phase 2) ✅ |
 | 0.4.0 | Enterprise essentials (Phase 3) ✅ |
 | 0.5.0 | Developer ecosystem, feature-complete MVP (Phase 4) ✅ |
-| 0.6.0 | AI & migration (Phase 5) |
+| 0.6.0 | AI & migration (Phase 5) ✅ |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
 
@@ -209,7 +209,7 @@ Carried forward:
 - inspector editors for grid, file, chart, KPI, cards and modal options, and a theme editor
   (ADR-0037, ADR-0038, #186).
 
-## Phase 5 — AI & Migration
+## Phase 5 — AI & Migration ✅ `0.6.0`
 
 AI application/page generation (schema- and security-validated) · Oracle adapter (POC first) ·
 APEX metadata analysis and importer · migration assistant (with PANDAWA / APEX2NEXT).
@@ -298,6 +298,20 @@ Progress:
   | A sample APEX export produces a migration report with categorised defects | `rustapex-apex` tests `sample.rs` and `contract.rs`; steps "Phase 5 acceptance: APEX migration report" (Rust job) |
   | A read-only report runs over a table in Oracle Database Free | test `oracle_datasource` (Oracle job, 23ai Free and 21c XE) |
   | The application imported from the sample validates and its pages open | step "Phase 5 acceptance: import the APEX sample" (Rust job); test `oracle_import` (Oracle job) |
+
+Delivered in 0.6.0 (milestone closed with 10 issues, Sessions 29 to 35, ADR-0041 to ADR-0046):
+read-only Oracle datasources on Oracle's pure-Rust driver, AI drafts through the API, the CLI and
+the Builder with a diff to review, the APEX export analyzer and its migration report, the APEX
+importer, and the versioned JSON contract of the report for APEX2NEXT. Each acceptance criterion
+has its check in CI, listed above.
+
+Carried forward:
+
+- writing to Oracle datasources (forms and editable grids), and Oracle 19c in CI (tested by hand,
+  ADR-0041);
+- readable YAML exports and APEXlang as importer input; converting PL/SQL stays manual
+  (ADR-0044, ADR-0045);
+- the Phase 4 items in the backlog (#183 to #186).
 
 ## MVP scope guard (release 0.5)
 

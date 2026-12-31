@@ -608,7 +608,7 @@
     }
   ],
   "format": "rustapex-apex-analysis",
-  "generator": "rustapex 0.5.0",
+  "generator": "rustapex 0.6.0",
   "source": {
     "calls": 48,
     "files": [
