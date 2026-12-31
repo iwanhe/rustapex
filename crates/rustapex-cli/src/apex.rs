@@ -55,6 +55,15 @@ pub enum ApexCommand {
         #[arg(long)]
         notes: Option<PathBuf>,
     },
+    /// Check that a JSON migration report meets the contract with tools that read it, such as
+    /// APEX2NEXT: its JSON Schema (`schema/apex-analysis/v1`), counts that add up, findings in
+    /// the files read. Exits with status 1 and lists every problem otherwise.
+    Check {
+        /// The report, as `rustapex apex analyze --format json` wrote it.
+        report: PathBuf,
+    },
+    /// Print the JSON Schema of the migration report (version 1).
+    Schema,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -164,6 +173,33 @@ pub fn run(cmd: ApexCommand) -> anyhow::Result<ExitCode> {
                 report.summary.total,
             );
             Ok(ExitCode::SUCCESS)
+        }
+        ApexCommand::Schema => {
+            print!("{}", rustapex_apex::SCHEMA_V1);
+            Ok(ExitCode::SUCCESS)
+        }
+        ApexCommand::Check { report } => {
+            let text = std::fs::read_to_string(&report)
+                .with_context(|| format!("cannot read {}", report.display()))?;
+            let value: serde_json::Value = serde_json::from_str(&text)
+                .with_context(|| format!("{} is not JSON", report.display()))?;
+            match rustapex_apex::check_report(&value) {
+                Ok(()) => {
+                    eprintln!(
+                        "✔ {} meets the migration report contract (version {})",
+                        report.display(),
+                        rustapex_apex::VERSION
+                    );
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(problems) => {
+                    for p in &problems {
+                        eprintln!("✘ {p}");
+                    }
+                    eprintln!("{} problem(s) in {}", problems.len(), report.display());
+                    Ok(ExitCode::from(1))
+                }
+            }
         }
         ApexCommand::Analyze {
             path,

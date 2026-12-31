@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 pub use analyze::{ApplicationInfo, Category, Finding};
 pub use import::{DatasourceKind, ImportError, ImportOptions, Imported, Note, import};
 pub use parse::{Call, Expr, calls};
-pub use report::{Counts, FORMAT, Report, Source, VERSION};
+pub use report::{Counts, FORMAT, Report, SCHEMA_V1, Source, VERSION, check as check_report};
 
 /// The largest export read, all files together.
 pub const MAX_BYTES: u64 = 256 * 1024 * 1024;

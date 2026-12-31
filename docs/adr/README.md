@@ -50,5 +50,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0043](0043-ai-review-in-the-builder.md) | The Builder reviews an AI change as a diff, and the reviewed document is what is saved | Accepted |
 | [0044](0044-apex-export-analyzer.md) | The APEX analyzer reads the SQL export without running it and reports in five categories | Accepted |
 | [0045](0045-apex-importer.md) | The APEX importer writes a draft that always validates and lists what it left out | Accepted |
+| [0046](0046-migration-report-contract.md) | The migration report is a versioned JSON contract with a schema, an example and a checker | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

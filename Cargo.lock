@@ -2527,6 +2527,7 @@ dependencies = [
 name = "rustapex-apex"
 version = "0.5.0"
 dependencies = [
+ "jsonschema",
  "rustapex-metadata",
  "serde",
  "serde_json",

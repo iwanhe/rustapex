@@ -46,6 +46,17 @@ jobs:
         run: |
           python3 tests/perf/seed.py --write "$RUNNER_TEMP/bench" --apps 2 --pages 100
           cargo run --locked -q -p rustapex-cli -- app validate "$RUNNER_TEMP"/bench/*.json
+      - name: "Phase 5 acceptance: APEX migration report (E13-002, E13-004)"
+        run: |
+          cargo run --locked -q -p rustapex-cli -- apex analyze examples/apex/f100.sql \
+            --format json -o "$RUNNER_TEMP/f100.report.json"
+          cargo run --locked -q -p rustapex-cli -- apex check "$RUNNER_TEMP/f100.report.json"
+          cargo run --locked -q -p rustapex-cli -- apex check examples/apex/f100.report.json
+      - name: "Phase 5 acceptance: import the APEX sample (E13-003)"
+        run: |
+          cargo run --locked -q -p rustapex-cli -- apex import examples/apex/f100.sql \
+            -o "$RUNNER_TEMP/f100.app.yaml"
+          cargo run --locked -q -p rustapex-cli -- app validate "$RUNNER_TEMP/f100.app.yaml"
       - name: Release build
         run: cargo build --workspace --release --locked
 

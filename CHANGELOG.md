@@ -46,6 +46,16 @@ All notable changes to this project are documented here. The format follows
     `serde_json`'s `preserve_order`, so JSON objects in API answers keep their written order
     (the committed OpenAPI document was regenerated).
 
+- Migration report contract for APEX2NEXT (E13-004, #77, ADR-0046):
+  - **JSON Schema** `schema/apex-analysis/v1/report.schema.json` for the `rustapex-apex-analysis`
+    v1 report; fields may be added within version 1, never removed or changed in meaning.
+  - **Example** `examples/apex/f100.report.json`, generated from the sample export and kept
+    current by a test.
+  - **`rustapex apex check <report.json>`** checks a report against the schema and that its
+    counts and files add up; `rustapex apex schema` prints the schema.
+  - **CI** runs Phase 5's APEX acceptance as steps of their own: analyze, check, import,
+    validate.
+
 - APEX importer (E13-003, #76, ADR-0045):
   - **`rustapex apex import <export>`** writes a RustAPEX application draft (YAML or JSON) that
     always validates; `rustapex app import` creates it. What is left out or changed is listed,
