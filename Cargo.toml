@@ -34,14 +34,14 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 clap = { version = "4", features = ["derive", "env"] }
 getrandom = "0.4"
-base64 = "0.22"
+base64 = "0.23"
 hmac = "0.13"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 http-body-util = "0.1"
 # SMTP client for notifications (E11-005): rustls, no native TLS, no HTML templating.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
-jsonschema = { version = "0.66", default-features = false }
+jsonschema = { version = "0.67", default-features = false }
 # IANA time zone names, with the database bundled so validation does not depend on the host.
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
@@ -63,8 +63,8 @@ tower-http = { version = "0.7", features = ["trace", "request-id", "set-header",
 tracing = "0.1"
 url = "2"
 # OpenAPI documents of application REST APIs (E11-001), built with its builder types.
-utoipa = { version = "5", features = ["preserve_order", "preserve_path_order"] }
-utoipa-axum = "0.2"
+utoipa = { version = "6", features = ["preserve_order", "preserve_path_order"] }
+utoipa-axum = "0.3"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }
