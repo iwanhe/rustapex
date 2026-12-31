@@ -45,5 +45,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0038](0038-dashboards-layout-regions-and-themes.md) | Dashboards read rows like reports, layout regions hold regions, and themes are tokens | Accepted |
 | [0039](0039-action-plugins-over-http.md) | Action plugins are signed HTTP calls, declared in a manifest and granted by an administrator | Accepted |
 | [0040](0040-preview-data-shared-undo-master-detail.md) | The preview reads data as its viewer would, undo covers the whole Builder, and the generator lists detail rows | Accepted |
+| [0041](0041-oracle-adapter.md) | Oracle datasources go through Oracle's pure-Rust driver and are read-only | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

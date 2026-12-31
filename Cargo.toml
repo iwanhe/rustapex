@@ -65,6 +65,9 @@ url = "2"
 # OpenAPI documents of application REST APIs (E11-001), built with its builder types.
 utoipa = { version = "6", features = ["preserve_order", "preserve_path_order"] }
 utoipa-axum = "0.3"
+# Oracle's own pure-Rust driver (no Oracle Client libraries). Pinned exactly while it is a beta
+# (ADR-0041); only `rustapex-db-oracle` uses it.
+oracledb = { version = "=26.0.0-beta.7", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }

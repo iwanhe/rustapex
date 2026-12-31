@@ -49,6 +49,40 @@ jobs:
       - name: Release build
         run: cargo build --workspace --release --locked
 
+  oracle:
+    # E05-010 / ADR-0041: the read-only Oracle adapter against Oracle Database 23ai Free and 21c
+    # Express Edition (one release before native BOOLEAN). 19c is tested by hand (ADR-0041).
+    name: Rust · Oracle adapter (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Oracle Database 23ai Free
+            image: gvenzl/oracle-free:23-slim-faststart
+            service: FREEPDB1
+          - name: Oracle Database 21c XE
+            image: gvenzl/oracle-xe:21-slim-faststart
+            service: XEPDB1
+    services:
+      oracle:
+        image: ${{ matrix.image }}
+        env:
+          ORACLE_PASSWORD: oracle
+          APP_USER: rustapex
+          APP_USER_PASSWORD: rustapex
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh
+          --health-interval 10s --health-timeout 5s --health-retries 60
+    env:
+      ORACLE_URL: oracle://rustapex:rustapex@localhost:1521/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml, caches cargo
+      - name: Test the Oracle adapter
+        run: cargo test -p rustapex-db-oracle --locked
+
   web:
     name: Web · lint, typecheck, test, build
     runs-on: ubuntu-latest

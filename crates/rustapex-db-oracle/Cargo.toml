@@ -1,0 +1,28 @@
+[package]
+name = "rustapex-db-oracle"
+description = "Read-only Oracle Database adapter for RustAPEX (proof of concept, ADR-0041)"
+version.workspace = true
+edition.workspace = true
+# The Oracle driver needs Rust 1.89; only this crate and binaries built with the `oracle`
+# feature need it.
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+oracledb.workspace = true
+rust_decimal.workspace = true
+rustapex-db.workspace = true
+time.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+
+[dev-dependencies]
+oracledb.workspace = true
+time = { workspace = true, features = ["macros"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -145,6 +145,22 @@ fn invalid_sql_is_refused_at_render_time_too() {
     }
 }
 
+/// Until the runtime renders Oracle SQL (Phase 5, Session 30; ADR-0041), PostgreSQL statements
+/// and PostgreSQL-only syntax are refused for an Oracle datasource instead of being sent there.
+#[test]
+fn postgres_sql_is_not_rendered_for_oracle() {
+    let err = render_query(Dialect::Oracle, &page(), &sql("select a from t"), &[]).unwrap_err();
+    assert!(matches!(err, DataError::Unsupported(_)), "{err}");
+
+    let contains: Query = serde_json::from_value(serde_json::json!({
+        "type": "query_builder", "source": { "table": "T" }, "select": ["A"],
+        "filters": [ { "column": "A", "operator": "contains", "value": "x" } ]
+    }))
+    .unwrap();
+    let err = render_query(Dialect::Oracle, &page(), &contains, &[]).unwrap_err();
+    assert!(matches!(err, DataError::Unsupported(_)), "{err}");
+}
+
 #[test]
 fn binds_must_name_items_on_the_page() {
     let err = render_query(

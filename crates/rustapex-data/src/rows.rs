@@ -46,6 +46,7 @@ impl RowCondition {
             Dialect::Postgres => format!(
                 "{column}::text = any (array(select jsonb_array_elements_text({param}::text::jsonb)))"
             ),
+            Dialect::Oracle => return Err(crate::query::oracle_not_yet()),
         })
     }
 }
