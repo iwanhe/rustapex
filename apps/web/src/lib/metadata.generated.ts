@@ -2,58 +2,27 @@
 
 /**
  * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "identifier".
  */
 export type Identifier = string;
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "label".
- */
 export type Label = string;
 /**
  * URL-safe identifier: lowercase letters, digits and single hyphens.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "slug".
  */
 export type Slug = string;
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "semver".
- */
 export type Semver = string;
 /**
  * Plain text. Always output-encoded by the renderer; HTML is never interpreted.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "plain_text".
  */
 export type PlainText = string;
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "role_name".
- */
 export type RoleName = string;
 /**
  * Name of an environment variable / secret holding the connection string.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "secret_name".
  */
 export type SecretName = string;
 /**
  * Database column or table name (unquoted identifier).
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "column_name".
  */
 export type ColumnName = string;
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "lov".
- */
 export type Lov =
   | {
       /**
@@ -131,71 +100,38 @@ export type Lov =
             }
           ];
     }
+  /**
+   * A list read from a query (schema 1.1): the first selected column is the label, the second the stored value. Bind variables name items on the same page or `:APP_USER`.
+   */
   | {
       datasource: Identifier;
       query: Query;
     };
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "query".
- */
 export type Query = SqlQuery | QueryBuilder;
 /**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "validation".
+ * Plugin id (schema 1.7): lowercase identifiers joined by dots, e.g. `example.notify`.
  */
-export type Validation = {
-  id: Identifier;
-  type: "required" | "min_length" | "max_length" | "greater_than" | "less_than" | "range" | "pattern" | "email";
-  item: Identifier;
-  value?: string | number;
-  min?: number;
-  max?: number;
-  message?: PlainText;
-};
+export type PluginId = string;
 /**
  * Qualified page item name used as a bind variable, e.g. P10_DEPARTMENT for item `department` on page 10, APP_USER for the signed-in user's name, or in a REST endpoint (schema 1.4) one of its parameters, e.g. department.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "bind_name".
  */
 export type BindName = string;
 /**
  * Platform user name (lower case).
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "username".
  */
 export type Username = string;
 /**
  * The next step: a step id, or routes tried in order. Every route but the last has a `when` condition; the last has none and is the default.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_next".
  */
 export type WorkflowNext = Identifier | [WorkflowRoute, ...WorkflowRoute[]];
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "order_by".
- */
 export type OrderBy = {
   column: ColumnName;
   direction?: "asc" | "desc";
 }[];
 /**
  * A colour as `#rrggbb`.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "color".
  */
 export type Color = string;
-/**
- * Plugin id (schema 1.7): lowercase identifiers joined by dots, e.g. `example.notify`.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "plugin_id".
- */
-export type PluginId = string;
 
 /**
  * Metadata schema v1.7 (1.0 to 1.6 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
@@ -230,10 +166,6 @@ export interface RustAPEXApplicationDefinition {
    */
   themes?: Theme[];
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "application".
- */
 export interface Application {
   id: Identifier;
   name: Label;
@@ -241,14 +173,14 @@ export interface Application {
   version: Semver;
   description?: PlainText;
   /**
-   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   * Page id opened at the application root. Defaults to the first page.
    */
-  home_page?: string;
+  home_page?: Identifier;
   settings?: {
     /**
-     * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+     * The theme the runtime uses: `default`, or (schema 1.6) the id of one of `themes`.
      */
-    theme?: string;
+    theme?: Identifier;
     timezone?: string;
     locale?: string;
   };
@@ -468,19 +400,11 @@ export interface Application {
     }[];
   };
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "datasource".
- */
 export interface Datasource {
   type: "postgres";
   connection_secret: SecretName;
   description?: PlainText;
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "page".
- */
 export interface Page {
   id: Identifier;
   page_number: number;
@@ -497,9 +421,6 @@ export interface Page {
 }
 /**
  * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "authorization".
  */
 export interface Authorization {
   /**
@@ -507,10 +428,6 @@ export interface Authorization {
    */
   roles: [RoleName, ...RoleName[]];
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "region".
- */
 export interface Region {
   id: Identifier;
   /**
@@ -541,9 +458,9 @@ export interface Region {
   source?: TableSource | QuerySource;
   authorization?: Authorization;
   /**
-   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   * Workflow history regions only (schema 1.2): the workflow whose approval trail the region shows for the record the page's form region opened.
    */
-  workflow?: string;
+  workflow?: Identifier;
   /**
    * Report regions only: links every row to a page with a form region, which opens the row's record (the row's primary key is passed as `?key=`).
    */
@@ -556,9 +473,9 @@ export interface Region {
    */
   grid?: {
     /**
-     * Database column or table name (unquoted identifier).
+     * Master-detail: the grid's rows are those whose column equals the record key of the page's form region, and new rows get that key. Without it the grid edits the table's rows (row policies apply).
      */
-    parent_column?: string;
+    parent_column?: ColumnName;
     /**
      * Rows can be added (default true).
      */
@@ -599,9 +516,9 @@ export interface Region {
   kpi?: {
     value_column: ColumnName;
     /**
-     * Database column or table name (unquoted identifier).
+     * A column whose value is shown under the figure, e.g. a period.
      */
-    caption_column?: string;
+    caption_column?: ColumnName;
     /**
      * Number format mask of the figure.
      */
@@ -632,10 +549,6 @@ export interface Region {
    */
   regions?: Region[];
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "item".
- */
 export interface Item {
   name: Identifier;
   type: "text" | "textarea" | "number" | "date" | "checkbox" | "select" | "hidden" | "display_only" | "lov" | "file";
@@ -666,10 +579,6 @@ export interface Item {
   };
   authorization?: Authorization;
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "button".
- */
 export interface Button {
   name: string;
   label?: Label;
@@ -678,19 +587,25 @@ export interface Button {
   style?: "primary" | "secondary" | "danger";
   authorization?: Authorization;
 }
+export interface Validation {
+  id: Identifier;
+  type: "required" | "min_length" | "max_length" | "greater_than" | "less_than" | "range" | "pattern" | "email";
+  item: Identifier;
+  value?: string | number;
+  min?: number;
+  max?: number;
+  message?: PlainText;
+}
 /**
  * Declarative event-driven behaviour. Executed by the runtime from an allowlist; no JavaScript.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "dynamic_action".
  */
 export interface DynamicAction {
   id: Identifier;
   event: "click" | "change" | "submit" | "load" | "before_save";
   /**
-   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   * Item name or region id the event is bound to. Omit for page-level events such as load.
    */
-  target?: string;
+  target?: Identifier;
   condition?: {
     operator: "equals" | "not_equals" | "greater_than" | "less_than" | "is_null" | "is_not_null";
     value?: string | number | boolean;
@@ -719,11 +634,11 @@ export interface DynamicAction {
       /**
        * Step `plugin` (schema 1.7): the id of an installed action plugin.
        */
-      plugin?: string;
+      plugin?: PluginId;
       /**
-       * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+       * Step `plugin` (schema 1.7): the plugin action, as its manifest names it.
        */
-      action?: string;
+      action?: Identifier;
       /**
        * Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).
        */
@@ -749,11 +664,11 @@ export interface DynamicAction {
       /**
        * Step `plugin` (schema 1.7): the id of an installed action plugin.
        */
-      plugin?: string;
+      plugin?: PluginId;
       /**
-       * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+       * Step `plugin` (schema 1.7): the plugin action, as its manifest names it.
        */
-      action?: string;
+      action?: Identifier;
       /**
        * Step `plugin` (schema 1.7): the action's inputs by name, each a page item (`bind`) or a constant (`value`).
        */
@@ -765,9 +680,6 @@ export interface DynamicAction {
 }
 /**
  * One input of a plugin step (schema 1.7): a page item (`bind`, e.g. P10_PHONE, or APP_USER) or a constant (`value`), never both. A bound item is sent only when the plugin was granted `item_values`, `APP_USER` only with `user_identity`.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "plugin_input".
  */
 export interface PluginInput {
   bind?: BindName;
@@ -775,9 +687,6 @@ export interface PluginInput {
 }
 /**
  * An approval workflow (E09-001).
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow".
  */
 export interface Workflow {
   id: Identifier;
@@ -789,9 +698,9 @@ export interface Workflow {
    */
   start: {
     /**
-     * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+     * Id of the first step; must be an approval step.
      */
-    step: string;
+    step: Identifier;
     /**
      * Application roles allowed to start the workflow. Omit to allow any signed-in user of the application.
      *
@@ -814,9 +723,6 @@ export interface Workflow {
 }
 /**
  * The table row a workflow instance approves, identified by its primary key.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_subject".
  */
 export interface WorkflowSubject {
   datasource: Identifier;
@@ -824,15 +730,12 @@ export interface WorkflowSubject {
   table: ColumnName;
   primary_key: ColumnName;
   /**
-   * Database column or table name (unquoted identifier).
+   * Column the engine sets to a step's `status` when the instance enters that step. Omit to leave the row unchanged.
    */
-  status_column?: string;
+  status_column?: ColumnName;
 }
 /**
  * An approval step (assignee, on_approve, on_reject) or a terminal step (outcome).
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_step".
  */
 export interface WorkflowStep {
   id: Identifier;
@@ -853,9 +756,6 @@ export interface WorkflowStep {
 }
 /**
  * Who may act on an approval step: holders of an application role, named users, or the user named in a column of the subject row.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_assignee".
  */
 export interface WorkflowAssignee {
   role?: RoleName;
@@ -865,19 +765,12 @@ export interface WorkflowAssignee {
   users?: [Username, ...Username[]];
   column?: ColumnName;
 }
-/**
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_route".
- */
 export interface WorkflowRoute {
   when?: WorkflowCondition;
   next: Identifier;
 }
 /**
  * Compares a column of the subject row with a constant, read when the route is taken.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_condition".
  */
 export interface WorkflowCondition {
   column: ColumnName;
@@ -886,9 +779,6 @@ export interface WorkflowCondition {
 }
 /**
  * Approval steps only (E09-009): the task is due `due_in` after it is created. An overdue task is marked overdue once and, with `escalate_to`, reassigned to that role or those users.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "workflow_sla".
  */
 export interface WorkflowSla {
   /**
@@ -908,18 +798,15 @@ export interface WorkflowSla {
 }
 /**
  * Limits the rows of one table (E07-012). A row is accessible when every condition holds, or when the viewer has one of `bypass_roles`. When several policies name a table, all of them apply. A viewer without a value for an attribute sees no rows.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "row_policy".
  */
 export interface RowPolicy {
   id: Identifier;
   description?: PlainText;
   datasource: Identifier;
   /**
-   * Database column or table name (unquoted identifier).
+   * Database schema of the table. Omit to protect every table of this name.
    */
-  schema?: string;
+  schema?: ColumnName;
   table: ColumnName;
   /**
    * Application roles this policy does not limit.
@@ -966,16 +853,13 @@ export interface RowPolicy {
 }
 /**
  * The column must equal one of the viewer's values: of a user attribute, or their user name. Exactly one of `attribute` and `username`. Values are compared as text; a null column never matches.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "row_condition".
  */
 export interface RowCondition {
   column: ColumnName;
   /**
-   * Stable machine identifier: lowercase letters, digits and underscores, starting with a letter.
+   * An attribute declared in `application.security.user_attributes`.
    */
-  attribute?: string;
+  attribute?: Identifier;
   /**
    * Compare with the signed-in user's name.
    */
@@ -983,9 +867,6 @@ export interface RowCondition {
 }
 /**
  * REST API of the application (schema 1.4, E11-001, E11-002). Nothing is exposed unless it is listed here; every call needs a signed-in user or a personal API token, and the application roles named here.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "rest_api".
  */
 export interface RestApi {
   /**
@@ -999,13 +880,13 @@ export interface RestApi {
 }
 /**
  * Generated CRUD endpoints over one table: `/api/v1/rest/{app}/{name}` and `/api/v1/rest/{app}/{name}/{key}`. Row policies apply as in the runtime.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "rest_resource".
  */
 export interface RestResource {
   name: Identifier;
   description?: PlainText;
+  /**
+   * The table. `primary_key` and `columns` are required: only the listed columns are read, written, sorted and filtered.
+   */
   source: TableSource;
   /**
    * @minItems 1
@@ -1015,8 +896,14 @@ export interface RestResource {
    * Listed columns that create and update may not set (the primary key never can).
    */
   read_only_columns?: ColumnName[];
-  authorization: Authorization1;
-  write_authorization?: Authorization2;
+  /**
+   * Roles that may call the resource's operations.
+   */
+  authorization: Authorization;
+  /**
+   * Roles that may create, update and delete, when narrower than `authorization`. Callers need both.
+   */
+  write_authorization?: Authorization;
 }
 /**
  * Declarative table source.
@@ -1031,28 +918,7 @@ export interface TableSource {
   page_size?: number;
 }
 /**
- * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
- */
-export interface Authorization1 {
-  /**
-   * @minItems 1
-   */
-  roles: [RoleName, ...RoleName[]];
-}
-/**
- * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
- */
-export interface Authorization2 {
-  /**
-   * @minItems 1
-   */
-  roles: [RoleName, ...RoleName[]];
-}
-/**
  * A custom read-only endpoint over a query (E11-002): `GET /api/v1/rest/{app}/v{version}/{name}`. Its parameters come from the query string and are bound by name (`:department`), never written into the SQL. Several versions of an endpoint can be published side by side.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "rest_endpoint".
  */
 export interface RestEndpoint {
   name: Identifier;
@@ -1283,29 +1149,26 @@ export interface RestEndpoint {
         RestParameter,
         RestParameter
       ];
-  authorization: Authorization3;
+  /**
+   * Roles that may call the endpoint.
+   */
+  authorization: Authorization;
 }
 /**
  * Read-only query source for report regions (schema 1.1). Values reach the query only as bind variables.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "query_source".
  */
 export interface QuerySource {
   datasource: Identifier;
   query: Query;
   /**
-   * Database column or table name (unquoted identifier).
+   * Output column that identifies a row (needed for `row_link`).
    */
-  primary_key?: string;
+  primary_key?: ColumnName;
   order_by?: OrderBy;
   page_size?: number;
 }
 /**
  * A query-string parameter of a custom endpoint, bound as `:name` in its query.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "rest_parameter".
  */
 export interface RestParameter {
   name: Identifier;
@@ -1314,19 +1177,7 @@ export interface RestParameter {
   description?: PlainText;
 }
 /**
- * Roles allowed to access the object. Enforced server-side; hiding in the UI is not security.
- */
-export interface Authorization3 {
-  /**
-   * @minItems 1
-   */
-  roles: [RoleName, ...RoleName[]];
-}
-/**
  * A theme (schema 1.6, E12-002): tokens only, no CSS.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "theme".
  */
 export interface Theme {
   id: Identifier;
@@ -1334,24 +1185,24 @@ export interface Theme {
   colors: {
     primary: Color;
     /**
-     * A colour as `#rrggbb`.
+     * Text on the primary colour.
      */
-    on_primary: string;
+    on_primary: Color;
     background: Color;
     /**
-     * A colour as `#rrggbb`.
+     * Panels and cards.
      */
-    surface: string;
+    surface: Color;
     text: Color;
     /**
-     * A colour as `#rrggbb`.
+     * Secondary text.
      */
-    muted: string;
+    muted: Color;
     border: Color;
     /**
-     * A colour as `#rrggbb`.
+     * Errors and destructive buttons.
      */
-    danger: string;
+    danger: Color;
   };
   /**
    * Font family (default: system).
@@ -1363,25 +1214,7 @@ export interface Theme {
   radius?: "none" | "small" | "medium" | "large";
 }
 /**
- * Declarative table source.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "table_source".
- */
-export interface TableSource1 {
-  datasource: Identifier;
-  schema?: ColumnName;
-  table: ColumnName;
-  primary_key?: ColumnName;
-  columns?: ColumnName[];
-  order_by?: OrderBy;
-  page_size?: number;
-}
-/**
  * One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page, and `:APP_USER` (the signed-in user's name).
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "sql_query".
  */
 export interface SqlQuery {
   type: "sql";
@@ -1390,9 +1223,6 @@ export interface SqlQuery {
 }
 /**
  * Portable declarative query, rendered by each database adapter in its own dialect.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "query_builder".
  */
 export interface QueryBuilder {
   type: "query_builder";
@@ -1418,17 +1248,14 @@ export interface QueryBuilder {
   aggregates?: {
     function: "count" | "sum" | "avg" | "min" | "max";
     /**
-     * Database column or table name (unquoted identifier).
+     * The column aggregated; `count` without one counts rows.
      */
-    column?: string;
+    column?: ColumnName;
     as: ColumnName;
   }[];
 }
 /**
  * `column operator operand`. The operand is a page item (`bind`) or a constant (`value`); both are always bound, never written into the SQL text. `is_null` and `is_not_null` take no operand.
- *
- * This interface was referenced by `RustAPEXApplicationDefinition`'s JSON-Schema
- * via the `definition` "query_filter".
  */
 export interface QueryFilter {
   column: ColumnName;
