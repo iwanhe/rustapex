@@ -83,7 +83,7 @@ jobs:
       digest: ${{ steps.package.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/rustapex
           key: rustapex-cli-${{ runner.os }}-${{ inputs.rustapex-ref }}
@@ -123,7 +123,7 @@ jobs:
       group: rustapex-deploy-${{ inputs.url }}-${{ needs.package.outputs.application }}
       cancel-in-progress: false
     steps:
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/rustapex
           key: rustapex-cli-${{ runner.os }}-${{ inputs.rustapex-ref }}
