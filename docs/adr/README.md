@@ -48,5 +48,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0041](0041-oracle-adapter.md) | Oracle datasources go through Oracle's pure-Rust driver and are read-only | Accepted |
 | [0042](0042-ai-drafts.md) | AI drafts metadata through a provider trait, the same validation, and a human save | Accepted |
 | [0043](0043-ai-review-in-the-builder.md) | The Builder reviews an AI change as a diff, and the reviewed document is what is saved | Accepted |
+| [0044](0044-apex-export-analyzer.md) | The APEX analyzer reads the SQL export without running it and reports in five categories | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

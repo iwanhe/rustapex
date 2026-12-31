@@ -1,0 +1,17 @@
+[package]
+name = "rustapex-apex"
+description = "RustAPEX APEX migration: reads an Oracle APEX application export (SQL, single file or split) without running it and reports how each component maps to RustAPEX"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

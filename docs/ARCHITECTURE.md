@@ -62,6 +62,7 @@ All decisions: [`docs/adr/`](adr).
 | `rustapex-data` | Data engine: `FormAccess` (CRUD by primary key, writable-column allowlist, audit before commit) and `ReportAccess` (paging, sort/filter allowlist); value coercion by catalogue type; validation engine (`validate`) shared with the browser as client rules; row rules every plan requires (ADR-0029) | ✅ |
 | `rustapex-server` | HTTP server, platform store, datasource registry, platform audit sink, platform + runtime + auth API, security middleware (client context, rate limit, `access_denied` audit, CSRF), probes | ✅ |
 | `rustapex-ai` | AI drafts of metadata (E13-001, ADR-0042): `Provider` trait with Anthropic (official SDK, streaming, cached instructions, server-side fallbacks), OpenAI-compatible and fake providers; the validate-guard-correct loop (schema, semantic and catalogue issues back to the model with their paths, three attempts); guards on what AI may not change | ◐ |
+| `rustapex-apex` | Oracle APEX migration (E13-002, ADR-0044): reads an APEX SQL export (one file or split) without running it, maps each component to RustAPEX, and writes the migration report (JSON `rustapex-apex-analysis` v1, Markdown) in five categories | ◐ |
 | `rustapex-cli` | `rustapex` binary: server, migrations, metadata tooling | ✅ |
 
 Crates from the blueprint that are added **when their epic starts** (an empty crate adds build time

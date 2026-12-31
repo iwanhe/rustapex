@@ -13,6 +13,7 @@ authors = ["RustAPEX contributors"]
 [workspace.dependencies]
 # Internal crates
 rustapex-ai = { path = "crates/rustapex-ai", version = "0.5.0" }
+rustapex-apex = { path = "crates/rustapex-apex", version = "0.5.0" }
 rustapex-auth = { path = "crates/rustapex-auth", version = "0.5.0" }
 rustapex-core = { path = "crates/rustapex-core", version = "0.5.0" }
 rustapex-metadata = { path = "crates/rustapex-metadata", version = "0.5.0" }

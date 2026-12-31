@@ -1,5 +1,6 @@
 //! `rustapex` — one binary for the server, migrations and metadata tooling.
 
+mod apex;
 mod client;
 mod init;
 mod package;
@@ -62,6 +63,9 @@ enum Command {
     /// Action plugins of this server (through the API; changing them needs `plugins:manage`).
     #[command(subcommand)]
     Plugin(plugin::PluginCommand),
+    /// Oracle APEX migration: analyse an APEX export (no server needed).
+    #[command(subcommand)]
+    Apex(apex::ApexCommand),
     /// Print the metadata JSON Schema (v1) for editor integration.
     Schema,
     /// Check that a running server is healthy and ready.
@@ -847,6 +851,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Token(cmd) => token(cmd).await,
         Command::Webhook(cmd) => webhook(cmd).await,
         Command::Plugin(cmd) => plugin::run(cmd).await.map(|()| ExitCode::SUCCESS),
+        Command::Apex(cmd) => apex::run(cmd),
     }
 }
 
