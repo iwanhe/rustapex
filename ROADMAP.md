@@ -280,6 +280,13 @@ Progress:
   report in five categories (JSON `rustapex-apex-analysis` v1 and Markdown); PL/SQL is reported
   as manual. The synthetic `examples/apex/f100.sql` gets findings in all five categories in CI,
   which meets Phase 5's "migration defects are categorised". Closes #75.
+- Session 34: `rustapex apex import` (ADR-0045) turns an APEX export into a draft that always
+  validates: pages, reports, charts, static text, forms (PostgreSQL only), items, lists of
+  values, buttons, required and pattern validations, simple dynamic actions, the menu, and
+  authorization schemes as roles; SQL rewritten to binds and run on an Oracle datasource; what
+  did not make it is listed. CI imports the synthetic sample, publishes it against Oracle 23ai
+  Free and 21c XE and opens its pages, which meets Phase 5's "the application imported from the
+  sample export validates and its pages open". Closes #76.
 
 ## MVP scope guard (release 0.5)
 

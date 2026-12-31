@@ -8,12 +8,14 @@
 //! export is a script of PL/SQL calls, and only their literal arguments are read.
 
 mod analyze;
+mod import;
 mod parse;
 mod report;
 
 use std::path::{Path, PathBuf};
 
 pub use analyze::{ApplicationInfo, Category, Finding};
+pub use import::{DatasourceKind, ImportError, ImportOptions, Imported, Note, import};
 pub use parse::{Call, Expr, calls};
 pub use report::{Counts, FORMAT, Report, Source, VERSION};
 
@@ -38,10 +40,12 @@ pub enum Error {
     TooManyFiles,
     #[error("{0} holds no APEX application: no wwv_flow_imp/wwv_flow_api create calls were found")]
     NotAnExport(String),
+    #[error(transparent)]
+    Import(#[from] ImportError),
 }
 
-/// Analyses files already read: `(name, text)` in install order.
-pub fn analyze_files(files: &[(String, String)]) -> Result<Report, Error> {
+/// The calls of files already read, or [`Error::NotAnExport`].
+fn calls_of(files: &[(String, String)]) -> Result<Vec<Call>, Error> {
     let mut all = Vec::new();
     for (name, text) in files {
         all.extend(parse::calls(name, text));
@@ -58,20 +62,51 @@ pub fn analyze_files(files: &[(String, String)]) -> Result<Report, Error> {
             names
         }));
     }
-    let (info, findings) = analyze::analyze(&all);
-    Ok(Report::new(
+    Ok(all)
+}
+
+/// Imports files already read into a RustAPEX draft, with the migration report of the same
+/// export (E13-003, ADR-0045).
+pub fn import_files(
+    files: &[(String, String)],
+    options: &ImportOptions,
+) -> Result<(Report, Imported), Error> {
+    let all = calls_of(files)?;
+    let imported = import::import(&all, options)?;
+    Ok((report_of(files, &all), imported))
+}
+
+/// Imports an export (a file or a split export's directory) into a RustAPEX draft.
+pub fn import_path(path: &Path, options: &ImportOptions) -> Result<(Report, Imported), Error> {
+    import_files(&read_path(path)?, options)
+}
+
+fn report_of(files: &[(String, String)], all: &[Call]) -> Report {
+    let (info, findings) = analyze::analyze(all);
+    Report::new(
         info,
         Source {
             files: files.iter().map(|(n, _)| n.clone()).collect(),
             calls: all.len(),
         },
         findings,
-    ))
+    )
+}
+
+/// Analyses files already read: `(name, text)` in install order.
+pub fn analyze_files(files: &[(String, String)]) -> Result<Report, Error> {
+    let all = calls_of(files)?;
+    Ok(report_of(files, &all))
 }
 
 /// Analyses an export: one `.sql` file, or a directory of a split export. Files are read in
 /// path order; symbolic links are not followed.
 pub fn analyze_path(path: &Path) -> Result<Report, Error> {
+    analyze_files(&read_path(path)?)
+}
+
+/// Reads an export: `(name, text)` of each `.sql` file, in path order.
+pub fn read_path(path: &Path) -> Result<Vec<(String, String)>, Error> {
     let io = |p: &Path| {
         let path = p.display().to_string();
         move |source| Error::Io { path, source }
@@ -107,7 +142,7 @@ pub fn analyze_path(path: &Path) -> Result<Report, Error> {
         };
         files.push((name, String::from_utf8_lossy(&bytes).into_owned()));
     }
-    analyze_files(&files)
+    Ok(files)
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
