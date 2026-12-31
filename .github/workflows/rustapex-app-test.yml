@@ -1,0 +1,65 @@
+# Exercises the reusable application workflow (rustapex-app.yml) on examples/git-deploy, so a
+# change to that workflow, its actions or the CLI it installs is caught here before an
+# application repository calls it. It runs the packaging job (checkout, CLI cache and install,
+# validate, migrate --check, package, upload) and then downloads the artifact and checks that it
+# is the package the workflow reported. The deploy job needs a reachable RustAPEX server and is
+# covered by tests/deploy/git-deploy.sh in CI instead.
+
+name: RustAPEX application workflow
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/rustapex-app.yml
+      - .github/workflows/rustapex-app-test.yml
+      - examples/git-deploy/**
+      - crates/**
+      - Cargo.lock
+      - Cargo.toml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/rustapex-app.yml
+      - .github/workflows/rustapex-app-test.yml
+      - examples/git-deploy/**
+      - crates/**
+      - Cargo.lock
+      - Cargo.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustapex-app-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/rustapex-app.yml
+    with:
+      project-directory: examples/git-deploy
+      # The CLI is installed from the commit under test. A pull request's merge commit is not
+      # fetchable by `cargo install --git`, so use the head commit there.
+      rustapex-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  check:
+    name: Check the package artifact
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rustapex-package
+          path: ${{ runner.temp }}/package
+      - name: Package matches the workflow outputs
+        env:
+          APPLICATION: ${{ needs.build.outputs.application }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          package="$RUNNER_TEMP/package/package.rpx.json"
+          test "$APPLICATION" = release-notes || { echo "::error::application output is '$APPLICATION'"; exit 1; }
+          test -n "$DIGEST" || { echo "::error::digest output is empty"; exit 1; }
+          test "$(jq -r .application.slug "$package")" = "$APPLICATION"
+          test "$(jq -r .digest "$package")" = "$DIGEST"
+          echo "Package $APPLICATION $DIGEST"

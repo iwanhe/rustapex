@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- CI calls the reusable application workflow (`rustapex-app.yml`) on `examples/git-deploy` and
+  checks the package artifact it uploads, so changes to that workflow are tested before an
+  application repository uses them.
+
 ## [0.5.0] — 2026-12-30 — Developer Ecosystem (Phase 4)
 
 ### Added

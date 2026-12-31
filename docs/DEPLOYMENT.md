@@ -259,7 +259,10 @@ repositories. Every call validates the metadata, checks it is at the latest sche
 server's approval. `rustapex init` writes a workflow that calls it (build on every push, QA on
 `main`, production on request), and [`examples/git-deploy`](../examples/git-deploy) is a complete
 sample. CI runs that sample from Git to a development server and through an approved promotion
-and rollback on a production server (`tests/deploy/git-deploy.sh`).
+and rollback on a production server (`tests/deploy/git-deploy.sh`). The workflow
+itself runs on that sample too (`.github/workflows/rustapex-app-test.yml`): its packaging job, with
+the CLI built from the commit under test, and a check of the uploaded artifact. Its deploy job needs
+a reachable server, so the script above covers that part.
 
 Tokens, one per server: `rustapex token create <user> --name ci-deploy --scope apps:read --scope
 apps:write --scope apps:deploy` (with Compose: `docker compose exec server rustapex token create …`).
