@@ -49,5 +49,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0042](0042-ai-drafts.md) | AI drafts metadata through a provider trait, the same validation, and a human save | Accepted |
 | [0043](0043-ai-review-in-the-builder.md) | The Builder reviews an AI change as a diff, and the reviewed document is what is saved | Accepted |
 | [0044](0044-apex-export-analyzer.md) | The APEX analyzer reads the SQL export without running it and reports in five categories | Accepted |
+| [0045](0045-apex-importer.md) | The APEX importer writes a draft that always validates and lists what it left out | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

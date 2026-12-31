@@ -96,6 +96,8 @@ jobs:
         run: cargo test -p rustapex-data --test oracle --locked
       - name: Test Oracle datasources end to end
         run: cargo test -p rustapex-server --test oracle_datasource --locked
+      - name: Test the application imported from the APEX sample
+        run: cargo test -p rustapex-server --test oracle_import --locked
 
   web:
     name: Web · lint, typecheck, test, build

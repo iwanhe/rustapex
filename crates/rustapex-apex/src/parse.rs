@@ -288,6 +288,17 @@ impl Call {
         self.text(name).map(|v| v.trim().to_ascii_uppercase())
     }
 
+    /// A PL/SQL boolean (`true`) or a Y flag.
+    pub fn boolean(&self, name: &str) -> bool {
+        match self.args.get(name) {
+            Some(Expr::Name(n)) => n == "true",
+            Some(e) => e
+                .text()
+                .is_some_and(|t| t.eq_ignore_ascii_case("Y") || t.eq_ignore_ascii_case("true")),
+            None => false,
+        }
+    }
+
     pub fn number(&self, name: &str) -> Option<u64> {
         self.text(name).and_then(|v| v.trim().parse().ok())
     }

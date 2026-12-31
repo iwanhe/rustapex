@@ -25,6 +25,48 @@ pub enum ApexCommand {
         #[arg(long = "fail-on", value_enum)]
         fail_on: Vec<CategoryArg>,
     },
+    /// Turn an APEX export into a RustAPEX application draft: pages, regions, items, lists of
+    /// values, buttons, required and pattern validations, simple dynamic actions, the menu, and
+    /// authorization schemes as roles. SQL is rewritten to RustAPEX binds; PL/SQL is never
+    /// converted. What is left out or changed is listed; the draft always validates. Create it
+    /// with `rustapex app import`.
+    Import {
+        /// The export: `f100.sql`, or the directory of a split export.
+        path: PathBuf,
+        /// The environment variable holding the database URL of the APEX schema (or of the
+        /// PostgreSQL database the tables moved to).
+        #[arg(long, default_value = "RUSTAPEX_DB_APEX")]
+        connection_secret: String,
+        /// `oracle` (the APEX schema, read-only: forms are left out) or `postgres`.
+        #[arg(long, value_enum, default_value_t = KindArg::Oracle)]
+        datasource_type: KindArg,
+        /// The datasource's name in the application.
+        #[arg(long, default_value = "apex")]
+        datasource: String,
+        /// The application's slug (default: from the APEX alias).
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long, value_enum, default_value_t = DocFormat::Yaml)]
+        format: DocFormat,
+        /// Write the draft to this file instead of stdout.
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+        /// Also write the list of what was left out or changed, as JSON, to this file.
+        #[arg(long)]
+        notes: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum KindArg {
+    Oracle,
+    Postgres,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum DocFormat {
+    Yaml,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -56,6 +98,73 @@ impl From<CategoryArg> for Category {
 
 pub fn run(cmd: ApexCommand) -> anyhow::Result<ExitCode> {
     match cmd {
+        ApexCommand::Import {
+            path,
+            connection_secret,
+            datasource_type,
+            datasource,
+            slug,
+            format,
+            output,
+            notes,
+        } => {
+            let options = rustapex_apex::ImportOptions {
+                datasource,
+                kind: match datasource_type {
+                    KindArg::Oracle => rustapex_apex::DatasourceKind::Oracle,
+                    KindArg::Postgres => rustapex_apex::DatasourceKind::Postgres,
+                },
+                connection_secret,
+                slug,
+            };
+            let (report, imported) = rustapex_apex::import_path(&path, &options)?;
+            let text = rustapex_metadata::to_string(
+                &imported.validated.definition,
+                match format {
+                    DocFormat::Yaml => rustapex_metadata::Format::Yaml,
+                    DocFormat::Json => rustapex_metadata::Format::Json,
+                },
+            )
+            .map_err(anyhow::Error::msg)?;
+            match &output {
+                Some(file) => std::fs::write(file, &text)
+                    .with_context(|| format!("cannot write {}", file.display()))?,
+                None => print!("{text}"),
+            }
+            if let Some(file) = &notes {
+                let body = serde_json::to_string_pretty(&imported.notes)? + "\n";
+                std::fs::write(file, body)
+                    .with_context(|| format!("cannot write {}", file.display()))?;
+            }
+            for n in &imported.notes {
+                let page = n.page.map(|p| format!("page {p} · ")).unwrap_or_default();
+                eprintln!(
+                    "  {} {page}{} {}: {}",
+                    if n.action == "left_out" { "✘" } else { "~" },
+                    n.object.replace('_', " "),
+                    n.name,
+                    n.message
+                );
+            }
+            let def = &imported.validated.definition;
+            let left = imported
+                .notes
+                .iter()
+                .filter(|n| n.action == "left_out")
+                .count();
+            eprintln!(
+                "✔ {} v{}: {} page(s), valid (sha256 {}); {} left out, {} changed; {} of {} components need no change (`rustapex apex analyze` for the report)",
+                def.application.slug,
+                def.application.version,
+                def.pages.len(),
+                &imported.validated.checksum[..12],
+                left,
+                imported.notes.len() - left,
+                report.summary.supported,
+                report.summary.total,
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         ApexCommand::Analyze {
             path,
             format,

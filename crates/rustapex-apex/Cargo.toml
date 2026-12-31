@@ -9,8 +9,10 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+rustapex-metadata.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlparser.workspace = true
 thiserror.workspace = true
 
 [lints]

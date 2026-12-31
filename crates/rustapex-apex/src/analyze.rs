@@ -100,7 +100,7 @@ struct Context {
 
 /// Page of each call: the page whose `create_page` came last in the same file, unless the call
 /// names its page (`p_page_id`, older exports).
-fn pages_of(calls: &[Call]) -> Vec<Option<u64>> {
+pub(crate) fn pages_of(calls: &[Call]) -> Vec<Option<u64>> {
     let mut current: Option<(String, u64)> = None;
     calls
         .iter()
@@ -1057,7 +1057,7 @@ fn security_findings(c: &Call, page: Option<u64>, out: &mut Vec<Finding>) {
 }
 
 /// `&ITEM.` substitution in code (not `&amp;` style HTML entities).
-fn has_substitution(code: &str) -> bool {
+pub(crate) fn has_substitution(code: &str) -> bool {
     let chars: Vec<char> = code.chars().collect();
     let mut i = 0;
     while i < chars.len() {

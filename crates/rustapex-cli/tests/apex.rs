@@ -57,3 +57,67 @@ fn analyze_writes_the_json_report_and_fails_on_request() {
     let out = rustapex(&["apex", "analyze", "examples/hello-world/app.yaml"]);
     assert!(!out.status.success());
 }
+
+#[test]
+fn import_writes_a_draft_that_validates() {
+    let draft =
+        std::env::temp_dir().join(format!("rustapex-apex-import-{}.yaml", std::process::id()));
+    let notes =
+        std::env::temp_dir().join(format!("rustapex-apex-notes-{}.json", std::process::id()));
+    let (draft_path, notes_path) = (
+        draft.to_string_lossy().into_owned(),
+        notes.to_string_lossy().into_owned(),
+    );
+    let out = rustapex(&[
+        "apex",
+        "import",
+        "examples/apex/f100.sql",
+        "-o",
+        &draft_path,
+        "--notes",
+        &notes_path,
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("✔ assets v1.0.0: 4 page(s), valid"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("✘ page 11 · process Log change"),
+        "{stderr}"
+    );
+    let listed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&notes).unwrap()).unwrap();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["action"] == "left_out" && n["object"] == "region")
+    );
+
+    // The written draft passes `app validate`.
+    let out = rustapex(&["app", "validate", &draft_path]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_file(&draft);
+    let _ = std::fs::remove_file(&notes);
+
+    let out = rustapex(&[
+        "apex",
+        "import",
+        "examples/apex/f100.sql",
+        "--connection-secret",
+        "DATABASE_URL",
+    ]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("RUSTAPEX_DB_"));
+}

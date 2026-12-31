@@ -2527,8 +2527,10 @@ dependencies = [
 name = "rustapex-apex"
 version = "0.5.0"
 dependencies = [
+ "rustapex-metadata",
  "serde",
  "serde_json",
+ "sqlparser",
  "thiserror",
 ]
 
@@ -2745,6 +2747,7 @@ dependencies = [
  "opentelemetry_sdk",
  "oracledb",
  "rustapex-ai",
+ "rustapex-apex",
  "rustapex-auth",
  "rustapex-core",
  "rustapex-data",

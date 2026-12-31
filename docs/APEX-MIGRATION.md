@@ -1,8 +1,9 @@
 # Migrating from Oracle APEX
 
-RustAPEX reads an Oracle APEX application export and tells you how each component maps:
-`rustapex apex analyze` writes a migration report (E13-002, [ADR-0044](adr/0044-apex-export-analyzer.md)).
-The importer that turns an export into a RustAPEX draft comes next (Phase 5 Session 34).
+RustAPEX reads an Oracle APEX application export, tells you how each component maps, and turns
+it into a RustAPEX draft: `rustapex apex analyze` writes a migration report (E13-002,
+[ADR-0044](adr/0044-apex-export-analyzer.md)) and `rustapex apex import` writes the application
+(E13-003, [ADR-0045](adr/0045-apex-importer.md)).
 
 ```bash
 # One file, as APEX exports it (App Builder > Export, or SQLcl `apex export`)
@@ -48,6 +49,42 @@ kind of component (`by_object`), and one finding per component:
 
 It has no timestamps and no SQL text: running it twice on the same export gives the same bytes.
 Session 35 publishes its JSON Schema as the contract APEX2NEXT reads.
+
+## Importing
+
+```bash
+# Queries run on the APEX schema itself, read-only (an Oracle datasource):
+export RUSTAPEX_DB_APEX=oracle://apex_reader:…@db-host:1521/ORCLPDB1
+rustapex apex import f100.sql -o apps/assets/app.yaml --notes import-notes.json
+rustapex app validate apps/assets/app.yaml
+rustapex app import apps/assets/app.yaml          # creates the draft; publish when ready
+
+# Tables moved to PostgreSQL: forms are kept too
+rustapex apex import f100.sql --datasource-type postgres --connection-secret RUSTAPEX_DB_ASSETS
+```
+
+The draft always validates: what could not be imported is left out and listed, with the reason
+(on stderr, and as JSON with `--notes`). What is imported:
+
+| APEX | RustAPEX |
+| --- | --- |
+| Page (number, name, alias, dialog mode, authorization scheme) | page with the same number, a path from the alias, `type: modal`, the scheme as a role |
+| Interactive report, classic report (SQL or table) | `interactive_report`, `report` with a SQL query (`dialect: oracle` or `postgres`) or a table source |
+| Chart (JET), from its series query | `chart` with `label_column` and `value_columns` from the query's column names |
+| Static content, help text, breadcrumb | `region` with plain text (HTML is not rendered), info `alert`, `breadcrumb` |
+| Form over a table | `form` with its primary key, on PostgreSQL only (Oracle datasources are read-only) |
+| Items | text, textarea, number, date, select (radio groups too), lov, checkbox, hidden, display only; labels, static defaults, required |
+| Lists of values | table, SQL and static LOVs, inline SQL and `STATIC:` lists |
+| Buttons | save, delete, submit, navigate (to an imported page) |
+| Validations | `ITEM_NOT_NULL` as required items, `REGULAR_EXPRESSION` as pattern validations |
+| Dynamic actions | show, hide, enable, disable, refresh, submit and alert steps on change, click or page load |
+| Navigation menu, ACL roles, authorization schemes | application menu and roles |
+
+SQL is rewritten to RustAPEX binds: `:P10_ITEM` stays, `&P10_ITEM.` and `v('P10_ITEM')` become
+`:P10_ITEM`, `v('APP_USER')` becomes `:APP_USER`, `#OWNER#.` is dropped. Item names lose their
+page prefix (`P10_LOCATION` is `location` on page 10, still bound as `:P10_LOCATION`). SQL that
+reads another page's items or application items, or calls the APEX API, is left out. PL/SQL,
+JavaScript and plug-ins are never converted.
 
 ## Real exports
 

@@ -46,6 +46,22 @@ All notable changes to this project are documented here. The format follows
     `serde_json`'s `preserve_order`, so JSON objects in API answers keep their written order
     (the committed OpenAPI document was regenerated).
 
+- APEX importer (E13-003, #76, ADR-0045):
+  - **`rustapex apex import <export>`** writes a RustAPEX application draft (YAML or JSON) that
+    always validates; `rustapex app import` creates it. What is left out or changed is listed,
+    and written as JSON with `--notes`.
+  - **Imported:** pages, interactive and classic reports, charts, static text, help text,
+    breadcrumbs, forms over a table (PostgreSQL only), items with labels, defaults and required
+    flags, lists of values, buttons, required and pattern validations, show/hide/enable/
+    disable/refresh/submit/alert dynamic actions, the navigation menu, and authorization schemes
+    and ACL roles as roles.
+  - **SQL to binds:** `&ITEM.`, `v('ITEM')` and `:ITEM` become RustAPEX binds, `#OWNER#.` is
+    dropped; SQL that reads other pages' or application items, or calls the APEX API, is left
+    out. PL/SQL is never converted.
+  - **Oracle by default:** queries run on a read-only `oracle` datasource
+    (`RUSTAPEX_DB_APEX`); `--datasource-type postgres` keeps forms. CI publishes the imported
+    sample on Oracle Database 23ai Free and 21c XE and opens its pages.
+
 - APEX export analyzer (E13-002, #75, ADR-0044, [APEX-MIGRATION.md](docs/APEX-MIGRATION.md)):
   - **`rustapex apex analyze <file-or-directory>`** reads an Oracle APEX SQL export, one file
     (`f100.sql`) or split, and writes a migration report: Markdown, or JSON
