@@ -46,6 +46,17 @@ All notable changes to this project are documented here. The format follows
     `serde_json`'s `preserve_order`, so JSON objects in API answers keep their written order
     (the committed OpenAPI document was regenerated).
 
+- "Generate with AI" in the Builder (E13-001 part 2, E08-014, #74, #81, ADR-0043):
+  - **Review first.** Describe a change; the dialog shows what AI proposes as a list of changed
+    components and a document diff against the draft. **Save to draft** saves exactly that
+    document through the ordinary, validated draft save (412 when the draft changed);
+    **Discard** drops it. Nothing is published.
+  - **Regions in the Page Designer.** "Generate regions with AI" limits the change to the page:
+    the server refuses any change outside it (`page` in `POST /api/v1/applications/{slug}/ai`,
+    `rustapex app ai --app S --page P`).
+  - **Status.** `GET /api/v1/ai` (`apps:read`) says whether AI is on, which provider and model,
+    and whether the caller may ask; the dialog is hidden without `ai:generate` and `apps:write`.
+
 - Oracle datasources in the runtime (E05-010, #73, ADR-0041), schema **1.8**:
   - **Metadata.** `datasources.<name>.type: oracle` and the `oracle` SQL dialect. `app migrate`
     takes 1.7 to 1.8 without changes.

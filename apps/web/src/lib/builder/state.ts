@@ -1,7 +1,8 @@
 /** Shapes shared by the Builder's Server Actions and the forms that call them. */
 
 import type { VersionInfo } from "../types";
-import type { MetadataIssue, NewApplicationInput } from "./definition";
+import type { Definition, MetadataIssue, NewApplicationInput } from "./definition";
+import type { Change, Hunk } from "./diff";
 
 /** Outcome of a Builder action, shown next to the form that sent it. */
 export interface ActionState {
@@ -21,6 +22,30 @@ export interface GenerateState extends ActionState {
   reportPage?: string;
   formPage?: string;
   skipped?: string[];
+}
+
+/** An AI proposal under review (E08-014): what it changes, before the user saves it. */
+export interface AiProposalView {
+  /** Names this proposal, so the dialog knows which one was saved. */
+  id: string;
+  /** Checksum of the version the proposal was made from; the save is checked against it. */
+  base: string;
+  document: Definition;
+  changes: Change[];
+  hunks: Hunk[];
+  model: string;
+  attempts: number;
+}
+
+/** The "Generate with AI" dialog: the proposal to review, then the saved revision. */
+export interface AiDraftState extends ActionState {
+  proposal?: AiProposalView;
+  /** The instruction sent, so the form keeps it for another try. */
+  prompt?: string;
+  /** The draft revision the approved proposal was saved to. */
+  revision?: number;
+  /** The proposal that was saved. */
+  proposalId?: string;
 }
 
 export interface NewApplicationState {

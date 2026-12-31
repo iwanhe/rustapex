@@ -6,7 +6,9 @@ output goes through exactly the same validation as anything a human writes.
 > Status: drafts through the API and CLI since Phase 5 Session 31 (E13-001,
 > [ADR-0042](adr/0042-ai-drafts.md)): `POST /api/v1/ai/applications`,
 > `POST /api/v1/applications/{slug}/ai` and `rustapex app ai`, off unless the server has a
-> provider (`RUSTAPEX_AI_PROVIDER`). The Builder dialog with a diff preview is Session 32.
+> provider (`RUSTAPEX_AI_PROVIDER`). Since Session 32 the Builder's "Generate with AI" dialog
+> proposes a change, shows it as a diff against the draft and saves exactly that document on
+> approval; in the Page Designer it is limited to the page ([ADR-0043](adr/0043-ai-review-in-the-builder.md)).
 
 ## Use cases
 

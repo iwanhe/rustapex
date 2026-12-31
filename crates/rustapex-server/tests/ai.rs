@@ -23,6 +23,8 @@ const DEV: &str = "rpx_a10000000000000000000000000000000000000000000000000000000
 const NO_AI: &str = "rpx_b2000000000000000000000000000000000000000000000000000000000000bb";
 /// An auditor's token that names the scope its role does not grant.
 const AUDITOR: &str = "rpx_c3000000000000000000000000000000000000000000000000000000000000cc";
+/// A token of the auditor that may only read the audit trail.
+const AUDIT_ONLY: &str = "rpx_d4000000000000000000000000000000000000000000000000000000000000dd";
 const ROW_VALUE: &str = "SERIAL-ROW-VALUE-7731";
 
 fn url_for(database: &str) -> String {
@@ -445,5 +447,141 @@ async fn requests_are_checked_before_the_provider_is_asked(pool: PgPool) {
             .as_str()
             .unwrap()
             .contains("overloaded")
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn the_status_names_the_provider_and_whether_the_caller_may_ask(pool: PgPool) {
+    let off = App::new(pool.clone(), None).await;
+    let res = off.call(DEV, Method::GET, "/api/v1/ai", Value::Null).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(res.json, json!({ "enabled": false, "allowed": true }));
+
+    let ai = FakeProvider::new();
+    let on = App {
+        router: router(
+            AppState::builder(off.pool.clone())
+                .ai(Arc::new(ai.clone()))
+                .build(),
+        ),
+        pool: off.pool.clone(),
+    };
+    let res = on.call(DEV, Method::GET, "/api/v1/ai", Value::Null).await;
+    assert_eq!(res.json["enabled"], true, "{}", res.json);
+    assert_eq!(res.json["provider"], "fake");
+    assert_eq!(res.json["allowed"], true);
+    assert!(
+        !res.json.to_string().contains("RUSTAPEX_"),
+        "no secret names"
+    );
+    for token in [NO_AI, AUDITOR] {
+        let res = on.call(token, Method::GET, "/api/v1/ai", Value::Null).await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(res.json["allowed"], false, "{token}");
+    }
+    common::seed_user(
+        &on.pool,
+        "audit-only",
+        &["AUDITOR"],
+        Some((AUDIT_ONLY, &["audit:read"])),
+    )
+    .await;
+    let res = on
+        .call(AUDIT_ONLY, Method::GET, "/api/v1/ai", Value::Null)
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.json);
+    let anonymous = on
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ai")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_page_scoped_change_touches_only_that_page(pool: PgPool) {
+    let ai = FakeProvider::new();
+    let app = App::new(pool, Some(&ai)).await;
+    let created = app
+        .call(
+            DEV,
+            Method::POST,
+            "/api/v1/applications",
+            with_locations_page(assets_app()),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.json);
+
+    let unknown = app
+        .call(
+            DEV,
+            Method::POST,
+            "/api/v1/applications/assets/ai",
+            json!({ "prompt": "Add a chart", "page": "nope" }),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{}", unknown.json);
+    assert!(
+        ai.prompts().is_empty(),
+        "nothing is asked for a missing page"
+    );
+
+    let mut chart = with_locations_page(assets_app());
+    chart["pages"][0]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "asset_cost", "type": "report", "title": "Cost",
+            "source": { "datasource": "primary", "table": "assets", "columns": ["asset_no", "cost"] }
+        }));
+    ai.reply(chart.to_string());
+    let res = app
+        .call(
+            DEV,
+            Method::POST,
+            "/api/v1/applications/assets/ai",
+            json!({ "prompt": "Add a report of costs", "page": "assets", "tables": ["assets"] }),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.json);
+    assert_eq!(
+        res.json["document"]["pages"][0]["regions"][1]["id"],
+        "asset_cost"
+    );
+    assert!(res.json["version"].is_null(), "a proposal is not saved");
+    assert!(
+        ai.prompts()[0]
+            .user
+            .contains("Change only the page with id \"assets\"")
+    );
+
+    // A reply that also renames the other page goes back, and is refused when it stays so.
+    let mut outside = chart.clone();
+    outside["pages"][1]["name"] = json!("Places");
+    for _ in 0..3 {
+        ai.reply(outside.to_string());
+    }
+    let res = app
+        .call(
+            DEV,
+            Method::POST,
+            "/api/v1/applications/assets/ai",
+            json!({ "prompt": "Add a report of costs", "page": "assets", "save": true }),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.json);
+    assert_eq!(res.json["error"]["code"], "ai_draft_invalid");
+    assert!(
+        res.json
+            .to_string()
+            .contains("only page `assets` may change"),
+        "{}",
+        res.json
     );
 }

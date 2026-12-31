@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
+import { AiDialog } from "@/components/builder/ai-dialog";
 import { DesignerCanvas } from "@/components/builder/designer-canvas";
 import { PageDesigner, type PaletteOption } from "@/components/builder/page-designer";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import type { InspectorData } from "@/components/builder/inspector-panel";
-import { ApiError, getApplication, getDefinition, getSession } from "@/lib/api";
+import { ApiError, getAiStatus, getApplication, getDefinition, getSession, type AiStatus } from "@/lib/api";
 import type { Definition } from "@/lib/builder/definition";
 import {
   componentIssuePaths,
@@ -53,13 +54,18 @@ async function Designer({
   let checksum;
   let revision;
   let canWrite;
+  let ai: AiStatus | null = null;
   try {
     const [data, session] = await Promise.all([getApplication(slug), getSession()]);
     // The server enforces `apps:write` on every save; this only hides controls that would fail.
     canWrite = (session?.platform_roles ?? []).some((r) => r === "ADMIN" || r === "DEVELOPER");
     revision = editableRevision(data.versions);
     if (!revision) notFound();
-    ({ definition, checksum } = await getDefinition(slug, revision.revision));
+    // AI status is a nicety: when it cannot be read, the dialog is left out.
+    [{ definition, checksum }, ai] = await Promise.all([
+      getDefinition(slug, revision.revision),
+      canWrite ? getAiStatus().catch(() => null) : null,
+    ]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     signInAgainOn401(error, here);
@@ -102,11 +108,19 @@ async function Designer({
         <h1 className="text-2xl font-semibold tracking-tight">
           Page {page.page_number}: {page.name}
         </h1>
-        <p className="mt-2 text-sm">
+        <div className="mt-2 flex flex-wrap items-center gap-4 text-sm">
           <Link href={`${here}/preview`} className="font-medium text-orange-700 hover:underline">
             Preview at device widths
           </Link>
-        </p>
+          <AiDialog
+            slug={slug}
+            base={checksum}
+            ai={ai}
+            canWrite={canWrite}
+            datasources={Object.keys(definition.datasources ?? {})}
+            page={{ id: page.id, name: page.name }}
+          />
+        </div>
         <p className="mt-1 text-xs text-slate-500">
           {revision.status === "draft"
             ? `Page Designer · draft r${revision.revision}. Changes are saved to this draft and checked by the server at once.`

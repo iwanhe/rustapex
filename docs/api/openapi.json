@@ -3414,6 +3414,53 @@
         ]
       }
     },
+    "/api/v1/ai": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Whether AI drafts are on, with which provider and model, and whether the caller may ask",
+        "description": "Needs `apps:read`. Names the provider and model; never a key or an address.",
+        "operationId": "ai_status",
+        "responses": {
+          "200": {
+            "description": "AI status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/ai/applications": {
       "post": {
         "tags": [

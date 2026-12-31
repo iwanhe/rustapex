@@ -97,7 +97,8 @@ metadata.
 ### Endpoints
 
 ```text
-POST /api/v1/applications/{slug}/ai   change an application (If-Match optional)
+GET  /api/v1/ai                       whether AI is on, and whether the caller may ask (Session 32)
+POST /api/v1/applications/{slug}/ai   change an application (If-Match optional; "page" limits it)
 POST /api/v1/ai/applications          draft a new application
 rustapex app ai "<prompt>" [--app slug] [--table t …] [--connection-secret S] [--save] [-o file]
 ```
@@ -117,5 +118,6 @@ rustapex app ai "<prompt>" [--app slug] [--table t …] [--connection-secret S] 
   order is fixed and whose maps are `BTreeMap`s, so they do not change, except for a free-form
   JSON object inside an item value, which now keeps its key order.
 - The SDK is a beta; it is used in one module of one crate.
-- Still open for Session 32: the Builder's "Generate with AI" dialog with a diff against the
-  draft, and region generation inside the page designer (#81).
+- Session 32 added the Builder's "Generate with AI" dialog with a diff against the draft, and
+  region generation inside the Page Designer under a page-scope guard (#81,
+  [ADR-0043](0043-ai-review-in-the-builder.md)).

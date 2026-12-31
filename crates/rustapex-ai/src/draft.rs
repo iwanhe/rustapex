@@ -25,6 +25,9 @@ pub struct DraftRequest<'a> {
     /// Structure of the tables the request is about: names, columns, types and keys, as the
     /// datasource describes them. Never rows.
     pub tables: &'a Value,
+    /// Limits a change to one page of `base` (the Page Designer's region generation): the rest
+    /// of the document must stay exactly as it is.
+    pub page: Option<&'a str>,
 }
 
 /// Extra checks of a valid document, such as the datasource catalogue (the server's).
@@ -242,6 +245,9 @@ pub fn guard(request: &DraftRequest<'_>, document: &Value) -> Vec<Issue> {
             "sign-in may not be turned off by AI",
         ));
     }
+    if let (Some(base), Some(page)) = (base, request.page) {
+        issues.extend(outside_page(base, document, page));
+    }
     if plugin_steps(document) > base.map_or(0, plugin_steps) {
         issues.push(issue(
             IssueKind::Semantic,
@@ -250,6 +256,47 @@ pub fn guard(request: &DraftRequest<'_>, document: &Value) -> Vec<Issue> {
         ));
     }
     issues
+}
+
+/// A change limited to page `page`: the page keeps its id and place, and nothing outside it
+/// changes.
+fn outside_page(base: &Value, document: &Value, page: &str) -> Vec<Issue> {
+    let position = |doc: &Value| {
+        doc["pages"]
+            .as_array()
+            .and_then(|pages| pages.iter().position(|p| p["id"] == page))
+    };
+    let Some(index) = position(document) else {
+        return vec![issue(
+            IssueKind::Semantic,
+            "/pages",
+            format!("page `{page}` must stay in the document with its id"),
+        )];
+    };
+    if position(base) != Some(index) {
+        return vec![issue(
+            IssueKind::Semantic,
+            &format!("/pages/{index}"),
+            format!("page `{page}` must keep its place among the pages"),
+        )];
+    }
+    let rest = |doc: &Value| {
+        let mut copy = doc.clone();
+        if let Some(pages) = copy["pages"].as_array_mut() {
+            pages.retain(|p| p["id"] != page);
+        }
+        copy
+    };
+    if rest(document) == rest(base) {
+        return Vec::new();
+    }
+    vec![issue(
+        IssueKind::Semantic,
+        "/",
+        format!(
+            "only page `{page}` may change; keep every other page, the menu and the application settings exactly as they are"
+        ),
+    )]
 }
 
 /// Dynamic-action steps that call an action plugin (`type: plugin`).
@@ -342,6 +389,12 @@ fn user_prompt(request: &DraftRequest<'_>, previous: Option<&(String, Vec<Issue>
             text.push_str("\n</datasources>\n\n");
         }
     }
+    if let Some(page) = request.page {
+        text.push_str(&format!(
+            "Change only the page with id \"{page}\" (for example, add or change its regions). \
+Keep every other page, the menu and the application settings exactly as they are.\n\n"
+        ));
+    }
     text.push_str("<tables>\n");
     text.push_str(&request.tables.to_string());
     text.push_str("\n</tables>\n\n<request>\n");
@@ -410,6 +463,7 @@ mod tests {
             base: None,
             datasources: Some(&json!({ "primary": { "type": "postgres" } })),
             tables: &tables,
+            page: None,
         };
         let first = user_prompt(&request, None);
         assert!(first.contains("<request>\nAsset register\n</request>"));

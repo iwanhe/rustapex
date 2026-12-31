@@ -1,7 +1,10 @@
 //! AI drafts of application metadata (E13-001, ADR-0042).
 //!
 //! ```text
-//! POST /api/v1/applications/{slug}/ai   {"prompt", "datasource"?, "tables"?, "schema"?, "save"?}
+//! GET  /api/v1/ai                       whether AI is on, its provider and model, and whether
+//!                                        the caller may ask
+//! POST /api/v1/applications/{slug}/ai   {"prompt", "datasource"?, "tables"?, "schema"?, "page"?,
+//!                                         "save"?}
 //!                                        change an application: a proposal from its editable
 //!                                        version, saved to the draft only with "save": true
 //! POST /api/v1/ai/applications          {"prompt", "datasources"?, "datasource"?, "tables"?,
@@ -53,6 +56,7 @@ pub fn application_router() -> OpenApiRouter<AppState> {
 /// `/api/v1/ai`.
 pub fn router(state: AppState) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(status))
         .routes(routes!(create))
         .route_layer(middleware::from_fn_with_state(
             state,
@@ -73,6 +77,10 @@ struct ChangeRequest {
     tables: Vec<String>,
     #[serde(default)]
     schema: Option<String>,
+    /// Limit the change to this page (the Page Designer's region generation): nothing else in
+    /// the document may change.
+    #[serde(default)]
+    page: Option<String>,
     /// Save a valid draft (needs no further call); otherwise only propose it.
     #[serde(default)]
     save: bool,
@@ -94,6 +102,33 @@ struct CreateRequest {
     schema: Option<String>,
     #[serde(default)]
     save: bool,
+}
+
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "applications",
+    operation_id = "ai_status",
+    summary = "Whether AI drafts are on, with which provider and model, and whether the caller may ask",
+    description = "Needs `apps:read`. Names the provider and model; never a key or an address.",
+    responses((status = 200, description = "AI status", body = Object)),
+    security(("api_token" = ["apps:read"]), ("session" = [])),
+)]
+async fn status(State(state): State<AppState>, Caller(caller): Caller) -> ApiResult<Json<Value>> {
+    caller.require(Permission::AppsRead)?;
+    let allowed = caller.require(Permission::AiGenerate).is_ok()
+        && caller.require(Permission::AppsWrite).is_ok();
+    Ok(Json(match state.ai() {
+        Some(ai) => json!({
+            "enabled": true,
+            "provider": ai.provider().name(),
+            "model": ai.provider().model(),
+            "allowed": allowed,
+            "max_prompt_chars": MAX_PROMPT_CHARS,
+            "max_tables": MAX_TABLES,
+        }),
+        None => json!({ "enabled": false, "allowed": allowed }),
+    }))
 }
 
 #[utoipa::path(
@@ -138,6 +173,13 @@ async fn change(
             "the draft changed since it was read; reload and try again".to_owned(),
         ));
     }
+    if let Some(page) = &body.page
+        && !current.definition.pages.iter().any(|p| p.id == *page)
+    {
+        return Err(ApiError::NotFound(format!(
+            "application `{slug}` has no page `{page}`"
+        )));
+    }
     let base = serde_json::to_value(&current.definition)
         .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?;
     let tables = describe_tables(
@@ -156,6 +198,7 @@ async fn change(
         base: Some(&base),
         datasources: None,
         tables: &tables,
+        page: body.page.as_deref(),
     };
     let result = rustapex_ai::draft(ai.provider(), &request, &Catalogue(&state)).await;
     let record = Record {
@@ -261,6 +304,7 @@ async fn create(
         base: None,
         datasources: Some(&datasources),
         tables: &tables,
+        page: None,
     };
     let result = rustapex_ai::draft(ai.provider(), &request, &Catalogue(&state)).await;
     let mut record = Record {

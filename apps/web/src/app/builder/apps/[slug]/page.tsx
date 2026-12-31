@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
+import { AiDialog } from "@/components/builder/ai-dialog";
 import { WarningPanel } from "@/components/builder/feedback";
 import { PublishControl, VersionHistory } from "@/components/builder/lifecycle";
 import { NavigationEditor } from "@/components/builder/navigation-editor";
@@ -10,7 +11,7 @@ import { PageManager, type PageRow } from "@/components/builder/page-manager";
 import { runtimeHref } from "@/components/renderer/page-renderer";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ApiError, getApplication, getDefinition, getDefinitionYaml, getSession } from "@/lib/api";
+import { ApiError, getAiStatus, getApplication, getDefinition, getDefinitionYaml, getSession } from "@/lib/api";
 import { draftWarnings, homePageId, nextPageNumber, type PageType } from "@/lib/builder/definition";
 import { editableRevision } from "@/lib/builder/state";
 
@@ -164,7 +165,11 @@ async function tabBody(tab: Exclude<Tab, "history">, slug: string, revision: num
       </section>
     );
   }
-  const { definition, checksum } = await getDefinition(slug, revision);
+  // AI status is a nicety: when it cannot be read, the dialog is left out.
+  const [{ definition, checksum }, ai] = await Promise.all([
+    getDefinition(slug, revision),
+    tab === "pages" && canWrite ? getAiStatus().catch(() => null) : null,
+  ]);
   const menu = definition.application.navigation;
   const pages = definition.pages.map((p) => ({ id: p.id, page_number: p.page_number, name: p.name }));
   const warnings = draftWarnings(definition);
@@ -197,6 +202,20 @@ async function tabBody(tab: Exclude<Tab, "history">, slug: string, revision: num
   return (
     <>
       <WarningPanel warnings={warnings} />
+      {ai?.allowed && (
+        <div className="flex flex-wrap items-center gap-3">
+          <AiDialog
+            slug={slug}
+            base={checksum}
+            ai={ai}
+            canWrite={canWrite}
+            datasources={Object.keys(definition.datasources ?? {})}
+          />
+          <span className="text-xs text-slate-500">
+            Describe a change; you review it as a diff before it is saved to the draft.
+          </span>
+        </div>
+      )}
       <PageManager
         slug={slug}
         base={checksum}

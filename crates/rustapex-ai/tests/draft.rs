@@ -69,6 +69,7 @@ fn new_app<'a>(tables: &'a Value, ds: &'a Value) -> DraftRequest<'a> {
         base: None,
         datasources: Some(ds),
         tables,
+        page: None,
     }
 }
 
@@ -228,6 +229,7 @@ fn identity_sign_in_row_policies_rest_and_plugins_stay_as_they_are() {
         base: Some(&base),
         datasources: None,
         tables: &tables,
+        page: None,
     };
     assert!(guard(&change, &base).is_empty());
 
@@ -281,5 +283,67 @@ async fn a_guarded_change_is_sent_back_for_correction() {
         ai.prompts()[1]
             .user
             .contains("sign-in may not be turned off by AI")
+    );
+}
+
+#[test]
+fn a_page_scoped_change_may_touch_only_that_page() {
+    let mut base = assets_app();
+    base["pages"].as_array_mut().unwrap().push(
+        json!({ "id": "locations", "page_number": 20, "name": "Locations", "path": "/locations" }),
+    );
+    let tables = json!([]);
+    let scoped = DraftRequest {
+        instruction: "Add a chart of assets by status",
+        base: Some(&base),
+        datasources: None,
+        tables: &tables,
+        page: Some("assets"),
+    };
+
+    let mut inside = base.clone();
+    inside["pages"][0]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "by_status", "type": "chart", "title": "By status" }));
+    assert!(guard(&scoped, &inside).is_empty());
+
+    let mut outside = inside.clone();
+    outside["pages"][1]["name"] = json!("Places");
+    assert_eq!(paths(&guard(&scoped, &outside)), ["/"]);
+
+    let mut menu = inside.clone();
+    menu["application"]["name"] = json!("Asset register");
+    assert_eq!(paths(&guard(&scoped, &menu)), ["/"]);
+
+    let mut dropped = base.clone();
+    dropped["pages"].as_array_mut().unwrap().remove(0);
+    assert_eq!(paths(&guard(&scoped, &dropped)), ["/pages"]);
+
+    let mut moved = base.clone();
+    moved["pages"].as_array_mut().unwrap().swap(0, 1);
+    assert_eq!(paths(&guard(&scoped, &moved)), ["/pages/1"]);
+}
+
+#[tokio::test]
+async fn a_page_scoped_prompt_names_the_page() {
+    let ai = FakeProvider::new();
+    let base = assets_app();
+    ai.reply(base.to_string());
+    let tables = json!([]);
+    let scoped = DraftRequest {
+        instruction: "Add a chart",
+        base: Some(&base),
+        datasources: None,
+        tables: &tables,
+        page: Some("assets"),
+    };
+    draft(&ai, &scoped, &Catalogue { missing: None })
+        .await
+        .unwrap();
+    assert!(
+        ai.prompts()[0]
+            .user
+            .contains("Change only the page with id \"assets\"")
     );
 }
