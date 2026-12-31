@@ -194,12 +194,13 @@ jobs:
         with:
           name: digest-${{ matrix.image }}-${{ matrix.arch }}
           path: digests/*
-          retention-days: 1
+          retention-days: 7
 
   manifests:
     name: Publish images · ${{ matrix.image }}
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare, images]
+    # Nothing is published, and `latest` does not move, unless every build succeeded.
+    needs: [prepare, binaries, sbom, images]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -248,7 +249,15 @@ jobs:
 
   assemble:
     name: ${{ github.event_name == 'push' && 'Publish release' || 'Assemble release (dry run)' }}
-    if: ${{ !cancelled() && !failure() }}
+    # Every result is named: a job that GitHub cancels (no runner available) is not a failure, so
+    # `!failure()` would publish a release without its files. `manifests` is skipped in a dry run.
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.binaries.result == 'success'
+      && needs.sbom.result == 'success'
+      && needs.images.result == 'success'
+      && (needs.manifests.result == 'success' || github.event_name != 'push') }}
     needs: [prepare, binaries, sbom, images, manifests]
     runs-on: ubuntu-latest
     permissions:
