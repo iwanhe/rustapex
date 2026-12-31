@@ -1,0 +1,627 @@
+{
+  "application": {
+    "alias": "ASSETS",
+    "apex_release": "23.2.0",
+    "id": 100,
+    "name": "Asset Register",
+    "owner": "ASSETS",
+    "pages": 4
+  },
+  "by_object": {
+    "application": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 1,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "application_item": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 1
+    },
+    "application_process": {
+      "manual": 1,
+      "security_review": 0,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "authentication": {
+      "manual": 0,
+      "security_review": 1,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "authorization": {
+      "manual": 0,
+      "security_review": 1,
+      "supported": 1,
+      "total": 2,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "button": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 3,
+      "total": 3,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "column": {
+      "manual": 0,
+      "security_review": 1,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "dynamic_action": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 1,
+      "total": 2,
+      "unsupported": 1,
+      "with_changes": 0
+    },
+    "item": {
+      "manual": 1,
+      "security_review": 1,
+      "supported": 3,
+      "total": 7,
+      "unsupported": 1,
+      "with_changes": 1
+    },
+    "lov": {
+      "manual": 1,
+      "security_review": 0,
+      "supported": 2,
+      "total": 3,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "navigation": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 1,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 0
+    },
+    "page": {
+      "manual": 0,
+      "security_review": 1,
+      "supported": 2,
+      "total": 5,
+      "unsupported": 0,
+      "with_changes": 2
+    },
+    "plugin": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 1,
+      "with_changes": 0
+    },
+    "process": {
+      "manual": 1,
+      "security_review": 2,
+      "supported": 1,
+      "total": 5,
+      "unsupported": 0,
+      "with_changes": 1
+    },
+    "region": {
+      "manual": 1,
+      "security_review": 0,
+      "supported": 2,
+      "total": 8,
+      "unsupported": 2,
+      "with_changes": 3
+    },
+    "theme": {
+      "manual": 0,
+      "security_review": 0,
+      "supported": 0,
+      "total": 1,
+      "unsupported": 0,
+      "with_changes": 1
+    },
+    "validation": {
+      "manual": 1,
+      "security_review": 0,
+      "supported": 1,
+      "total": 2,
+      "unsupported": 0,
+      "with_changes": 0
+    }
+  },
+  "findings": [
+    {
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 27,
+      "message": "becomes the application: id, name, slug from the alias, version",
+      "name": "Asset Register",
+      "object": "application",
+      "target": "application"
+    },
+    {
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 40,
+      "message": "becomes the application menu",
+      "name": "Navigation Menu",
+      "object": "navigation",
+      "target": "application.navigation"
+    },
+    {
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 55,
+      "message": "RustAPEX has no application items; keep the value in a page item or the user's session (APP_USER)",
+      "name": "G_DEPARTMENT",
+      "object": "application_item"
+    },
+    {
+      "apex_type": "NATIVE_PLSQL",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 64,
+      "message": "application processes run PL/SQL; rewrite as a REST endpoint, a job or a workflow step",
+      "name": "Set department",
+      "object": "application_process"
+    },
+    {
+      "apex_type": "TABLE",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 78,
+      "message": "becomes a list of values over the table",
+      "name": "LOCATIONS",
+      "object": "lov",
+      "target": "lov"
+    },
+    {
+      "apex_type": "FUNC_BODY_RETURNING_SQL",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 87,
+      "message": "its query is built by PL/SQL, which is not converted",
+      "name": "MY_ASSETS",
+      "object": "lov",
+      "target": "lov"
+    },
+    {
+      "apex_type": "STATIC",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 93,
+      "message": "becomes static options",
+      "name": "STATUSES",
+      "object": "lov",
+      "target": "lov"
+    },
+    {
+      "apex_type": "NATIVE_FUNCTION_BODY",
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 103,
+      "message": "an authorization scheme becomes a role (or a row policy); review who holds it, because PL/SQL conditions are not converted",
+      "name": "Is asset admin",
+      "object": "authorization",
+      "target": "application.security.roles"
+    },
+    {
+      "apex_type": "ACL_ROLE",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 110,
+      "message": "an application role becomes a RustAPEX role; assign users again",
+      "name": "ASSET_ADMIN",
+      "object": "authorization",
+      "target": "application.security.roles"
+    },
+    {
+      "apex_type": "NATIVE_APEX_ACCOUNTS",
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 119,
+      "message": "RustAPEX signs users in itself (local accounts, OIDC); create the users, passwords are not exported",
+      "name": "Oracle APEX Accounts",
+      "object": "authentication",
+      "target": "application.security"
+    },
+    {
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 129,
+      "message": "APEX themes and templates are replaced by the RustAPEX theme; template options are dropped",
+      "name": "themes and templates",
+      "object": "theme",
+      "target": "application.theme"
+    },
+    {
+      "apex_type": "REGION TYPE",
+      "category": "unsupported",
+      "file": "f100.sql",
+      "line": 143,
+      "message": "APEX plug-ins (PL/SQL and JavaScript) do not run in RustAPEX; rewrite as a RustAPEX plugin",
+      "name": "COM.EXAMPLE.GAUGE",
+      "object": "plugin",
+      "target": "plugins"
+    },
+    {
+      "apex_type": "NORMAL",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 153,
+      "message": "becomes a page with the same number, name and path",
+      "name": "Home",
+      "object": "page",
+      "page": 1,
+      "target": "page"
+    },
+    {
+      "apex_type": "NATIVE_STATIC",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 162,
+      "message": "static content becomes a text region; RustAPEX never renders HTML from metadata, so markup is shown as text",
+      "name": "Welcome",
+      "object": "region",
+      "page": 1,
+      "target": "region:region"
+    },
+    {
+      "apex_type": "NATIVE_JET_CHART",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 170,
+      "message": "becomes a bar, line or pie chart; other chart types become bar",
+      "name": "Assets by status",
+      "object": "region",
+      "page": 1,
+      "target": "region:chart"
+    },
+    {
+      "apex_type": "PLUGIN_COM.EXAMPLE.GAUGE",
+      "category": "unsupported",
+      "file": "f100.sql",
+      "line": 187,
+      "message": "region plug-ins do not run in RustAPEX",
+      "name": "Gauge",
+      "object": "region",
+      "page": 1,
+      "target": "plugins"
+    },
+    {
+      "apex_type": "NORMAL",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 197,
+      "message": "becomes a page with the same number, name and path",
+      "name": "Assets",
+      "object": "page",
+      "page": 10,
+      "target": "page"
+    },
+    {
+      "apex_type": "NATIVE_IR",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 205,
+      "message": "becomes an interactive report; binds :G_DEPARTMENT are not items of this page; RustAPEX binds only the page's items and :APP_USER",
+      "name": "Assets",
+      "object": "region",
+      "page": 10,
+      "target": "region:interactive_report"
+    },
+    {
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 222,
+      "message": "output is not escaped in APEX (possible cross-site scripting); RustAPEX always escapes, check the value does not rely on markup",
+      "name": "NAME",
+      "object": "column",
+      "page": 10
+    },
+    {
+      "apex_type": "NATIVE_STATIC",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 229,
+      "message": "becomes a region that holds the items and regions inside it",
+      "name": "Filters",
+      "object": "region",
+      "page": 10,
+      "target": "region:region"
+    },
+    {
+      "apex_type": "NATIVE_SELECT_LIST",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 234,
+      "message": "becomes a select list with its list of values",
+      "name": "P10_LOCATION",
+      "object": "item",
+      "page": 10,
+      "target": "item:select"
+    },
+    {
+      "apex_type": "NATIVE_REFRESH",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 254,
+      "message": "becomes a refresh step",
+      "name": "Refresh on location / NATIVE_REFRESH",
+      "object": "dynamic_action",
+      "page": 10,
+      "target": "dynamic_action:refresh"
+    },
+    {
+      "apex_type": "NATIVE_JAVASCRIPT_CODE",
+      "category": "unsupported",
+      "file": "f100.sql",
+      "line": 264,
+      "message": "RustAPEX runs no custom JavaScript or CSS; use the declarative steps",
+      "name": "Refresh on location / NATIVE_JAVASCRIPT_CODE",
+      "object": "dynamic_action",
+      "page": 10
+    },
+    {
+      "apex_type": "REDIRECT_PAGE",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 272,
+      "message": "becomes a button with the same action",
+      "name": "CREATE",
+      "object": "button",
+      "page": 10,
+      "target": "button:navigate"
+    },
+    {
+      "apex_type": "MODAL",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 287,
+      "message": "a dialog page becomes a modal page; dialog templates and close actions change; its authorization scheme becomes a role",
+      "name": "Asset",
+      "object": "page",
+      "page": 11,
+      "target": "page:modal"
+    },
+    {
+      "apex_type": "NATIVE_FORM",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 296,
+      "message": "becomes a form; RustAPEX forms write to PostgreSQL, so over an Oracle datasource the form is read-only or its table moves",
+      "name": "Asset",
+      "object": "region",
+      "page": 11,
+      "target": "region:form"
+    },
+    {
+      "apex_type": "NATIVE_HIDDEN",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 307,
+      "message": "becomes a hidden item",
+      "name": "P11_ASSET_NO",
+      "object": "item",
+      "page": 11,
+      "target": "item:hidden"
+    },
+    {
+      "apex_type": "NATIVE_TEXT_FIELD",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 319,
+      "message": "becomes a text item",
+      "name": "P11_NAME",
+      "object": "item",
+      "page": 11,
+      "target": "item:text"
+    },
+    {
+      "apex_type": "NATIVE_DATE_PICKER_APEX",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 332,
+      "message": "becomes a date item; format masks are dropped; its default is SQL or PL/SQL, which is not converted",
+      "name": "P11_PURCHASED",
+      "object": "item",
+      "page": 11,
+      "target": "item:date"
+    },
+    {
+      "apex_type": "NATIVE_RICH_TEXT_EDITOR",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 345,
+      "message": "becomes a textarea; markup is kept as text",
+      "name": "P11_NOTES",
+      "object": "item",
+      "page": 11,
+      "target": "item:textarea"
+    },
+    {
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 345,
+      "message": "output is not escaped in APEX (possible cross-site scripting); RustAPEX always escapes, check the value does not rely on markup",
+      "name": "P11_NOTES",
+      "object": "item",
+      "page": 11
+    },
+    {
+      "apex_type": "NATIVE_COLOR_PICKER",
+      "category": "unsupported",
+      "file": "f100.sql",
+      "line": 354,
+      "message": "RustAPEX has no item of this type",
+      "name": "P11_COLOUR",
+      "object": "item",
+      "page": 11
+    },
+    {
+      "apex_type": "SUBMIT",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 362,
+      "message": "becomes a button with the same action",
+      "name": "SAVE",
+      "object": "button",
+      "page": 11,
+      "target": "button:save"
+    },
+    {
+      "apex_type": "SUBMIT",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 372,
+      "message": "becomes a button with the same action",
+      "name": "DELETE",
+      "object": "button",
+      "page": 11,
+      "target": "button:delete"
+    },
+    {
+      "apex_type": "ITEM_NOT_NULL",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 381,
+      "message": "becomes a required validation",
+      "name": "Name is required",
+      "object": "validation",
+      "page": 11,
+      "target": "validation:required"
+    },
+    {
+      "apex_type": "FUNC_BODY_RETURN_BOOLEAN",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 390,
+      "message": "PL/SQL validations are not converted",
+      "name": "Asset number is unique",
+      "object": "validation",
+      "page": 11
+    },
+    {
+      "apex_type": "NATIVE_FORM_DML",
+      "category": "supported",
+      "file": "f100.sql",
+      "line": 403,
+      "message": "is done by the RustAPEX form itself (load, insert, update, delete)",
+      "name": "Process form Asset",
+      "object": "process",
+      "page": 11,
+      "target": "region:form"
+    },
+    {
+      "apex_type": "NATIVE_PLSQL",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 411,
+      "message": "PL/SQL is not converted; move the logic into the database or a RustAPEX workflow or REST endpoint",
+      "name": "Log change",
+      "object": "process",
+      "page": 11
+    },
+    {
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 411,
+      "message": "SQL or PL/SQL contains a substitution string (&ITEM.), which is open to SQL injection; RustAPEX uses bind parameters",
+      "name": "Log change",
+      "object": "process",
+      "page": 11
+    },
+    {
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 411,
+      "message": "runs dynamic SQL; check that no input is concatenated into it",
+      "name": "Log change",
+      "object": "process",
+      "page": 11
+    },
+    {
+      "apex_type": "NATIVE_CLOSE_WINDOW",
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 420,
+      "message": "closing a dialog becomes navigation back to the calling page",
+      "name": "Close dialog",
+      "object": "process",
+      "page": 11,
+      "target": "dynamic_action:navigate"
+    },
+    {
+      "category": "with_changes",
+      "file": "f100.sql",
+      "line": 431,
+      "message": "the page's JavaScript and CSS are dropped; use dynamic actions and the theme",
+      "name": "Public status",
+      "object": "page",
+      "page": 20,
+      "target": "page"
+    },
+    {
+      "category": "security_review",
+      "file": "f100.sql",
+      "line": 431,
+      "message": "the page is public (no sign-in); confirm it should be anonymous in RustAPEX",
+      "name": "Public status",
+      "object": "page",
+      "page": 20
+    },
+    {
+      "apex_type": "NATIVE_PLSQL",
+      "category": "manual",
+      "file": "f100.sql",
+      "line": 439,
+      "message": "PL/SQL dynamic content (htp.p) is not converted; rebuild it as a report or cards region",
+      "name": "Status",
+      "object": "region",
+      "page": 20
+    },
+    {
+      "apex_type": "NATIVE_MAP_REGION",
+      "category": "unsupported",
+      "file": "f100.sql",
+      "line": 446,
+      "message": "RustAPEX has no map, calendar, tree or URL region yet",
+      "name": "Locations map",
+      "object": "region",
+      "page": 20
+    }
+  ],
+  "format": "rustapex-apex-analysis",
+  "generator": "rustapex 0.5.0",
+  "source": {
+    "calls": 48,
+    "files": [
+      "f100.sql"
+    ]
+  },
+  "summary": {
+    "manual": 6,
+    "security_review": 7,
+    "supported": 18,
+    "total": 45,
+    "unsupported": 5,
+    "with_changes": 9
+  },
+  "version": 1
+}

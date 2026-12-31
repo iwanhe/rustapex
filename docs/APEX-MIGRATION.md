@@ -48,7 +48,40 @@ kind of component (`by_object`), and one finding per component:
 ```
 
 It has no timestamps and no SQL text: running it twice on the same export gives the same bytes.
-Session 35 publishes its JSON Schema as the contract APEX2NEXT reads.
+
+## The contract for APEX2NEXT and other readers
+
+The JSON report is the contract between the analyzer and the tools that read it, such as
+APEX2NEXT ([ADR-0046](adr/0046-migration-report-contract.md)):
+
+- **Schema:** [`schema/apex-analysis/v1/report.schema.json`](../schema/apex-analysis/v1/report.schema.json)
+  (JSON Schema draft 2020-12), also printed by `rustapex apex schema`.
+- **Example:** [`examples/apex/f100.report.json`](../examples/apex/f100.report.json), the report
+  of the synthetic sample export; a test keeps it equal to what the analyzer writes.
+- **Check:** `rustapex apex check report.json` validates a report against the schema and checks
+  that the counts are those of the findings and that every finding names a file that was read.
+  It lists every problem with its JSON path and exits with status 1.
+
+| Field | Meaning |
+| --- | --- |
+| `format`, `version` | Always `"rustapex-apex-analysis"` and `1`. Check both first. |
+| `generator` | What wrote the report, e.g. `rustapex 0.6.0`. |
+| `application` | `id`, `name`, `alias`, `apex_release`, `owner` and `pages` (required), as the export gives them. |
+| `source` | `files` read (relative, in order) and `calls`, the number of `create_*` calls found. |
+| `summary` | Counts per category and `total`, of the findings listed. |
+| `by_object` | The same counts per kind of component. |
+| `findings[]` | `category`, `object` (kind), `name`, `message`, `file`, `line` (required); `apex_type`, `page`, `target` when known. |
+
+`target` is the RustAPEX component a finding becomes: a kind and its type (`region:chart`,
+`item:select`, `button:save`, `dynamic_action:refresh`, `page:modal`) or a place in the
+application (`application.security.roles`, `application.navigation`, `plugins`).
+
+Versioning: within version 1 fields may be added, never removed, renamed or given another
+meaning. Readers ignore fields they do not know and treat a kind of component they do not know as
+`other`. A breaking change becomes version 2 with a schema of its own.
+
+A reader in another language can validate with any JSON Schema 2020-12 validator; for the
+checks the schema cannot express, run `rustapex apex check` in its CI.
 
 ## Importing
 

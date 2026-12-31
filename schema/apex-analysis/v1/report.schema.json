@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rustapex.dev/schema/apex-analysis/v1/report.schema.json",
+  "title": "RustAPEX APEX Migration Report, version 1",
+  "description": "What `rustapex apex analyze --format json` writes for an Oracle APEX export (E13-002, E13-004, ADR-0044, ADR-0046): one finding per component, in one of five categories, with the RustAPEX component it becomes. The contract between the analyzer and the tools that read it, such as APEX2NEXT. Within version 1 fields may be added, never removed or changed in meaning; readers ignore fields they do not know. Counts are of the findings listed.",
+  "type": "object",
+  "required": ["format", "version", "generator", "application", "source", "summary", "by_object", "findings"],
+  "properties": {
+    "format": { "const": "rustapex-apex-analysis" },
+    "version": { "const": 1 },
+    "generator": {
+      "description": "What wrote the report, e.g. `rustapex 0.6.0`.",
+      "type": "string",
+      "minLength": 1
+    },
+    "application": {
+      "description": "What the export says about the application. Values set at install time count by their default.",
+      "type": "object",
+      "required": ["pages"],
+      "properties": {
+        "id": { "description": "The APEX application id.", "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "alias": { "type": "string" },
+        "apex_release": { "description": "The APEX release that wrote the export, e.g. `23.2.0`.", "type": "string" },
+        "owner": { "description": "The parsing schema.", "type": "string" },
+        "pages": { "description": "Pages in the export, the global page included.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["files", "calls"],
+      "properties": {
+        "files": {
+          "description": "The files read, relative to the path given, in the order read.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "calls": { "description": "Component calls (`wwv_flow_imp*.create_*`) found.", "type": "integer", "minimum": 1 }
+      }
+    },
+    "summary": { "$ref": "#/$defs/counts" },
+    "by_object": {
+      "description": "Counts per kind of component (the finding's `object`).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/object" },
+      "additionalProperties": { "$ref": "#/$defs/counts" }
+    },
+    "findings": {
+      "description": "Ordered by file, then line, then category.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    }
+  },
+  "$defs": {
+    "category": {
+      "description": "`supported`: maps as it is. `with_changes`: maps after a change. `manual`: a developer converts it (PL/SQL is never converted). `unsupported`: RustAPEX has nothing to map it to. `security_review`: check before going live; comes on top of the component's own finding.",
+      "enum": ["supported", "with_changes", "manual", "unsupported", "security_review"]
+    },
+    "object": {
+      "description": "The kind of component. Readers treat a kind they do not know as `other`.",
+      "type": "string",
+      "pattern": "^[a-z][a-z_]*$",
+      "examples": ["application", "page", "region", "item", "column", "button", "validation", "process", "computation", "dynamic_action", "lov", "authorization", "authentication", "navigation", "application_process", "application_item", "plugin", "web_source", "automation", "theme", "other"]
+    },
+    "counts": {
+      "type": "object",
+      "required": ["supported", "with_changes", "manual", "unsupported", "security_review", "total"],
+      "properties": {
+        "supported": { "type": "integer", "minimum": 0 },
+        "with_changes": { "type": "integer", "minimum": 0 },
+        "manual": { "type": "integer", "minimum": 0 },
+        "unsupported": { "type": "integer", "minimum": 0 },
+        "security_review": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["category", "object", "name", "message", "file", "line"],
+      "properties": {
+        "category": { "$ref": "#/$defs/category" },
+        "object": { "$ref": "#/$defs/object" },
+        "apex_type": {
+          "description": "The APEX type of the component, e.g. `NATIVE_IR`, `NATIVE_PLSQL`, `NATIVE_SELECT_LIST`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": { "description": "The component's APEX name, or its id when it has none.", "type": "string" },
+        "page": { "description": "The APEX page the component is on.", "type": "integer", "minimum": 0 },
+        "target": {
+          "description": "What it becomes in RustAPEX: a kind and, after a colon, its type (`region:interactive_report`, `item:select`, `button:save`), or a place in the application metadata (`application.security.roles`).",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*([:.][a-z][a-z_.]*)?$"
+        },
+        "message": { "description": "Why it is in this category, and what to do. English text.", "type": "string", "minLength": 1 },
+        "file": { "description": "The file it is in, as in `source.files`.", "type": "string", "minLength": 1 },
+        "line": { "description": "The line its call starts on, from 1.", "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

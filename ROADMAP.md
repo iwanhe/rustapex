@@ -287,6 +287,17 @@ Progress:
   did not make it is listed. CI imports the synthetic sample, publishes it against Oracle 23ai
   Free and 21c XE and opens its pages, which meets Phase 5's "the application imported from the
   sample export validates and its pages open". Closes #76.
+- Session 35: the JSON report is the contract APEX2NEXT reads (ADR-0046): a JSON Schema
+  (`schema/apex-analysis/v1`), the generated example `examples/apex/f100.report.json`, and
+  `rustapex apex check`, which also checks that counts add up. Closes #77. Phase 5's acceptance
+  in CI, criterion by criterion:
+
+  | Criterion | Check in CI |
+  | --- | --- |
+  | AI generates valid metadata, never published (fake provider) | `rustapex-ai` tests `draft.rs`; `rustapex-server` test `ai.rs` (Rust job) |
+  | A sample APEX export produces a migration report with categorised defects | `rustapex-apex` tests `sample.rs` and `contract.rs`; steps "Phase 5 acceptance: APEX migration report" (Rust job) |
+  | A read-only report runs over a table in Oracle Database Free | test `oracle_datasource` (Oracle job, 23ai Free and 21c XE) |
+  | The application imported from the sample validates and its pages open | step "Phase 5 acceptance: import the APEX sample" (Rust job); test `oracle_import` (Oracle job) |
 
 ## MVP scope guard (release 0.5)
 
