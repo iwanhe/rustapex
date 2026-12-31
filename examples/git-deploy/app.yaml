@@ -1,7 +1,7 @@
 # Sample project deployed from Git (E10-009): the metadata here, the data model in migrations/,
 # reference rows in seed/. `.github/workflows/rustapex.yml` validates and packages it on every
 # push, deploys it to QA from main and promotes the QA package to production on request.
-schema_version: "1.7"
+schema_version: "1.8"
 application:
   id: app_release_notes
   name: Release Notes

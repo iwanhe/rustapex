@@ -16,6 +16,7 @@ rustapex-auth.workspace = true
 rustapex-core.workspace = true
 rustapex-data.workspace = true
 rustapex-db.workspace = true
+rustapex-db-oracle.workspace = true
 rustapex-db-postgres.workspace = true
 rustapex-jobs.workspace = true
 rustapex-mail.workspace = true
@@ -48,6 +49,7 @@ tracing-opentelemetry.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+oracledb.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rustapex-auth.workspace = true
 http-body-util.workspace = true

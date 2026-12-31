@@ -20,8 +20,25 @@ All notable changes to this project are documented here. The format follows
   - **Discovery.** Tables, views, columns, primary keys and single-column foreign keys from the
     `ALL_*` views; `describe_query` parses without running.
   - **Dialect.** `Dialect::Oracle` (`:n` placeholders, 128-byte identifiers, names with a double
-    quote refused). The runtime does not use Oracle datasources yet (Session 30).
+    quote refused).
   - **CI** runs the adapter tests against Oracle Database 23ai Free and 21c XE (`ORACLE_URL`).
+
+- Oracle datasources in the runtime (E05-010, #73, ADR-0041), schema **1.8**:
+  - **Metadata.** `datasources.<name>.type: oracle` and the `oracle` SQL dialect. `app migrate`
+    takes 1.7 to 1.8 without changes.
+  - **Read-only.** Report, interactive report, chart, KPI and cards regions and lists of values
+    work over Oracle tables, `query_builder` queries and `dialect: oracle` SQL. Validation refuses
+    an Oracle datasource for forms, editable grids, workflows, REST resources and REST endpoints;
+    the generator and package scripts refuse it.
+  - **Names.** Metadata stays lower case: `ap_invoices_all` means `AP_INVOICES_ALL`, and Oracle
+    column names come back in lower case. Mixed-case quoted Oracle names need a view.
+  - **SQL.** Paging, search, contains filters, list limits and row-policy lists are generated per
+    dialect; a page item used twice in Oracle SQL is bound twice. The SQL checker parses Oracle
+    and refuses `DBMS_`, `UTL_`, `V$`, `DBA_`/`ALL_`/`CDB_` and other system objects, locks and
+    writes.
+  - **Build.** The adapter is in the default build (no feature, no separate image); the minimum
+    Rust version is 1.89.
+  - **CI** runs the data-layer and end-to-end Oracle tests on 23ai Free and 21c XE.
 
 - CI calls the reusable application workflow (`rustapex-app.yml`) on `examples/git-deploy` and
   checks the package artifact it uploads, so changes to that workflow are tested before an

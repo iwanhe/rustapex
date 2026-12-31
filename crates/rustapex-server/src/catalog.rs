@@ -23,7 +23,7 @@ use rustapex_metadata::model::{ApplicationDefinition, Lov, Query, WorkflowAssign
 use rustapex_metadata::workflow::Decision;
 use rustapex_metadata::{Issue, IssueKind};
 
-use crate::datasources::{CatalogError, DEFAULT_SCHEMA, DatasourceRegistry};
+use crate::datasources::{CatalogError, DatasourceRegistry, default_schema};
 use crate::error::ApiError;
 use crate::queries::{Binds, PlanError, PlannedQuery, plan_for, refusal_message};
 use crate::row_access::rules_for_check;
@@ -44,6 +44,16 @@ pub async fn verify(
     registry: &DatasourceRegistry,
 ) -> Result<Vec<Issue>, ApiError> {
     let mut uses: BTreeMap<(String, String, String), TableUse> = BTreeMap::new();
+    // The schema a table without one lives in, by datasource name.
+    let unnamed = |ds: &str| {
+        default_schema(
+            def.datasources
+                .get(ds)
+                .map_or(rustapex_metadata::model::DatasourceType::Postgres, |d| {
+                    d.kind
+                }),
+        )
+    };
     let mut add = |ds: &str,
                    schema: Option<&str>,
                    table: &str,
@@ -51,7 +61,7 @@ pub async fn verify(
                    columns: Vec<(String, String)>| {
         let key = (
             ds.to_owned(),
-            schema.unwrap_or(DEFAULT_SCHEMA).to_owned(),
+            schema.unwrap_or(unnamed(ds)).to_owned(),
             table.to_owned(),
         );
         let entry = uses.entry(key).or_default();
@@ -196,7 +206,10 @@ pub async fn verify(
             .enumerate()
             .map(|(i, c)| (format!("{base}/conditions/{i}/column"), c.column.clone()))
             .collect();
-        let named = policy.schema.as_deref().unwrap_or(DEFAULT_SCHEMA);
+        let named = policy
+            .schema
+            .as_deref()
+            .unwrap_or(unnamed(&policy.datasource));
         for ((ds, schema, table), table_use) in &mut uses {
             let limited = secret(ds) == secret(&policy.datasource)
                 && *table == policy.table

@@ -50,8 +50,9 @@ jobs:
         run: cargo build --workspace --release --locked
 
   oracle:
-    # E05-010 / ADR-0041: the read-only Oracle adapter against Oracle Database 23ai Free and 21c
-    # Express Edition (one release before native BOOLEAN). 19c is tested by hand (ADR-0041).
+    # E05-010 / ADR-0041: the read-only Oracle adapter, and reports, charts, KPIs and lists of
+    # values over Oracle tables end to end, against Oracle Database 23ai Free and 21c Express
+    # Edition (one release before native BOOLEAN). 19c is tested by hand (ADR-0041).
     name: Rust · Oracle adapter (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
@@ -75,13 +76,26 @@ jobs:
         options: >-
           --health-cmd healthcheck.sh
           --health-interval 10s --health-timeout 5s --health-retries 60
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       ORACLE_URL: oracle://rustapex:rustapex@localhost:1521/${{ matrix.service }}
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2 # reads rust-toolchain.toml, caches cargo
       - name: Test the Oracle adapter
         run: cargo test -p rustapex-db-oracle --locked
+      - name: Test Oracle reports and lists of values
+        run: cargo test -p rustapex-data --test oracle --locked
+      - name: Test Oracle datasources end to end
+        run: cargo test -p rustapex-server --test oracle_datasource --locked
 
   web:
     name: Web · lint, typecheck, test, build

@@ -589,6 +589,11 @@ async fn run(
         let ds = def.datasources.get(name).ok_or_else(|| {
             Failure::Script(format!("the application has no datasource `{name}`"))
         })?;
+        if !ds.kind.writable() {
+            return Err(Failure::Script(format!(
+                "datasource `{name}` is an Oracle datasource, which is read-only: a package cannot carry scripts for it"
+            )));
+        }
         let adapter = state
             .datasources()
             .adapter(ds)

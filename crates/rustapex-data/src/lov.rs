@@ -146,13 +146,24 @@ impl LovAccess {
                 quoted: format!("q.{}", dialect.quote_ident(name)?),
             })
         };
-        Ok(Self {
-            dialect,
-            from_sql: format!(
+        let from_sql = match dialect {
+            Dialect::Postgres => format!(
                 "({rendered_sql}) as q({}, {})",
                 dialect.quote_ident("label")?,
                 dialect.quote_ident("value")?
             ),
+            // Oracle has no column alias list: rename the two columns in a wrapping query.
+            Dialect::Oracle => format!(
+                "(select q0.{} {}, q0.{} {} from ({rendered_sql}) q0) q",
+                dialect.quote_ident(&label.name)?,
+                dialect.quote_ident("label")?,
+                dialect.quote_ident(&value.name)?,
+                dialect.quote_ident("value")?
+            ),
+        };
+        Ok(Self {
+            dialect,
+            from_sql,
             query_params: param_count,
             value: col("value", value)?,
             label: col("label", label)?,
@@ -230,19 +241,21 @@ impl LovAccess {
         };
         if let Some(search) = search {
             params.push(Value::Text(format!("%{}%", escape_like(search))));
-            filter.push_str(&format!(
-                " and {}::text ilike {} escape '\\'",
-                self.label.quoted,
-                self.dialect.placeholder(params.len())
-            ));
+            filter.push_str(" and ");
+            filter.push_str(
+                &self
+                    .dialect
+                    .like_text(&self.label.quoted, &self.dialect.placeholder(params.len())),
+            );
         }
         params.push(Value::Int(i64::from(limit) + 1));
         let sql = format!(
-            "select {v}, {l}::text from {t} where {filter} order by {l} asc, {v} asc limit {n}",
+            "select {v}, {lt} from {t} where {filter} order by {l} asc, {v} asc {limit}",
             v = self.value.quoted,
             l = self.label.quoted,
+            lt = self.dialect.as_text(&self.label.quoted),
             t = self.from_sql,
-            n = self.dialect.placeholder(params.len()),
+            limit = self.dialect.limit(&self.dialect.placeholder(params.len())),
         );
         let result = db.query(QueryRequest::new(sql, params)).await?;
         let mut entries: Vec<LovEntry> = result.rows.into_iter().map(entry).collect();
@@ -270,11 +283,13 @@ impl LovAccess {
         };
         params.push(typed);
         let sql = format!(
-            "select {v}, {l}::text from {t} where {filter} and {v} = {p} order by {l} asc limit 1",
+            "select {v}, {lt} from {t} where {filter} and {v} = {p} order by {l} asc {limit}",
             v = self.value.quoted,
             l = self.label.quoted,
+            lt = self.dialect.as_text(&self.label.quoted),
             t = self.from_sql,
             p = self.dialect.placeholder(params.len()),
+            limit = self.dialect.limit("1"),
         );
         let result = db
             .query(QueryRequest::new(sql, params).with_max_rows(1))

@@ -37,7 +37,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.7"          # required, quoted; "1.0" to "1.6" are still accepted
+schema_version: "1.8"          # required, quoted; "1.0" to "1.7" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -74,6 +74,31 @@ datasources:
 application may use from platform secrets (`DATABASE_URL`, `RUSTAPEX_BOOTSTRAP_API_TOKEN`), so metadata
 can never point an application at the platform database. Applications that name the same secret
 share one connection pool.
+
+From schema **1.8** a datasource can also be `type: oracle`
+([ADR-0041](adr/0041-oracle-adapter.md)). Its secret holds
+`oracle://user:password@host:port/service`; the server needs no Oracle Client libraries.
+
+```yaml
+datasources:
+  ebs:
+    type: oracle
+    connection_secret: RUSTAPEX_DB_EBS   # oracle://apps_ro:…@ebs-db:1521/EBSPROD
+```
+
+An Oracle datasource is **read-only**. Report, interactive report, chart, KPI and cards regions
+and lists of values may use it (tables and `query_builder` or `dialect: oracle` queries).
+Validation refuses it for form and editable grid regions, workflows, REST resources and REST
+endpoints, and the generator and package scripts refuse it. Give it a database user with `READ`
+grants only.
+
+Metadata names stay lower case on Oracle too: `table: ap_invoices_all` and `column: invoice_num`
+mean the upper-case Oracle names `AP_INVOICES_ALL` and `INVOICE_NUM`, and the runtime returns
+those columns in lower case. A table or column created with a quoted mixed-case name cannot be
+named in metadata; use a view or a SQL query with an alias. In Oracle SQL text, an alias without
+quotes (`select vendor_name name …`) also comes back in lower case. Unconstrained `NUMBER` values
+(sums, `count(*)`) come back without trailing zeros (`200`, not `200.00`), and `DATE` columns as
+timestamps.
 
 ### `pages[]`
 
@@ -132,7 +157,7 @@ source:
   datasource: primary
   query:
     type: sql
-    dialect: postgres          # must match the datasource type
+    dialect: postgres          # must match the datasource type (`oracle` from schema 1.8)
     statement: >
       SELECT r.id, r.request_number, r.amount
         FROM purchase_requests r
@@ -751,7 +776,8 @@ rest_api:
    a number or date, `min > max`, or a pattern that does not compile; format masks that are not
    supported or do not fit the item type; query sources in a 1.0 document, on regions that are
    not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
-   query; unknown bind variables; query lists in a 1.0 document or with other than two columns;
+   query; unknown bind variables; (schema 1.8) Oracle datasources in a document older than 1.8,
+   or used by a form, editable grid, workflow, REST resource or REST endpoint; query lists in a 1.0 document or with other than two columns;
    list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
    with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA

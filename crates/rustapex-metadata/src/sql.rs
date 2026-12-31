@@ -26,7 +26,7 @@ use sqlparser::ast::{
     Expr, Ident, ObjectName, Query, Select, SetExpr, Statement, TableAlias, TableFactor, Value,
     ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut,
 };
-use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::dialect::{OracleDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
 
 use crate::model::SqlDialect;
@@ -64,6 +64,45 @@ const DENIED_PREFIXES: &[&str] = &[
     "table_to_xml",
     "schema_to_xml",
     "database_to_xml",
+];
+
+/// Oracle: packages and functions that reach beyond the query (network, files, locks, other
+/// sessions, dynamic SQL), by prefix.
+const ORACLE_DENIED_PREFIXES: &[&str] = &[
+    "dbms_",
+    "utl_",
+    "owa_",
+    "ctx_",
+    "apex_web_service",
+    "apex_util",
+    "apex_mail",
+    "httpuritype",
+    "dburitype",
+    "xdburitype",
+    // Dictionary and dynamic performance views.
+    "v$",
+    "gv$",
+    "x$",
+    "dba_",
+    "cdb_",
+    "all_",
+];
+
+/// Oracle: schemas and names that are never allowed, by exact (lowercase) name.
+const ORACLE_DENIED_NAMES: &[&str] = &[
+    "sys",
+    "system",
+    "xdb",
+    "ctxsys",
+    "mdsys",
+    "lbacsys",
+    "dvsys",
+    "ordsys",
+    "outln",
+    "dictionary",
+    "dict",
+    "htp",
+    "htf",
 ];
 
 /// A statement that passed validation.
@@ -130,14 +169,21 @@ struct Restrictor<'a> {
     restrictions: &'a [Restriction],
 }
 
-/// An identifier as PostgreSQL stores it: unquoted names in lowercase, at most 63 bytes.
-fn folded(ident: &Ident) -> String {
-    let mut name = if ident.quote_style.is_some() {
-        ident.value.clone()
-    } else {
-        ident.value.to_ascii_lowercase()
+/// An identifier the way metadata names it. PostgreSQL: unquoted names in lowercase, at most 63
+/// bytes. Oracle: unquoted names, and quoted names without a lower-case letter, in lowercase
+/// (Oracle stores them in upper case, metadata names them in lower case; ADR-0041), at most 128
+/// bytes.
+fn folded(dialect: SqlDialect, ident: &Ident) -> String {
+    let quoted = ident.quote_style.is_some();
+    let (mut name, max) = match dialect {
+        SqlDialect::Postgres if quoted => (ident.value.clone(), 63),
+        SqlDialect::Postgres => (ident.value.to_ascii_lowercase(), 63),
+        SqlDialect::Oracle if quoted && ident.value.chars().any(|c| c.is_ascii_lowercase()) => {
+            (ident.value.clone(), 128)
+        }
+        SqlDialect::Oracle => (ident.value.to_ascii_lowercase(), 128),
     };
-    let mut end = name.len().min(63);
+    let mut end = name.len().min(max);
     while !name.is_char_boundary(end) {
         end -= 1;
     }
@@ -150,7 +196,7 @@ impl VisitorMut for Restrictor<'_> {
 
     fn pre_visit_query(&mut self, query: &mut Query) -> ControlFlow<String> {
         for cte in query.with.iter().flat_map(|w| &w.cte_tables) {
-            let name = folded(&cte.alias.name);
+            let name = folded(self.dialect, &cte.alias.name);
             if self.restrictions.iter().any(|r| r.table == name) {
                 return ControlFlow::Break(format!(
                     "`WITH {name}` hides the table `{name}`, which has a row policy; use another name"
@@ -173,12 +219,12 @@ impl VisitorMut for Restrictor<'_> {
             return ControlFlow::Continue(());
         };
         let table = (*table).clone();
-        let schema = qualifiers.last().map(|q| folded(q));
+        let schema = qualifiers.last().map(|q| folded(self.dialect, q));
         let predicates: Vec<&str> = self
             .restrictions
             .iter()
             .filter(|r| {
-                r.table == folded(&table)
+                r.table == folded(self.dialect, &table)
                     && match (&r.schema, &schema) {
                         (Some(a), Some(b)) => a == b,
                         _ => true,
@@ -192,7 +238,7 @@ impl VisitorMut for Restrictor<'_> {
         let mut inner = factor.clone();
         let mut outer = None;
         if let TableFactor::Table { alias, .. } = &mut inner {
-            outer = alias.replace(alias_named(Ident::new(ROW_SOURCE)));
+            outer = alias.replace(alias_named(self.dialect, Ident::new(ROW_SOURCE)));
         }
         let sql = format!(
             "SELECT * FROM {inner} WHERE {}",
@@ -207,7 +253,7 @@ impl VisitorMut for Restrictor<'_> {
                 *factor = TableFactor::Derived {
                     lateral: false,
                     subquery: Box::new(subquery),
-                    alias: Some(outer.unwrap_or_else(|| alias_named(table))),
+                    alias: Some(outer.unwrap_or_else(|| alias_named(self.dialect, table))),
                     sample: None,
                 };
                 ControlFlow::Continue(())
@@ -217,9 +263,10 @@ impl VisitorMut for Restrictor<'_> {
     }
 }
 
-fn alias_named(name: Ident) -> TableAlias {
+/// A table alias. Oracle does not accept `AS` before a table alias.
+fn alias_named(dialect: SqlDialect, name: Ident) -> TableAlias {
     TableAlias {
-        explicit: true,
+        explicit: dialect == SqlDialect::Postgres,
         name,
         columns: Vec::new(),
         at: None,
@@ -230,6 +277,10 @@ fn alias_named(name: Ident) -> TableAlias {
 fn parse(dialect: SqlDialect, statement: &str) -> Result<Query, String> {
     let mut statements = match dialect {
         SqlDialect::Postgres => Parser::new(&PostgreSqlDialect {})
+            .with_recursion_limit(RECURSION_LIMIT)
+            .try_with_sql(statement)
+            .and_then(|mut p| p.parse_statements()),
+        SqlDialect::Oracle => Parser::new(&OracleDialect {})
             .with_recursion_limit(RECURSION_LIMIT)
             .try_with_sql(statement)
             .and_then(|mut p| p.parse_statements()),
@@ -252,7 +303,10 @@ fn parse(dialect: SqlDialect, statement: &str) -> Result<Query, String> {
 /// The parsed statement and its bind names, once it passed every check.
 fn parse_checked(dialect: SqlDialect, statement: &str) -> Result<(Query, Vec<String>), String> {
     let query = parse(dialect, statement)?;
-    let mut checker = Checker::default();
+    let mut checker = Checker {
+        dialect,
+        binds: Vec::new(),
+    };
     if let ControlFlow::Break(reason) = query.visit(&mut checker) {
         return Err(reason);
     }
@@ -270,23 +324,31 @@ fn has_table_command(body: &SetExpr) -> bool {
     }
 }
 
-#[derive(Default)]
 struct Checker {
+    dialect: SqlDialect,
     binds: Vec<String>,
 }
 
-fn denied_name(name: &str) -> bool {
+fn denied_name(dialect: SqlDialect, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    DENIED_FUNCTIONS.contains(&name.as_str())
-        || DENIED_PREFIXES.iter().any(|p| name.starts_with(p))
-        || name == "information_schema"
+    match dialect {
+        SqlDialect::Postgres => {
+            DENIED_FUNCTIONS.contains(&name.as_str())
+                || DENIED_PREFIXES.iter().any(|p| name.starts_with(p))
+                || name == "information_schema"
+        }
+        SqlDialect::Oracle => {
+            ORACLE_DENIED_NAMES.contains(&name.as_str())
+                || ORACLE_DENIED_PREFIXES.iter().any(|p| name.starts_with(p))
+        }
+    }
 }
 
-fn denied_object(name: &ObjectName) -> Option<String> {
+fn denied_object(dialect: SqlDialect, name: &ObjectName) -> Option<String> {
     name.0
         .iter()
         .filter_map(|part| part.as_ident())
-        .find(|ident| denied_name(&ident.value))
+        .find(|ident| denied_name(dialect, &ident.value))
         .map(|ident| ident.value.clone())
 }
 
@@ -327,7 +389,7 @@ impl Visitor for Checker {
     }
 
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<String> {
-        match denied_object(relation) {
+        match denied_object(self.dialect, relation) {
             Some(name) => ControlFlow::Break(format!(
                 "`{name}` is not allowed: system catalogues and server functions cannot be queried"
             )),
@@ -337,7 +399,7 @@ impl Visitor for Checker {
 
     fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<String> {
         if let TableFactor::Function { name, .. } = factor
-            && let Some(name) = denied_object(name)
+            && let Some(name) = denied_object(self.dialect, name)
         {
             return ControlFlow::Break(format!("function `{name}` is not allowed"));
         }
@@ -346,7 +408,7 @@ impl Visitor for Checker {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<String> {
         if let Expr::Function(f) = expr
-            && let Some(name) = denied_object(&f.name)
+            && let Some(name) = denied_object(self.dialect, &f.name)
         {
             return ControlFlow::Break(format!("function `{name}` is not allowed"));
         }
@@ -577,5 +639,102 @@ mod tests {
     fn deep_nesting_is_rejected_without_overflowing() {
         let sql = format!("select {}1{}", "(".repeat(500), ")".repeat(500));
         assert!(err(&sql).contains("does not parse"));
+    }
+}
+
+#[cfg(test)]
+mod oracle_tests {
+    use super::*;
+
+    fn ok(sql: &str) -> CheckedSql {
+        check(SqlDialect::Oracle, sql).unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+
+    fn err(sql: &str) -> String {
+        check(SqlDialect::Oracle, sql).expect_err(sql)
+    }
+
+    #[test]
+    fn oracle_selects_are_accepted() {
+        let c = ok(
+            "select ename, nvl(comm, 0) from emp where deptno = :P1_DEPT and hiredate >= to_date(:P1_FROM, 'YYYY-MM-DD') or deptno = :p1_dept",
+        );
+        assert_eq!(c.binds, ["P1_DEPT", "P1_FROM"]);
+        ok(
+            "select d.dname, count(*) from dept d join emp e on e.deptno = d.deptno group by d.dname order by 2 desc fetch first 10 rows only",
+        );
+        ok("select decode(status, 'A', 'Active', 'Other') s, sysdate from dual");
+        ok("with t as (select level n from dual connect by level <= 5) select n from t");
+        ok(
+            "select * from hr.employees e where e.department_id in (select department_id from hr.departments)",
+        );
+    }
+
+    #[test]
+    fn oracle_writes_locks_and_system_access_are_rejected() {
+        for sql in [
+            "delete from emp",
+            "update emp set sal = 0",
+            "insert into emp (empno) values (1)",
+            "drop table emp",
+            "select 1 from dual; select 2 from dual",
+            "select * from emp for update",
+            "select * from emp where empno = :1",
+        ] {
+            err(sql);
+        }
+        for (sql, name) in [
+            (
+                "select dbms_xmlgen.getxml('select * from emp') from dual",
+                "dbms_xmlgen",
+            ),
+            ("select utl_http.request('http://x') from dual", "utl_http"),
+            ("select * from sys.dba_users", "sys"),
+            ("select * from dba_users", "dba_users"),
+            ("select * from v$session", "v$session"),
+            ("select * from all_tab_columns", "all_tab_columns"),
+            (
+                "select httpuritype('http://x').getclob() from dual",
+                "httpuritype",
+            ),
+        ] {
+            let e = err(sql);
+            assert!(e.to_lowercase().contains(name), "{sql}: {e}");
+        }
+    }
+
+    #[test]
+    fn oracle_restrictions_fold_names_and_use_no_as() {
+        let r = Restriction {
+            schema: None,
+            table: "emp".to_owned(),
+            predicates: vec!["row_source.\"DEPTNO\" = :APP_ROW_POLICY_1".to_owned()],
+        };
+        let out = restrict(
+            SqlDialect::Oracle,
+            "select e.ename from emp e join dept d on d.deptno = e.deptno",
+            std::slice::from_ref(&r),
+        )
+        .unwrap()
+        .normalized;
+        assert!(out.contains("FROM emp row_source WHERE"), "{out}");
+        assert!(out.contains(") e JOIN"), "{out}");
+        assert!(!out.contains(" AS "), "{out}");
+        // `EMP` and `"EMP"` are the same table in Oracle.
+        for sql in [
+            "select * from EMP",
+            "select * from \"EMP\"",
+            "select * from hr.Emp",
+        ] {
+            let out = restrict(SqlDialect::Oracle, sql, std::slice::from_ref(&r))
+                .unwrap()
+                .normalized;
+            assert!(out.contains("row_source"), "{sql}: {out}");
+        }
+        // A quoted mixed-case name is another table.
+        let other = restrict(SqlDialect::Oracle, "select * from \"Emp\"", &[r])
+            .unwrap()
+            .normalized;
+        assert!(!other.contains("row_source"), "{other}");
     }
 }

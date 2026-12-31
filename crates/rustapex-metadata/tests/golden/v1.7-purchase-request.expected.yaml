@@ -1,0 +1,619 @@
+schema_version: '1.8'
+application:
+  id: app_purchase_request
+  name: Purchase Request
+  slug: purchase-request
+  version: 1.11.0
+  home_page: request_list
+  settings:
+    theme: harbor
+    timezone: Asia/Jakarta
+    locale: id-ID
+  security:
+    authentication: true
+    roles:
+    - APP_USER
+    - APPROVER
+    - FINANCE
+    user_attributes:
+    - department
+  navigation:
+    type: side_menu
+    items:
+    - label: Requests
+      page: request_list
+    - label: New Request
+      page: request_form
+    - label: Dashboard
+      page: dashboard
+datasources:
+  primary:
+    type: postgres
+    connection_secret: RUSTAPEX_DB_PRIMARY
+pages:
+- id: request_list
+  page_number: 1
+  name: Purchase Requests
+  path: /requests
+  type: report
+  authorization:
+    roles:
+    - APP_USER
+    - APPROVER
+    - FINANCE
+  regions:
+  - id: request_report
+    type: interactive_report
+    title: Purchase Requests
+    source:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      columns:
+      - request_number
+      - request_date
+      - department
+      - description
+      - amount
+      - status
+      order_by:
+      - column: request_date
+        direction: desc
+      - column: request_number
+        direction: desc
+      page_size: 25
+    row_link:
+      page: request_form
+      label: Open
+    buttons:
+    - name: CREATE
+      label: New Request
+      action: navigate
+      target_page: request_form
+      style: primary
+      authorization:
+        roles:
+        - APP_USER
+    - name: BY_DEPARTMENT
+      label: By Department
+      action: navigate
+      target_page: requests_by_department
+      authorization:
+        roles:
+        - APP_USER
+- id: request_form
+  page_number: 10
+  name: Purchase Request
+  path: /requests/edit
+  type: form
+  layout:
+    type: two_column
+  authorization:
+    roles:
+    - APP_USER
+  regions:
+  - id: request_header
+    type: form
+    title: Request Header
+    source:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+    items:
+    - name: request_number
+      type: display_only
+      label: Request Number
+      source: request_number
+      read_only: true
+    - name: request_date
+      type: date
+      label: Request Date
+      source: request_date
+      required: true
+    - name: department
+      type: lov
+      label: Department
+      source: department
+      required: true
+      lov:
+        datasource: primary
+        table: departments
+        value_column: code
+        label_column: name
+    - name: description
+      type: text
+      label: Description
+      source: description
+      required: true
+    - name: amount
+      type: number
+      label: Amount (IDR)
+      source: amount
+      required: true
+      format_mask: 999G999G999G990
+    - name: status
+      type: display_only
+      label: Status
+      source: status
+      read_only: true
+    - name: attachment
+      type: file
+      label: Attachment
+      source: attachment_id
+      help_text: A quotation or an invoice, as a PDF or a picture.
+      file:
+        max_size_mb: 5
+        accept:
+        - application/pdf
+        - image/png
+        - image/jpeg
+    buttons:
+    - name: SAVE
+      label: Save
+      action: save
+      target_page: request_list
+      style: primary
+    - name: DELETE
+      label: Delete
+      action: delete
+      target_page: request_list
+      style: danger
+      authorization:
+        roles:
+        - APP_USER
+    - name: CANCEL
+      action: navigate
+      target_page: request_list
+  - id: request_lines
+    type: editable_grid
+    title: Lines
+    source:
+      datasource: primary
+      table: purchase_request_lines
+      primary_key: id
+    grid:
+      parent_column: request_id
+      max_rows: 50
+    items:
+    - name: item
+      type: text
+      label: Item
+      source: item
+      required: true
+    - name: quantity
+      type: number
+      label: Quantity
+      source: quantity
+      required: true
+      format_mask: 999G990
+    - name: unit
+      type: select
+      label: Unit
+      source: unit
+      required: true
+      lov:
+        static:
+        - value: PCS
+          label: Pieces
+        - value: BOX
+          label: Boxes
+        - value: UNIT
+          label: Units
+        - value: HOUR
+          label: Hours
+    - name: unit_price
+      type: number
+      label: Unit Price (IDR)
+      source: unit_price
+      format_mask: 999G999G999G990
+  - id: finance_notice
+    type: alert
+    text: Requests over IDR 50.000.000 are reviewed by Finance before approval.
+    variant: warning
+  - id: approval_history
+    type: workflow_history
+    title: Approval History
+    workflow: purchase_approval
+  validations:
+  - id: amount_positive
+    type: greater_than
+    item: amount
+    value: 0
+    message: Amount must be greater than zero.
+  - id: description_length
+    type: max_length
+    item: description
+    value: 200
+    message: Description must be at most 200 characters.
+  actions:
+  - id: finance_threshold
+    event: change
+    target: amount
+    condition:
+      operator: greater_than
+      value: 50000000
+    execute:
+    - type: show
+      target: finance_notice
+- id: requests_by_department
+  page_number: 20
+  name: Requests by Department
+  path: /requests/by-department
+  type: report
+  authorization:
+    roles:
+    - APP_USER
+  regions:
+  - id: filters
+    type: region
+    title: Filters
+    items:
+    - name: department
+      type: select
+      label: Department
+      lov:
+        datasource: primary
+        query:
+          type: sql
+          dialect: postgres
+          statement: select name, code from departments order by name
+    - name: status
+      type: select
+      label: Status
+      lov:
+        static:
+        - value: DRAFT
+          label: Draft
+        - value: SUBMITTED
+          label: Submitted
+        - value: APPROVED
+          label: Approved
+        - value: REJECTED
+          label: Rejected
+    buttons:
+    - name: APPLY
+      label: Apply
+      action: submit
+      style: primary
+    - name: BACK
+      label: All Requests
+      action: navigate
+      target_page: request_list
+  - id: department_requests
+    type: report
+    title: Requests by Department
+    source:
+      datasource: primary
+      query:
+        type: sql
+        dialect: postgres
+        statement: |-
+          select request_number, request_date, description, amount, status
+            from purchase_requests
+           where (:P20_DEPARTMENT::text is null or department = :P20_DEPARTMENT)
+             and (:P20_STATUS::text is null or status = :P20_STATUS)
+      order_by:
+      - column: request_date
+        direction: desc
+      - column: request_number
+        direction: desc
+      page_size: 10
+- id: dashboard
+  page_number: 30
+  name: Dashboard
+  path: /dashboard
+  layout:
+    type: two_column
+  authorization:
+    roles:
+    - APP_USER
+    - APPROVER
+    - FINANCE
+  regions:
+  - id: submitted_count
+    type: kpi
+    title: Waiting for approval
+    column: 1
+    source:
+      datasource: primary
+      query:
+        type: query_builder
+        source:
+          table: purchase_requests
+        select: []
+        filters:
+        - column: status
+          operator: equals
+          value: SUBMITTED
+        aggregates:
+        - function: count
+          as: requests
+    kpi:
+      value_column: requests
+  - id: approved_amount
+    type: kpi
+    title: Approved amount (IDR)
+    column: 2
+    source:
+      datasource: primary
+      query:
+        type: query_builder
+        source:
+          table: purchase_requests
+        select: []
+        filters:
+        - column: status
+          operator: equals
+          value: APPROVED
+        aggregates:
+        - function: sum
+          column: amount
+          as: total
+    kpi:
+      value_column: total
+      format_mask: 999G999G999G990
+  - id: requests_by_status
+    type: chart
+    title: Requests by status
+    column: 1
+    source:
+      datasource: primary
+      query:
+        type: query_builder
+        source:
+          table: purchase_requests
+        select:
+        - status
+        group_by:
+        - status
+        aggregates:
+        - function: count
+          as: requests
+      order_by:
+      - column: status
+    chart:
+      type: bar
+      label_column: status
+      value_columns:
+      - requests
+  - id: amount_by_department
+    type: chart
+    title: Amount by department
+    column: 2
+    source:
+      datasource: primary
+      query:
+        type: query_builder
+        source:
+          table: purchase_requests
+        select:
+        - department
+        group_by:
+        - department
+        aggregates:
+        - function: sum
+          column: amount
+          as: total
+      order_by:
+      - column: total
+        direction: desc
+    chart:
+      type: pie
+      label_column: department
+      value_columns:
+      - total
+      max_points: 8
+  - id: dashboard_tabs
+    type: tabs
+    title: Requests
+    regions:
+    - id: recent_requests
+      type: cards
+      title: Recent
+      source:
+        datasource: primary
+        table: purchase_requests
+        columns:
+        - request_number
+        - description
+        - status
+        - department
+        - amount
+        order_by:
+        - column: request_number
+          direction: desc
+        page_size: 6
+      cards:
+        title_column: request_number
+        body_column: description
+        badge_column: status
+        meta_columns:
+        - department
+        - amount
+    - id: dashboard_notes
+      type: region
+      title: Notes
+      text: Figures follow your row policies, so each department sees its own requests.
+  - id: dashboard_help
+    type: modal
+    title: About these figures
+    modal:
+      open_label: About these figures
+    regions:
+    - id: dashboard_help_text
+      type: region
+      text: |-
+        Waiting for approval counts submitted requests. Approved amount adds up approved requests.
+        The charts group every request you may read by status and by department.
+workflows:
+- id: purchase_approval
+  name: Purchase Request Approval
+  description: Department approval; requests above Rp 50,000,000 also need finance review.
+  subject:
+    datasource: primary
+    table: purchase_requests
+    primary_key: id
+    status_column: status
+  start:
+    step: department_approval
+    roles:
+    - APP_USER
+  steps:
+  - id: department_approval
+    type: approval
+    name: Department approval
+    status: SUBMITTED
+    assignee:
+      role: APPROVER
+    on_approve:
+    - when:
+        column: amount
+        operator: greater_than
+        value: 50000000
+      next: finance_review
+    - next: approved
+    on_reject: rejected
+    sla:
+      due_in: 3d
+  - id: finance_review
+    type: approval
+    name: Finance review
+    status: SUBMITTED
+    assignee:
+      role: FINANCE
+    on_approve: approved
+    on_reject: rejected
+  - id: approved
+    type: terminal
+    name: Approved
+    status: APPROVED
+    outcome: approved
+  - id: rejected
+    type: terminal
+    name: Rejected
+    status: REJECTED
+    outcome: rejected
+  return_status: DRAFT
+  cancel_status: DRAFT
+row_policies:
+- id: own_department_requests
+  description: Requesters work with the requests of their own department.
+  datasource: primary
+  table: purchase_requests
+  bypass_roles:
+  - APPROVER
+  - FINANCE
+  conditions:
+  - column: department
+    attribute: department
+- id: own_departments
+  datasource: primary
+  table: departments
+  bypass_roles:
+  - APPROVER
+  - FINANCE
+  conditions:
+  - column: code
+    attribute: department
+rest_api:
+  resources:
+  - name: purchase_requests
+    description: Purchase requests
+    source:
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      columns:
+      - id
+      - request_number
+      - request_date
+      - department
+      - description
+      - amount
+      - status
+      - created_at
+      order_by:
+      - column: request_date
+        direction: desc
+      - column: request_number
+        direction: desc
+    operations:
+    - list
+    - get
+    - create
+    - update
+    read_only_columns:
+    - request_number
+    - status
+    - created_at
+    authorization:
+      roles:
+      - APP_USER
+      - APPROVER
+      - FINANCE
+    write_authorization:
+      roles:
+      - APP_USER
+  - name: departments
+    description: Departments
+    source:
+      datasource: primary
+      table: departments
+      primary_key: code
+      columns:
+      - code
+      - name
+      order_by:
+      - column: name
+    operations:
+    - list
+    - get
+    authorization:
+      roles:
+      - APP_USER
+      - APPROVER
+      - FINANCE
+  endpoints:
+  - name: request_totals
+    version: 1
+    description: Number and total amount of requests per department and status
+    source:
+      datasource: primary
+      query:
+        type: sql
+        dialect: postgres
+        statement: |-
+          select department, status, count(*) as requests, sum(amount) as total_amount
+            from purchase_requests
+           where (:status::text is null or status = :status)
+             and (:from_date::date is null or request_date >= :from_date)
+           group by department, status
+      order_by:
+      - column: department
+      - column: status
+    parameters:
+    - name: status
+      type: string
+      description: Only requests in this status
+    - name: from_date
+      type: date
+      description: Only requests from this date on
+    authorization:
+      roles:
+      - APP_USER
+      - APPROVER
+      - FINANCE
+themes:
+- id: harbor
+  name: Harbor
+  colors:
+    primary: '#0b5394'
+    on_primary: '#ffffff'
+    background: '#f4f7fa'
+    surface: '#ffffff'
+    text: '#13212e'
+    muted: '#4a5867'
+    border: '#cbd5df'
+    danger: '#b3261e'
+  font: system
+  radius: medium

@@ -89,7 +89,8 @@ fn render_sql(
 ) -> Result<RenderedQuery, DataError> {
     let compatible = match (query.dialect, dialect) {
         (SqlDialect::Postgres, Dialect::Postgres) => true,
-        (SqlDialect::Postgres, Dialect::Oracle) => false,
+        (SqlDialect::Oracle, Dialect::Oracle) => true,
+        (SqlDialect::Postgres, Dialect::Oracle) | (SqlDialect::Oracle, Dialect::Postgres) => false,
     };
     if !compatible {
         return Err(DataError::Unsupported(format!(
@@ -120,25 +121,31 @@ fn render_sql(
         )));
     }
     let named = NamedQuery::parse(&checked.normalized)?;
-    // One parameter per distinct bind name (APEX semantics, ADR-0022).
-    let params = named
-        .names()
-        .iter()
-        .map(|bind| {
-            match bind
-                .strip_prefix(ROW_BIND_PREFIX)
-                .and_then(|n| n.parse::<usize>().ok())
-                .and_then(|n| row_values.get(n.checked_sub(1)?))
-            {
-                Some(values) => Ok(ParamSource::Constant(values.clone())),
-                None => resolve(bind),
-            }
+    let source = |bind: &str| match bind
+        .strip_prefix(ROW_BIND_PREFIX)
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| row_values.get(n.checked_sub(1)?))
+    {
+        Some(values) => Ok(ParamSource::Constant(values.clone())),
+        None => resolve(bind),
+    };
+    if dialect.reuses_placeholders() {
+        // One parameter per distinct bind name (APEX semantics, ADR-0022).
+        Ok(RenderedQuery {
+            sql: named.render_by_name(dialect),
+            params: named
+                .names()
+                .iter()
+                .map(|b| source(b))
+                .collect::<Result<_, _>>()?,
         })
-        .collect::<Result<_, _>>()?;
-    Ok(RenderedQuery {
-        sql: named.render_by_name(dialect),
-        params,
-    })
+    } else {
+        // Oracle binds each occurrence: a name used twice takes its value twice (ADR-0041).
+        Ok(RenderedQuery {
+            sql: named.render(dialect),
+            params: named.occurrences().map(source).collect::<Result<_, _>>()?,
+        })
+    }
 }
 
 fn render_builder(
@@ -255,13 +262,7 @@ fn condition(
         FilterOperator::LessThan => comparison("<", operand()?),
         FilterOperator::LessThanOrEqual => comparison("<=", operand()?),
         // Literal substring match: no LIKE wildcards to escape in the operand.
-        FilterOperator::Contains => match dialect {
-            Dialect::Postgres => format!(
-                "strpos(lower({column}::text), lower({}::text)) > 0",
-                operand()?
-            ),
-            Dialect::Oracle => return Err(oracle_not_yet()),
-        },
+        FilterOperator::Contains => dialect.contains_text(&column, &operand()?),
         FilterOperator::IsNull if filter.bind.is_none() && filter.value.is_none() => {
             format!("{column} is null")
         }
@@ -275,12 +276,6 @@ fn condition(
             )));
         }
     })
-}
-
-/// Runtime SQL for Oracle datasources is Session 30 of Phase 5 (ADR-0041); until then the
-/// Oracle-specific parts of generated SQL refuse instead of emitting PostgreSQL syntax.
-pub(crate) fn oracle_not_yet() -> DataError {
-    DataError::Unsupported("runtime queries on Oracle datasources are not available yet".to_owned())
 }
 
 fn item_param(page: &Page, bind: &str) -> Result<ParamSource, DataError> {

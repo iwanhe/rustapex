@@ -9,13 +9,46 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime};
 
 use crate::DataError;
 
+/// The PostgreSQL catalogue name of an Oracle type as the Oracle adapter spells it
+/// (`NUMBER(10)`, `VARCHAR2(50)`, `TIMESTAMP(6) WITH TIME ZONE`; ADR-0041), so values are coerced
+/// the same way. An Oracle `DATE` holds a time of day and becomes `oracle date`, which takes a
+/// date or a timestamp. Other names are returned unchanged.
+#[must_use]
+pub fn canonical_type(data_type: &str) -> &str {
+    let (base, args) = match data_type.split_once('(') {
+        Some((base, rest)) => (base, rest.split_once(')').map(|(a, tail)| (a, tail.trim()))),
+        None => (data_type, None),
+    };
+    match (base, args) {
+        ("NUMBER", Some((args, _))) => match args.split_once(',') {
+            None if args.trim().parse::<u32>().is_ok_and(|p| p <= 18) => "bigint",
+            Some((p, sc)) if sc.trim() == "0" && p.trim().parse::<u32>().is_ok_and(|p| p <= 18) => {
+                "bigint"
+            }
+            _ => "numeric",
+        },
+        ("NUMBER" | "FLOAT" | "INTEGER", _) => "numeric",
+        ("BINARY_FLOAT" | "BINARY_DOUBLE", _) => "double precision",
+        ("VARCHAR2" | "NVARCHAR2" | "CHAR" | "NCHAR" | "CLOB" | "NCLOB" | "LONG" | "ROWID", _) => {
+            "text"
+        }
+        ("DATE", None) => "oracle date",
+        ("TIMESTAMP", Some((_, ""))) => "timestamp without time zone",
+        ("TIMESTAMP", Some((_, tail))) if tail.contains("TIME ZONE") => "timestamp with time zone",
+        ("TIMESTAMP", None) => "timestamp without time zone",
+        ("BOOLEAN", None) => "boolean",
+        _ => data_type,
+    }
+}
+
 /// Whether values can be coerced for a column or parameter of this type (the types
 /// [`coerce_str`] understands).
 #[must_use]
 pub fn supported_type(data_type: &str) -> bool {
     matches!(
-        data_type,
-        "smallint"
+        canonical_type(data_type),
+        "oracle date"
+            | "smallint"
             | "integer"
             | "bigint"
             | "numeric"
@@ -43,7 +76,7 @@ pub fn coerce_str(column: &str, data_type: &str, raw: &str) -> Result<Value, Dat
         column: column.to_owned(),
         message: format!("expected {expected}"),
     };
-    Ok(match data_type {
+    Ok(match canonical_type(data_type) {
         "smallint" | "integer" | "bigint" => {
             Value::Int(raw.trim().parse().map_err(|_| bad("an integer"))?)
         }
@@ -62,6 +95,16 @@ pub fn coerce_str(column: &str, data_type: &str, raw: &str) -> Result<Value, Dat
             Date::parse(raw.trim(), format_description!("[year]-[month]-[day]"))
                 .map_err(|_| bad("a date (YYYY-MM-DD)"))?,
         ),
+        "oracle date" => {
+            let raw = raw.trim();
+            match Date::parse(raw, format_description!("[year]-[month]-[day]")) {
+                Ok(d) => Value::Timestamp(d.midnight()),
+                Err(_) => Value::Timestamp(
+                    PrimitiveDateTime::parse(&raw.replacen(' ', "T", 1), &Iso8601::DEFAULT)
+                        .map_err(|_| bad("a date (YYYY-MM-DD) or a timestamp"))?,
+                ),
+            }
+        }
         "timestamp without time zone" => {
             let s = raw.trim().replacen(' ', "T", 1);
             Value::Timestamp(
@@ -95,7 +138,7 @@ pub fn coerce_json(
 ) -> Result<Value, DataError> {
     use serde_json::Value as J;
     let is_text = matches!(
-        data_type,
+        canonical_type(data_type),
         "text" | "character varying" | "character" | "name" | "citext"
     );
     match value {
@@ -156,6 +199,55 @@ mod tests {
             assert!(matches!(err, DataError::InvalidValue { .. }), "{ty} {raw}");
         }
         assert!(coerce_str("col", "inet", "10.0.0.1").is_err());
+    }
+
+    #[test]
+    fn oracle_types_coerce_like_their_postgres_counterparts() {
+        use time::macros::datetime;
+        for (ty, canonical) in [
+            ("NUMBER(10)", "bigint"),
+            ("NUMBER(18,0)", "bigint"),
+            ("NUMBER(19)", "numeric"),
+            ("NUMBER(12,2)", "numeric"),
+            ("NUMBER", "numeric"),
+            ("BINARY_DOUBLE", "double precision"),
+            ("VARCHAR2(50)", "text"),
+            ("VARCHAR2", "text"),
+            ("CLOB", "text"),
+            ("DATE", "oracle date"),
+            ("TIMESTAMP(6)", "timestamp without time zone"),
+            ("TIMESTAMP(6) WITH TIME ZONE", "timestamp with time zone"),
+            (
+                "TIMESTAMP(6) WITH LOCAL TIME ZONE",
+                "timestamp with time zone",
+            ),
+            ("BOOLEAN", "boolean"),
+            ("integer", "integer"),
+        ] {
+            assert_eq!(canonical_type(ty), canonical, "{ty}");
+            assert!(supported_type(ty), "{ty}");
+        }
+        assert!(!supported_type("INTERVAL DAY(2) TO SECOND(6)"));
+        assert!(!supported_type("BLOB"));
+        assert_eq!(coerce_str("a", "NUMBER(10)", "42").unwrap(), Value::Int(42));
+        assert_eq!(
+            coerce_str("a", "NUMBER(12,2)", "12.50").unwrap(),
+            Value::Decimal("12.50".parse().unwrap())
+        );
+        assert_eq!(
+            coerce_str("a", "DATE", "2026-12-31").unwrap(),
+            Value::Timestamp(datetime!(2026-12-31 00:00:00))
+        );
+        assert_eq!(
+            coerce_str("a", "DATE", "2026-12-31 08:30:00").unwrap(),
+            Value::Timestamp(datetime!(2026-12-31 08:30:00))
+        );
+        assert!(coerce_str("a", "DATE", "31-DEC-26").is_err());
+        assert!(coerce_str("a", "NUMBER(10)", "1 or 1=1").is_err());
+        assert_eq!(
+            coerce_json("a", "VARCHAR2(10)", &serde_json::json!("")).unwrap(),
+            Value::Text(String::new())
+        );
     }
 
     #[test]

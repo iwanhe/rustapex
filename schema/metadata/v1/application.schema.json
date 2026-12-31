@@ -8,8 +8,8 @@
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -173,7 +173,10 @@
       "additionalProperties": false,
       "required": ["type", "connection_secret"],
       "properties": {
-        "type": { "enum": ["postgres"] },
+        "type": {
+          "description": "`oracle` (schema 1.8) is read-only: reports, lists of values, charts, KPIs and cards only.",
+          "enum": ["postgres", "oracle"]
+        },
         "connection_secret": { "$ref": "#/$defs/secret_name" },
         "description": { "$ref": "#/$defs/plain_text" }
       }
@@ -440,7 +443,7 @@
       "required": ["type", "dialect", "statement"],
       "properties": {
         "type": { "const": "sql" },
-        "dialect": { "enum": ["postgres"] },
+        "dialect": { "enum": ["postgres", "oracle"] },
         "statement": { "type": "string", "minLength": 1, "maxLength": 20000 }
       }
     },

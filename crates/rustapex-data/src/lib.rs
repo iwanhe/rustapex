@@ -31,7 +31,7 @@ use async_trait::async_trait;
 use rustapex_db::DatabaseError;
 use serde::Serialize;
 
-pub use coerce::{coerce_json, coerce_str, supported_type};
+pub use coerce::{canonical_type, coerce_json, coerce_str, supported_type};
 pub use crud::{
     Expected, FormAccess, GridChanges, GridDelete, GridError, GridRow, GridSaved, GridUpdate,
     Record,

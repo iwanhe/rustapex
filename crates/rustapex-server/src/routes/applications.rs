@@ -334,6 +334,13 @@ async fn generate(
         }
     };
 
+    if !ds.kind.writable() {
+        return Err(ApiError::BadRequest(format!(
+            "datasource `{}` is an Oracle datasource, which is read-only; the generator makes forms. Add a report region instead",
+            body.datasource
+        )));
+    }
+
     // Always read fresh: the generator follows the table as it is now.
     state.datasources().invalidate(&ds.connection_secret);
     let describe = |schema: Option<String>, table: String| {

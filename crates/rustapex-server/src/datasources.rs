@@ -13,6 +13,7 @@ use std::time::Duration;
 use rustapex_db::{
     DatabaseAdapter, DatabaseError, HealthStatus, QueryDescription, TableMetadata, TableRef,
 };
+use rustapex_db_oracle::{OracleAdapter, OracleSettings};
 use rustapex_db_postgres::{PoolSettings, PostgresAdapter};
 use rustapex_metadata::DATASOURCE_SECRET_PREFIX;
 use rustapex_metadata::model::{Datasource, DatasourceType};
@@ -89,8 +90,18 @@ pub struct DatasourceRegistry {
     queries: RwLock<HashMap<QueryKey, Arc<QueryDescription>>>,
 }
 
-/// Default schema when metadata does not name one.
+/// Default PostgreSQL schema when metadata does not name one.
 pub const DEFAULT_SCHEMA: &str = "public";
+
+/// The schema a table without one is looked up in: `public` on PostgreSQL; on Oracle the
+/// datasource user's own schema, written as the empty string (ADR-0041).
+#[must_use]
+pub fn default_schema(kind: DatasourceType) -> &'static str {
+    match kind {
+        DatasourceType::Postgres => DEFAULT_SCHEMA,
+        DatasourceType::Oracle => "",
+    }
+}
 
 /// Time budget for a datasource health check, so `/ready` stays fast when one is down.
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
@@ -114,7 +125,7 @@ impl DatasourceRegistry {
         schema: Option<&str>,
         table: &str,
     ) -> Result<Arc<TableMetadata>, CatalogError> {
-        let schema = schema.unwrap_or(DEFAULT_SCHEMA);
+        let schema = schema.unwrap_or(default_schema(ds.kind));
         let key = (
             ds.connection_secret.clone(),
             schema.to_owned(),
@@ -132,7 +143,7 @@ impl DatasourceRegistry {
         let meta = Arc::new(
             adapter
                 .describe_table(TableRef {
-                    schema: Some(schema),
+                    schema: (!schema.is_empty()).then_some(schema),
                     name: table,
                 })
                 .await?,
@@ -191,7 +202,18 @@ impl DatasourceRegistry {
         if !secret.starts_with(DATASOURCE_SECRET_PREFIX) {
             return Err(DatasourceError::SecretNotAllowed(secret.to_owned()));
         }
+        let dialect = match ds.kind {
+            DatasourceType::Postgres => rustapex_db::Dialect::Postgres,
+            DatasourceType::Oracle => rustapex_db::Dialect::Oracle,
+        };
         if let Some(adapter) = self.read().get(secret) {
+            // One secret, one database: a datasource of another type cannot share its pool.
+            if adapter.dialect() != dialect {
+                return Err(DatasourceError::InvalidSecret {
+                    secret: secret.to_owned(),
+                    reason: "it is already used by a datasource of another type".to_owned(),
+                });
+            }
             return Ok(Arc::clone(adapter));
         }
         let url = self
@@ -209,15 +231,29 @@ impl DatasourceRegistry {
                     })?;
                 Arc::new(PostgresAdapter::new(pool))
             }
+            // `oracle://user:password@host:port/service`; read-only (ADR-0041).
+            DatasourceType::Oracle => {
+                let invalid = |e: DatabaseError| DatasourceError::InvalidSecret {
+                    secret: secret.to_owned(),
+                    reason: e.to_string(),
+                };
+                let settings = OracleSettings::from_url(&url).map_err(invalid)?;
+                Arc::new(OracleAdapter::new(settings).map_err(invalid)?)
+            }
         };
         let mut pools = self
             .pools
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Another request may have created it meanwhile: keep the first one.
-        Ok(Arc::clone(
-            pools.entry(secret.to_owned()).or_insert(adapter),
-        ))
+        let kept = Arc::clone(pools.entry(secret.to_owned()).or_insert(adapter));
+        if kept.dialect() != dialect {
+            return Err(DatasourceError::InvalidSecret {
+                secret: secret.to_owned(),
+                reason: "it is already used by a datasource of another type".to_owned(),
+            });
+        }
+        Ok(kept)
     }
 
     /// Health of every pool created so far, keyed by secret name.

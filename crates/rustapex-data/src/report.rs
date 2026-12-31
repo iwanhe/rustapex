@@ -168,7 +168,11 @@ impl ReportAccess {
         };
         if tiebreak.is_empty() {
             // Views without a key: order by every returned column for a deterministic page order.
-            tiebreak.clone_from(&columns);
+            tiebreak = columns
+                .iter()
+                .filter(|c| allowed.get(*c).is_some_and(|col| orderable(&col.data_type)))
+                .cloned()
+                .collect();
         }
         Ok(Self {
             dialect,
@@ -241,7 +245,7 @@ impl ReportAccess {
             None => (
                 columns
                     .iter()
-                    .filter(|c| !matches!(c.data_type.as_str(), "json" | "jsonb"))
+                    .filter(|c| orderable(&c.data_type))
                     .map(|c| c.name.clone())
                     .collect(),
                 None,
@@ -257,7 +261,7 @@ impl ReportAccess {
         }
         Ok(Self {
             dialect,
-            from_sql: format!("({rendered_sql}) as q"),
+            from_sql: format!("({rendered_sql}) q"),
             rows: RowFilter::default(),
             query_params: param_count,
             default_sort: default_sort(&source.order_by),
@@ -315,17 +319,35 @@ impl ReportAccess {
             .join(", ");
 
         let offset = u64::from(page - 1) * u64::from(page_size);
-        let mut page_params = params.clone();
-        page_params.push(Value::Int(i64::from(page_size) + 1));
-        page_params.push(Value::Int(
+        let offset = Value::Int(
             i64::try_from(offset).map_err(|_| DataError::NotAllowed("page".to_owned()))?,
-        ));
-        let n = page_params.len();
+        );
+        let fetch = Value::Int(i64::from(page_size) + 1);
+        let mut page_params = params.clone();
+        let paging = match self.dialect {
+            Dialect::Postgres => {
+                page_params.extend([fetch, offset]);
+                let n = page_params.len();
+                format!(
+                    "limit {} offset {}",
+                    self.dialect.placeholder(n - 1),
+                    self.dialect.placeholder(n)
+                )
+            }
+            // Oracle 12c and later; placeholders in the order they appear.
+            Dialect::Oracle => {
+                page_params.extend([offset, fetch]);
+                let n = page_params.len();
+                format!(
+                    "offset {} rows fetch next {} rows only",
+                    self.dialect.placeholder(n - 1),
+                    self.dialect.placeholder(n)
+                )
+            }
+        };
         let sql = format!(
-            "select {select} from {}{where_sql} order by {order_sql} limit {} offset {}",
+            "select {select} from {}{where_sql} order by {order_sql} {paging}",
             self.from_sql,
-            self.dialect.placeholder(n - 1),
-            self.dialect.placeholder(n)
         );
         let result = db.query(QueryRequest::new(sql, page_params)).await?;
         let mut rows = result.rows;
@@ -351,6 +373,8 @@ impl ReportAccess {
                 .and_then(|r| r.first())
             {
                 Some(Value::Int(n)) => Some(*n),
+                // Oracle's `count(*)` is an unconstrained NUMBER.
+                Some(Value::Decimal(d)) => i64::try_from(*d).ok(),
                 _ => None,
             }
         } else {
@@ -413,12 +437,20 @@ impl ReportAccess {
                     message: format!("search text is longer than {MAX_SEARCH_LEN} characters"),
                 });
             }
-            params.push(Value::Text(format!("%{}%", escape_like(search))));
-            let p = self.dialect.placeholder(params.len());
-            let any: Vec<String> = shown
-                .iter()
-                .map(|c| format!("{}::text ilike {p} escape '\\'", self.allowed[c].quoted))
-                .collect();
+            let pattern = Value::Text(format!("%{}%", escape_like(search)));
+            params.push(pattern.clone());
+            let shared = self.dialect.placeholder(params.len());
+            let mut any = Vec::new();
+            for (i, c) in shown.iter().enumerate() {
+                // Oracle needs a value per placeholder occurrence.
+                let p = if i == 0 || self.dialect.reuses_placeholders() {
+                    shared.clone()
+                } else {
+                    params.push(pattern.clone());
+                    self.dialect.placeholder(params.len())
+                };
+                any.push(self.dialect.like_text(&self.allowed[c].quoted, &p));
+            }
             parts.push(format!("({})", any.join(" or ")));
         }
         for f in filters {
@@ -426,11 +458,10 @@ impl ReportAccess {
             match f.op {
                 FilterOp::Contains => {
                     params.push(Value::Text(format!("%{}%", escape_like(&f.value))));
-                    parts.push(format!(
-                        "{}::text ilike {} escape '\\'",
-                        col.quoted,
-                        self.dialect.placeholder(params.len())
-                    ));
+                    parts.push(
+                        self.dialect
+                            .like_text(&col.quoted, &self.dialect.placeholder(params.len())),
+                    );
                 }
                 op => {
                     params.push(crate::coerce_str(&f.column, &col.data_type, &f.value)?);
@@ -478,6 +509,15 @@ impl ReportAccess {
         }
         Ok(parts.join(", "))
     }
+}
+
+/// Whether rows can be ordered by a column of this type: not JSON, and not an Oracle LOB or
+/// `LONG`, which Oracle cannot sort (ORA-00932).
+fn orderable(data_type: &str) -> bool {
+    !matches!(
+        data_type,
+        "json" | "jsonb" | "JSON" | "CLOB" | "NCLOB" | "BLOB" | "BFILE" | "LONG" | "LONG RAW"
+    )
 }
 
 fn default_sort(order_by: &[OrderBy]) -> Vec<SortSpec> {

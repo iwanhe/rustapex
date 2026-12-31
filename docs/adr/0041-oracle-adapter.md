@@ -37,9 +37,8 @@ read-only for this phase.
    involved. It is maintained by the team behind python-oracledb, whose thin mode follows the same
    design. The proof of concept ran every test against Oracle Database 23ai Free and 21c Express
    Edition. The plan's assumption of a separate `-oracle` server image for Instant Client therefore
-   falls away; Session 30 decides whether the adapter is built by default or behind a cargo
-   feature.
-2. **The beta is pinned exactly** (`=26.0.0-beta.7`) and only `rustapex-db-oracle` depends on it.
+   falls away, and Session 30 builds the adapter by default (17).
+2. **The beta is pinned exactly** (`=26.0.0-beta.7`) and only `rustapex-db-oracle` uses it (other crates use it in tests only).
    An upgrade is a reviewed change that runs the Oracle tests. If the driver stalls before 1.0,
    `oracle` (ODPI-C) is the fallback behind the same adapter; only this crate would change.
 3. **Blocking calls run on Tokio's blocking pool.** The driver is synchronous. Each call takes a
@@ -81,7 +80,7 @@ read-only for this phase.
    two values: Session 30 renders Oracle SQL with `NamedQuery::render`, not `render_by_name`.
 10. **Names are exact.** `Dialect::Oracle` quotes identifiers like PostgreSQL but refuses a name
     with a double quote in it (Oracle cannot escape one) and allows 128 bytes (Oracle 12.2 and
-    later). Unquoted Oracle names are stored in upper case, so tables are `ORDERS`, not `orders`.
+    later). Unquoted Oracle names are stored in upper case; metadata names are lower case (see 14).
 11. **Discovery reads the `ALL_*` views**: tables (without nested, secondary, dropped and overflow
     tables) and views, columns in order with the type spelled like result metadata
     (`NUMBER(12,2)`, `VARCHAR2(50)`), nullability, defaults and identity columns, virtual columns,
@@ -98,9 +97,32 @@ read-only for this phase.
 
 ### Runtime (Session 30)
 
-13. Until Session 30, the PostgreSQL-specific parts of generated SQL (contains filters, row
-    policies) refuse on an Oracle dialect instead of emitting PostgreSQL syntax, and statements of
-    the `postgres` SQL dialect are refused on an Oracle datasource.
+13. **Metadata.** Schema 1.8 adds `type: oracle` datasources and the `oracle` SQL dialect
+    (additive; `app migrate` takes 1.7 to 1.8 without changes). `DatasourceType::writable()` is
+    false for Oracle, and validation refuses an Oracle datasource for form and editable grid
+    regions, workflow subjects, REST resources and REST endpoints. The generator (it makes forms)
+    and package scripts refuse it too. Reports, interactive reports, charts, KPIs, cards and lists
+    of values work. Row policies apply to Oracle reports like PostgreSQL ones.
+14. **Names.** Metadata identifiers are lower case (`^[a-z_][a-z0-9_]*$`), Oracle stores unquoted
+    names in upper case, and an EBS schema is all upper case. So `Dialect::Oracle` quotes a name
+    without upper-case letters in upper case (`ap_invoices_all` → `"AP_INVOICES_ALL"`) and keeps a
+    mixed-case name exact; the adapter returns result and catalogue names without lower-case
+    letters in lower case. The SQL checker folds Oracle names the same way, so a row policy or
+    a restriction on `ap_invoices_all` matches `AP_INVOICES_ALL` in SQL text, and an Oracle alias
+    takes no `AS`. A quoted mixed-case Oracle name cannot be named in metadata; a view can.
+15. **Generated SQL is dialect-aware.** Paging is `offset :a rows fetch next :b rows only`, list
+    limits `fetch first :n rows only`, search `lower(x) like lower(:n) escape '\'`, contains
+    `instr(lower(x), lower(:n)) > 0`, text casts `to_char()`, and row-policy lists
+    `json_table`. Columns of `CLOB`, `BLOB`, `LONG` and `JSON` types are not used as a sort
+    tiebreak. Because positional binds are per occurrence (9), a page item used twice is bound
+    twice.
+16. **Values.** Request values are coerced by the Oracle column type (`NUMBER(p,0)` with p ≤ 18
+    as an integer, other `NUMBER` as a decimal, `DATE` from a date or a timestamp). Page items bind
+    as text in SQL queries, as in APEX, so compare dates with `to_date(:P10_FROM, 'YYYY-MM-DD')`
+    rather than relying on the session's `NLS_DATE_FORMAT`.
+17. **Build.** The adapter is in the default build with no Cargo feature and no separate
+    `-oracle` image: the driver is pure Rust and adds no system library. The workspace MSRV moves
+    to Rust 1.89, which the driver needs.
 
 ## Consequences
 
@@ -111,9 +133,10 @@ read-only for this phase.
   `ORACLE_URL=oracle://user:password@host:1521/service cargo test -p rustapex-db-oracle` with a
   user that can create tables in its own schema.
 - The driver is a beta with a fast-moving API; it is pinned and isolated in one crate.
-- Session 30 still has to make the data layer's generated SQL dialect-aware (paging with
-  `offset … fetch next`, `instr` instead of `strpos`, no `::text` casts, row-policy lists without
-  `jsonb`), add the `oracle` datasource type and SQL dialect to the metadata schema, and refuse
-  forms, grids and other writes on Oracle datasources in validation.
+- CI also runs the data layer's Oracle tests and an end-to-end server test (publish against the
+  Oracle catalogue; report, chart, KPI and list rows; a form, a missing table and the generator
+  refused) on both Oracle releases, with PostgreSQL as the platform database.
+- Unconstrained `NUMBER` values come back without trailing zeros, since Oracle does not keep a
+  scale for them; reports format numbers with format masks.
 - Writing to Oracle is out of scope for Phase 5. When it comes, it goes through the ERP's own
   APIs, through action plugins (ADR-0039) or a later ADR.
