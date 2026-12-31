@@ -5,7 +5,7 @@
 | R01 | Scope too large | Critical | Fixed MVP scope (ROADMAP), capability milestones | Scope guard documented |
 | R02 | Metadata schema churn | High | `schema_version`, migrations, generated TS types | Versioned v1.0, CI drift check |
 | R03 | Dynamic SQL security | Critical | Bind variables, query builder, SQL validation | Policy in ADR-0008; identifiers restricted by schema |
-| R04 | Oracle compatibility complexity | High | Separate adapter crate | Read-only adapter crate (ADR-0041); runtime SQL per dialect in Phase 5 |
+| R04 | Oracle compatibility complexity | High | Separate adapter crate | Read-only adapter crate; generated SQL per dialect; writes refused by validation (ADR-0041) |
 | R05 | Page Designer complexity | High | Constrained canvas first | Spec in PAGE-DESIGNER.md |
 | R06 | Runtime component inconsistency | High | One component contract (schema ↔ Rust ↔ TS registry) | Registry test covers all schema types |
 | R07 | Arbitrary code execution | Critical | No unrestricted code in metadata | Enforced + tested (ADR-0005) |

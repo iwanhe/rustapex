@@ -1,11 +1,13 @@
 //! Schema discovery from the `ALL_*` dictionary views: what the datasource user can see.
 //!
-//! Names are exact. Oracle stores unquoted names in upper case, so a table created as
-//! `create table orders …` is `ORDERS` here.
+//! Oracle stores unquoted names in upper case. Names go in and come out the RustAPEX way, in
+//! lower case like metadata (`ORDERS` is `orders`); a name with a lower-case letter in Oracle
+//! (created quoted) keeps its case ([`rustapex_db::oracle_name`]).
 
 use oracledb::{Connection, Row, ToDbValue};
 use rustapex_db::{
     ColumnMetadata, ColumnReference, DatabaseError, TableKind, TableMetadata, TableSummary,
+    from_oracle_name, oracle_name,
 };
 
 use crate::codec::map_error;
@@ -77,6 +79,11 @@ fn rows(
         .collect()
 }
 
+/// A name read from the dictionary, the RustAPEX way.
+fn name(row: &Row, index: usize) -> Result<String, DatabaseError> {
+    text(row, index).map(|n| from_oracle_name(&n))
+}
+
 fn text(row: &Row, index: usize) -> Result<String, DatabaseError> {
     row.get::<Option<String>>(index)
         .map(Option::unwrap_or_default)
@@ -93,7 +100,7 @@ pub(crate) fn list_tables(
 ) -> Result<Vec<TableSummary>, DatabaseError> {
     let found = match schema {
         Some(s) => {
-            let s = s.to_owned();
+            let s = oracle_name(s);
             rows(conn, TABLES_OF_SCHEMA, &[&s, &s])?
         }
         None => rows(conn, TABLES_OF_USER_SCHEMAS, &[])?,
@@ -102,8 +109,8 @@ pub(crate) fn list_tables(
         .iter()
         .map(|row| {
             Ok(TableSummary {
-                schema: text(row, 0)?,
-                name: text(row, 1)?,
+                schema: name(row, 0)?,
+                name: name(row, 1)?,
                 kind: if text(row, 2)? == "VIEW" {
                     TableKind::View
                 } else {
@@ -117,10 +124,10 @@ pub(crate) fn list_tables(
 pub(crate) fn describe_table(
     conn: &Connection,
     schema: Option<&str>,
-    name: &str,
+    table_name: &str,
 ) -> Result<TableMetadata, DatabaseError> {
-    let schema = match schema {
-        Some(s) => s.to_owned(),
+    let owner = match schema {
+        Some(s) => oracle_name(s),
         None => {
             let row = conn
                 .query_row(CURRENT_SCHEMA, &[])
@@ -128,26 +135,30 @@ pub(crate) fn describe_table(
             text(&row, 0)?
         }
     };
-    let name = name.to_owned();
-    let key: [&dyn ToDbValue; 2] = [&schema, &name];
+    let table = oracle_name(table_name);
+    let key: [&dyn ToDbValue; 2] = [&owner, &table];
 
     let columns = rows(conn, COLUMNS, &key)?;
     if columns.is_empty() {
-        return Err(DatabaseError::NotFound(format!("{schema}.{name}")));
+        return Err(DatabaseError::NotFound(format!(
+            "{}.{}",
+            from_oracle_name(&owner),
+            from_oracle_name(&table)
+        )));
     }
     let primary: Vec<String> = rows(conn, PRIMARY_KEY, &key)?
         .iter()
-        .map(|r| text(r, 0))
+        .map(|r| name(r, 0))
         .collect::<Result<_, _>>()?;
     let foreign: Vec<(String, ColumnReference)> = rows(conn, FOREIGN_KEYS, &key)?
         .iter()
         .map(|r| {
             Ok((
-                text(r, 0)?,
+                name(r, 0)?,
                 ColumnReference {
-                    schema: text(r, 1)?,
-                    table: text(r, 2)?,
-                    column: text(r, 3)?,
+                    schema: name(r, 1)?,
+                    table: name(r, 2)?,
+                    column: name(r, 3)?,
                 },
             ))
         })
@@ -156,7 +167,7 @@ pub(crate) fn describe_table(
     let columns = columns
         .iter()
         .map(|r| {
-            let column = text(r, 0)?;
+            let column = name(r, 0)?;
             let data_type = spell_type(
                 &text(r, 1)?,
                 number(r, 2)?,
@@ -181,8 +192,8 @@ pub(crate) fn describe_table(
         .collect::<Result<_, DatabaseError>>()?;
 
     Ok(TableMetadata {
-        schema,
-        name,
+        schema: from_oracle_name(&owner),
+        name: from_oracle_name(&table),
         columns,
     })
 }

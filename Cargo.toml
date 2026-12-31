@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.5.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/iwanhe/rustapex"
 authors = ["RustAPEX contributors"]
@@ -20,6 +20,7 @@ rustapex-plugins = { path = "crates/rustapex-plugins", version = "0.5.0" }
 rustapex-db = { path = "crates/rustapex-db", version = "0.5.0" }
 rustapex-data = { path = "crates/rustapex-data", version = "0.5.0" }
 rustapex-db-postgres = { path = "crates/rustapex-db-postgres", version = "0.5.0" }
+rustapex-db-oracle = { path = "crates/rustapex-db-oracle", version = "0.5.0" }
 rustapex-jobs = { path = "crates/rustapex-jobs", version = "0.5.0" }
 rustapex-mail = { path = "crates/rustapex-mail", version = "0.5.0" }
 rustapex-webhooks = { path = "crates/rustapex-webhooks", version = "0.5.0" }

@@ -78,7 +78,7 @@ describe("identifiers", () => {
 describe("newApplication", () => {
   it("builds a draft with a home page and a side menu", () => {
     const def = base();
-    expect(def.schema_version).toBe("1.7");
+    expect(def.schema_version).toBe("1.8");
     expect(def.application).toMatchObject({
       id: "app_asset_tracker",
       slug: "asset-tracker",

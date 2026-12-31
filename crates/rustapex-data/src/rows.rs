@@ -42,12 +42,7 @@ impl RowCondition {
     ) -> Result<String, DataError> {
         let column = dialect.quote_ident(&self.column)?;
         let column = qualifier.map_or(column.clone(), |q| format!("{q}.{column}"));
-        Ok(match dialect {
-            Dialect::Postgres => format!(
-                "{column}::text = any (array(select jsonb_array_elements_text({param}::text::jsonb)))"
-            ),
-            Dialect::Oracle => return Err(crate::query::oracle_not_yet()),
-        })
+        Ok(dialect.in_json_text_array(&column, param))
     }
 }
 

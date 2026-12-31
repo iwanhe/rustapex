@@ -253,6 +253,17 @@ Decisions taken when planning (Dec 31, 2026):
 - the items carried forward from Phase 4 (#183 to #186) are in the backlog; AI component
   generation in the Builder (#81) moves into Phase 5.
 
+Progress:
+
+- Session 29 (#187): the driver is `oracledb`, Oracle's own pure-Rust driver, so the planned
+  cargo feature and `-oracle` image are not needed (ADR-0041).
+- Session 30: schema 1.8 adds `type: oracle` datasources and the `oracle` SQL dialect; reports,
+  interactive reports, charts, KPIs, cards and lists of values run over Oracle tables and
+  queries; forms, editable grids, workflows, REST, the generator and package scripts refuse an
+  Oracle datasource; metadata names stay lower case and map to Oracle's upper-case names. CI runs
+  it end to end on 23ai Free and 21c XE. The adapter is in the default build. Phase 5's Oracle
+  acceptance (a read-only report over an Oracle table) is met.
+
 ## MVP scope guard (release 0.5)
 
 Install with Docker Compose · login · create application · create page · drag/drop component ·

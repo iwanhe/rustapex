@@ -302,6 +302,17 @@ pub struct Datasource {
 #[serde(rename_all = "snake_case")]
 pub enum DatasourceType {
     Postgres,
+    /// Oracle Database 19c and later, read-only (schema 1.8, E05-010, ADR-0041).
+    Oracle,
+}
+
+impl DatasourceType {
+    /// Whether applications may write through datasources of this type (forms, grids,
+    /// workflows, REST resources). Oracle datasources are read-only (ADR-0041).
+    #[must_use]
+    pub fn writable(self) -> bool {
+        matches!(self, Self::Postgres)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,13 +794,18 @@ pub struct SqlQuery {
 #[serde(rename_all = "snake_case")]
 pub enum SqlDialect {
     Postgres,
+    /// Oracle SQL (schema 1.8).
+    Oracle,
 }
 
 impl SqlDialect {
     /// Whether statements in this dialect can run on a datasource of `kind`.
     #[must_use]
     pub fn runs_on(self, kind: DatasourceType) -> bool {
-        matches!((self, kind), (Self::Postgres, DatasourceType::Postgres))
+        matches!(
+            (self, kind),
+            (Self::Postgres, DatasourceType::Postgres) | (Self::Oracle, DatasourceType::Oracle)
+        )
     }
 }
 

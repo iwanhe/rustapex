@@ -145,20 +145,51 @@ fn invalid_sql_is_refused_at_render_time_too() {
     }
 }
 
-/// Until the runtime renders Oracle SQL (Phase 5, Session 30; ADR-0041), PostgreSQL statements
-/// and PostgreSQL-only syntax are refused for an Oracle datasource instead of being sent there.
+/// Oracle datasources (ADR-0041): statements must be in the `oracle` dialect, builder SQL
+/// uses Oracle syntax with upper-case names, and a bind used twice takes two parameters.
 #[test]
-fn postgres_sql_is_not_rendered_for_oracle() {
+fn queries_render_for_oracle() {
     let err = render_query(Dialect::Oracle, &page(), &sql("select a from t"), &[]).unwrap_err();
     assert!(matches!(err, DataError::Unsupported(_)), "{err}");
 
     let contains: Query = serde_json::from_value(serde_json::json!({
-        "type": "query_builder", "source": { "table": "T" }, "select": ["A"],
-        "filters": [ { "column": "A", "operator": "contains", "value": "x" } ]
+        "type": "query_builder", "source": { "schema": "ap", "table": "suppliers" }, "select": ["name"],
+        "filters": [ { "column": "name", "operator": "contains", "value": "x" } ]
     }))
     .unwrap();
-    let err = render_query(Dialect::Oracle, &page(), &contains, &[]).unwrap_err();
-    assert!(matches!(err, DataError::Unsupported(_)), "{err}");
+    let r = render_query(Dialect::Oracle, &page(), &contains, &[]).unwrap();
+    assert_eq!(
+        r.sql,
+        r#"select "NAME" from "AP"."SUPPLIERS" where instr(lower("NAME"), lower(:1)) > 0"#
+    );
+
+    let oracle: Query = serde_json::from_value(serde_json::json!({
+        "type": "sql", "dialect": "oracle",
+        "statement": "select a from t where (:P10_DEPARTMENT is null or d = :P10_DEPARTMENT) and e = :P10_DEPARTMENT"
+    }))
+    .unwrap();
+    let r = render_query(Dialect::Oracle, &page(), &oracle, &[]).unwrap();
+    assert!(
+        r.sql.contains(":1") && r.sql.contains(":2") && r.sql.contains(":3"),
+        "{}",
+        r.sql
+    );
+    assert_eq!(r.params, vec![ParamSource::Item("department".into()); 3]);
+    // The same statement on PostgreSQL shares one parameter.
+    let pg: Query = serde_json::from_value(serde_json::json!({
+        "type": "sql", "dialect": "postgres",
+        "statement": "select a from t where (:P10_DEPARTMENT is null or d = :P10_DEPARTMENT) and e = :P10_DEPARTMENT"
+    }))
+    .unwrap();
+    assert_eq!(
+        render_query(Dialect::Postgres, &page(), &pg, &[])
+            .unwrap()
+            .params
+            .len(),
+        1
+    );
+    // A PostgreSQL statement never runs on Oracle, nor the other way round.
+    assert!(render_query(Dialect::Postgres, &page(), &oracle, &[]).is_err());
 }
 
 #[test]

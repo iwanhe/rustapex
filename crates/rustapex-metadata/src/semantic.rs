@@ -23,6 +23,7 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     v.workflows();
     v.row_policies();
     v.rest_api();
+    v.read_only_datasources();
     v.issues
 }
 
@@ -2245,6 +2246,87 @@ impl Checker<'_> {
                 "/application/settings/theme",
                 format!("unknown theme `{theme}`: use `default` or the id of one of `themes`"),
             );
+        }
+    }
+}
+
+/// Schema 1.8: Oracle datasources (E05-010, ADR-0041). They need 1.8, and they are read-only:
+/// forms, editable grids, workflows and the REST API, which write or expose rows by key, may
+/// not use them. Reports, lists of values, charts, KPIs and cards may.
+impl Checker<'_> {
+    fn read_only_datasources(&mut self) {
+        let def = self.def;
+        let old = matches!(
+            def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7"
+        );
+        for (name, ds) in &def.datasources {
+            if ds.kind == crate::model::DatasourceType::Oracle && old {
+                self.push(
+                    format!("/datasources/{name}/type"),
+                    "Oracle datasources need `schema_version: \"1.8\"`",
+                );
+            }
+        }
+        let read_only = |name: &str| {
+            def.datasources
+                .get(name)
+                .is_some_and(|ds| !ds.kind.writable())
+        };
+        let refused = |what: &str, name: &str| {
+            format!(
+                "datasource `{name}` is an Oracle datasource, which is read-only: {what} cannot use it; use a report, chart, KPI or cards region"
+            )
+        };
+        for (pi, page) in def.pages.iter().enumerate() {
+            for region in page.all_regions() {
+                let Some(source) = &region.source else {
+                    continue;
+                };
+                let what = match region.kind {
+                    RegionType::Form => "a form",
+                    RegionType::EditableGrid => "an editable grid",
+                    _ => continue,
+                };
+                if read_only(source.datasource()) {
+                    self.push(
+                        format!("/pages/{pi}/regions[{}]/source/datasource", region.id),
+                        refused(what, source.datasource()),
+                    );
+                }
+            }
+        }
+        for wf in &def.workflows {
+            if read_only(&wf.subject.datasource) {
+                self.push(
+                    format!("/workflows[{}]/subject/datasource", wf.id),
+                    refused("a workflow", &wf.subject.datasource),
+                );
+            }
+        }
+        if let Some(api) = &def.rest_api {
+            for r in &api.resources {
+                if read_only(&r.source.datasource) {
+                    self.push(
+                        format!("/rest_api/resources[{}]/source/datasource", r.name),
+                        refused("a REST resource", &r.source.datasource),
+                    );
+                }
+            }
+            for e in &api.endpoints {
+                if read_only(&e.source.datasource) {
+                    self.push(
+                        format!(
+                            "/rest_api/endpoints[{}/v{}]/source/datasource",
+                            e.name, e.version
+                        ),
+                        refused(
+                            "a REST endpoint (not available on Oracle yet)",
+                            &e.source.datasource,
+                        ),
+                    );
+                }
+            }
         }
     }
 }

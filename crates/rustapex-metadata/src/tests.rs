@@ -617,11 +617,19 @@ fn query_sources_need_schema_1_1_a_report_and_a_matching_datasource() {
     ));
 
     let mut doc = with_query_source(sql_source("select 1 as id"));
-    doc["pages"][0]["regions"][1]["source"]["query"]["dialect"] = "oracle".into();
+    doc["pages"][0]["regions"][1]["source"]["query"]["dialect"] = "sqlite".into();
     assert!(has_issue(
         &issues(&doc),
         IssueKind::Schema,
         "/query/dialect"
+    ));
+    // `oracle` is a dialect since 1.8, but not one a PostgreSQL datasource runs.
+    let mut doc = with_query_source(sql_source("select 1 as id from dual"));
+    doc["pages"][0]["regions"][1]["source"]["query"]["dialect"] = "oracle".into();
+    assert!(has_issue(
+        &issues(&doc),
+        IssueKind::Semantic,
+        "does not match datasource"
     ));
 }
 

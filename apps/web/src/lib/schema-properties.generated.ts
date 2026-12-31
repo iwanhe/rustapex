@@ -1112,7 +1112,8 @@ export const SCHEMA_SHAPES: Record<string, SchemaShape> = {
         "required": true,
         "type": "enum",
         "enum": [
-          "postgres"
+          "postgres",
+          "oracle"
         ]
       },
       "statement": {

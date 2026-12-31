@@ -46,8 +46,9 @@ fn adapter(settings: &OracleSettings) -> OracleAdapter {
     OracleAdapter::new(settings.clone()).unwrap()
 }
 
+/// The user's schema, named the RustAPEX way (lower case).
 fn schema(settings: &OracleSettings) -> String {
-    settings.user.to_uppercase()
+    settings.user.to_lowercase()
 }
 
 #[tokio::test]
@@ -122,7 +123,7 @@ async fn queries_bind_values_and_read_every_supported_type() {
         ]
     );
     assert_eq!(result.columns[1].db_type, "NUMBER(12,2)");
-    assert_eq!(result.columns[0].name, "ID");
+    assert_eq!(result.columns[0].name, "id");
     assert_eq!(result.rows.len(), 2);
     let first = &result.rows[0];
     assert_eq!(first[0], Value::Int(1));
@@ -291,7 +292,7 @@ async fn describe_parses_without_running() {
         .iter()
         .map(|c| (c.name.as_str(), c.data_type.as_str()))
         .collect();
-    assert_eq!(cols, vec![("ID", "NUMBER(10)"), ("LABEL", "VARCHAR2(30)")]);
+    assert_eq!(cols, vec![("id", "NUMBER(10)"), ("label", "VARCHAR2(30)")]);
     assert_eq!(d.params, vec!["VARCHAR2", "VARCHAR2"]);
 
     let missing = db.describe_query("select nope from t_desc").await;
@@ -342,22 +343,22 @@ async fn schema_discovery_lists_and_describes_tables() {
 
     let tables = db.list_tables(Some(&owner)).await.unwrap();
     let find = |name: &str| tables.iter().find(|t| t.name == name).map(|t| t.kind);
-    assert_eq!(find("T_DISC_HEAD"), Some(TableKind::Table));
-    assert_eq!(find("V_DISC_LINE"), Some(TableKind::View));
+    assert_eq!(find("t_disc_head"), Some(TableKind::Table));
+    assert_eq!(find("v_disc_line"), Some(TableKind::View));
     assert!(tables.iter().all(|t| t.schema == owner));
 
     let everything = db.list_tables(None).await.unwrap();
-    assert!(everything.iter().any(|t| t.name == "T_DISC_LINE"));
+    assert!(everything.iter().any(|t| t.name == "t_disc_line"));
     assert!(
         everything
             .iter()
-            .all(|t| t.schema != "SYS" && t.schema != "SYSTEM")
+            .all(|t| t.schema != "sys" && t.schema != "system")
     );
 
     let head = db
         .describe_table(TableRef {
             schema: None,
-            name: "T_DISC_HEAD",
+            name: "t_disc_head",
         })
         .await
         .unwrap();
@@ -372,29 +373,30 @@ async fn schema_discovery_lists_and_describes_tables() {
     let line = db
         .describe_table(TableRef {
             schema: Some(&owner),
-            name: "T_DISC_LINE",
+            name: "t_disc_line",
         })
         .await
         .unwrap();
     let names: Vec<&str> = line.columns.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, vec!["HEAD_ID", "LINE_NO", "QTY", "TOTAL"]);
+    assert_eq!(names, vec!["head_id", "line_no", "qty", "total"]);
     assert!(line.columns[0].primary_key && line.columns[1].primary_key);
     let fk = line.columns[0].references.as_ref().unwrap();
     assert_eq!(
         (fk.schema.as_str(), fk.table.as_str(), fk.column.as_str()),
-        (owner.as_str(), "T_DISC_HEAD", "ID")
+        (owner.as_str(), "t_disc_head", "id")
     );
     assert!(line.columns[3].generated);
     assert_eq!(line.columns[2].data_type, "NUMBER(12,3)");
 
-    // Names are exact: Oracle keeps unquoted names in upper case.
-    let lower = db
+    // Names come out in lower case, like metadata; Oracle's upper-case spelling works too.
+    let upper = db
         .describe_table(TableRef {
             schema: None,
-            name: "t_disc_head",
+            name: "T_DISC_HEAD",
         })
-        .await;
-    assert!(matches!(lower, Err(DatabaseError::NotFound(_))));
+        .await
+        .unwrap();
+    assert_eq!(upper.name, "t_disc_head");
     let none = db
         .describe_table(TableRef {
             schema: Some(&owner),

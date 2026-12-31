@@ -138,9 +138,9 @@ export type Color = string;
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -401,7 +401,10 @@ export interface Application {
   };
 }
 export interface Datasource {
-  type: "postgres";
+  /**
+   * `oracle` (schema 1.8) is read-only: reports, lists of values, charts, KPIs and cards only.
+   */
+  type: "postgres" | "oracle";
   connection_secret: SecretName;
   description?: PlainText;
 }
@@ -1218,7 +1221,7 @@ export interface Theme {
  */
 export interface SqlQuery {
   type: "sql";
-  dialect: "postgres";
+  dialect: "postgres" | "oracle";
   statement: string;
 }
 /**

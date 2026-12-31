@@ -3,7 +3,7 @@
 use oracledb::{Connection, ToDbValue};
 use rustapex_db::{
     DatabaseError, DescribedColumn, HealthStatus, QueryDescription, QueryRequest, QueryResult,
-    ResultColumn,
+    ResultColumn, from_oracle_name,
 };
 
 use crate::codec::{self, Kind, map_error};
@@ -53,7 +53,7 @@ pub(crate) fn query(
         .iter()
         .zip(&kinds)
         .map(|(m, k)| ResultColumn {
-            name: m.name().to_owned(),
+            name: from_oracle_name(m.name()),
             value_type: k.value_type(),
             db_type: m.data_type(),
         })
@@ -97,7 +97,7 @@ pub(crate) fn describe(conn: &Connection, sql: &str) -> Result<QueryDescription,
         .out_metadata()
         .iter()
         .map(|m| DescribedColumn {
-            name: m.name().to_owned(),
+            name: from_oracle_name(m.name()),
             data_type: m.data_type(),
         })
         .collect();

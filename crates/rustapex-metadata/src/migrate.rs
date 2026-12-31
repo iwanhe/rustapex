@@ -95,6 +95,13 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: unchanged,
     },
+    Step {
+        from: "1.7",
+        to: "1.8",
+        summary: "adds read-only Oracle datasources and the `oracle` SQL dialect",
+        breaking: &[],
+        apply: unchanged,
+    },
 ];
 
 /// 1.6 resolves `application.settings.theme` against `themes`; before 1.6 there were none, so

@@ -125,7 +125,69 @@ impl Dialect {
             Self::Oracle if ident.contains('"') => Err(DatabaseError::InvalidRequest(
                 "identifier must not contain a double quote".to_owned(),
             )),
-            Self::Oracle => Ok(format!("\"{ident}\"")),
+            Self::Oracle => Ok(format!("\"{}\"", oracle_name(ident))),
+        }
+    }
+
+    /// Case-insensitive `LIKE` of `expr` read as text against the pattern in `param`, with `\`
+    /// as the escape character (the pattern is built by the caller with wildcards escaped).
+    #[must_use]
+    pub fn like_text(self, expr: &str, param: &str) -> String {
+        match self {
+            Self::Postgres => format!("{expr}::text ilike {param} escape '\\'"),
+            // Oracle converts numbers, dates and CLOBs to text for `lower`.
+            Self::Oracle => format!("lower({expr}) like lower({param}) escape '\\'"),
+        }
+    }
+
+    /// Literal, case-insensitive substring test of `expr` read as text (no wildcards).
+    #[must_use]
+    pub fn contains_text(self, expr: &str, param: &str) -> String {
+        match self {
+            Self::Postgres => format!("strpos(lower({expr}::text), lower({param}::text)) > 0"),
+            Self::Oracle => format!("instr(lower({expr}), lower({param})) > 0"),
+        }
+    }
+
+    /// `expr` as text, for a label shown to the user.
+    #[must_use]
+    pub fn as_text(self, expr: &str) -> String {
+        match self {
+            Self::Postgres => format!("{expr}::text"),
+            Self::Oracle => format!("to_char({expr})"),
+        }
+    }
+
+    /// Whether `expr`, compared as text, is one of the strings of the JSON array bound to
+    /// `param` (row policies, ADR-0029).
+    #[must_use]
+    pub fn in_json_text_array(self, expr: &str, param: &str) -> String {
+        match self {
+            Self::Postgres => format!(
+                "{expr}::text = any (array(select jsonb_array_elements_text({param}::text::jsonb)))"
+            ),
+            Self::Oracle => format!(
+                "to_char({expr}) in (select jt.v from json_table({param}, '$[*]' columns (v varchar2(4000) path '$')) jt)"
+            ),
+        }
+    }
+
+    /// Clause that keeps the first rows of an ordered query; `param` holds the row count.
+    #[must_use]
+    pub fn limit(self, param: &str) -> String {
+        match self {
+            Self::Postgres => format!("limit {param}"),
+            Self::Oracle => format!("fetch first {param} rows only"),
+        }
+    }
+
+    /// Whether a placeholder may appear more than once with one value. Oracle binds
+    /// positional placeholders per occurrence, so each needs a value of its own.
+    #[must_use]
+    pub fn reuses_placeholders(self) -> bool {
+        match self {
+            Self::Postgres => true,
+            Self::Oracle => false,
         }
     }
 
@@ -140,6 +202,29 @@ impl Dialect {
             Some(s) => format!("{}.{name}", self.quote_ident(s)?),
             None => name,
         })
+    }
+}
+
+/// The name Oracle stores for a RustAPEX name. Metadata names are lower case, like Oracle's
+/// unquoted names, which Oracle stores in upper case; a name with an upper-case letter is taken
+/// as written (ADR-0041).
+#[must_use]
+pub fn oracle_name(name: &str) -> String {
+    if name.chars().any(|c| c.is_ascii_uppercase()) {
+        name.to_owned()
+    } else {
+        name.to_ascii_uppercase()
+    }
+}
+
+/// The RustAPEX name of a name Oracle stores: upper-case names (Oracle's unquoted names) in
+/// lower case, a name with a lower-case letter as it is. The inverse of [`oracle_name`].
+#[must_use]
+pub fn from_oracle_name(name: &str) -> String {
+    if name.chars().any(|c| c.is_ascii_lowercase()) {
+        name.to_owned()
+    } else {
+        name.to_ascii_lowercase()
     }
 }
 
@@ -362,14 +447,22 @@ mod tests {
         let ora = Dialect::Oracle;
         assert_eq!(ora.placeholder(1), ":1");
         assert_eq!(ora.placeholder(12), ":12");
+        // Lower-case metadata names are Oracle's unquoted (upper-case) names.
+        assert_eq!(ora.quote_ident("orders").unwrap(), r#""ORDERS""#);
         assert_eq!(ora.quote_ident("ORDERS").unwrap(), r#""ORDERS""#);
-        assert_eq!(ora.quote_ident("select").unwrap(), r#""select""#);
+        assert_eq!(ora.quote_ident("select").unwrap(), r#""SELECT""#);
+        assert_eq!(ora.quote_ident("MixedCase").unwrap(), r#""MixedCase""#);
         assert_eq!(
-            ora.quote_qualified(Some("HR"), "EMPLOYEES").unwrap(),
+            ora.quote_qualified(Some("hr"), "employees").unwrap(),
             r#""HR"."EMPLOYEES""#
         );
-        assert!(ora.quote_ident(&"X".repeat(128)).is_ok());
-        assert!(ora.quote_ident(&"X".repeat(129)).is_err());
+        assert!(ora.quote_ident(&"x".repeat(128)).is_ok());
+        assert!(ora.quote_ident(&"x".repeat(129)).is_err());
+        for name in ["orders", "ap_invoices_all", "v1", "MixedCase", "a$b#c"] {
+            assert_eq!(from_oracle_name(&oracle_name(name)), name);
+        }
+        assert_eq!(from_oracle_name("AP_SUPPLIERS"), "ap_suppliers");
+        assert_eq!(from_oracle_name("lower"), "lower");
     }
 
     #[test]
