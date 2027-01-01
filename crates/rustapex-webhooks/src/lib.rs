@@ -8,6 +8,10 @@
 //! `{type, timestamp, data}` and the headers `webhook-id`, `webhook-timestamp` and
 //! `webhook-signature` (`v1,` + base64 HMAC-SHA256 of `id.timestamp.body`).
 //!
+//! Each webhook receives at most its rate limit per minute; a delivery over it waits for its
+//! slot instead of being dropped. A daily job deletes finished deliveries after the retention
+//! period (ADR-0050).
+//!
 //! Payloads carry the workflow facts (application, workflow, record key, step, actor, status,
 //! comment), never the record's data. Every request goes through `rustapex-outbound`.
 //!
@@ -28,6 +32,12 @@ pub const EVENT_JOB: &str = "webhook.event";
 pub const DELIVER_JOB: &str = "webhook.deliver";
 /// Attempts per delivery: about 21 minutes of retries with the default backoff.
 pub const DELIVERY_ATTEMPTS: i32 = 8;
+/// Deletes old finished deliveries, daily (ADR-0050). No payload.
+pub const PRUNE_JOB: &str = "webhook.prune";
+/// Requests per minute a webhook receives when it sets no limit of its own.
+pub const DEFAULT_RATE_LIMIT_PER_MINUTE: i32 = 60;
+/// Highest rate limit a webhook or the server may set, per minute.
+pub const MAX_RATE_LIMIT_PER_MINUTE: i32 = 600;
 /// Most webhooks one application may register.
 pub const MAX_WEBHOOKS_PER_APPLICATION: i64 = 20;
 /// The event sent by the ping endpoint; not subscribable.

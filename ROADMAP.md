@@ -143,7 +143,8 @@ Carried forward:
   jobs and re-enqueueing dead jobs (ADR-0026, #164; jobs, the `enqueue` endpoint process and
   `jobs:manage` done in schema 1.11, ADR-0049), separate read and write row policies with a Builder screen (ADR-0029,
   #165 done: read and write policies and operators in schema 1.9, ADR-0047, and the Builder's
-  Security tab), webhook retention and rate limits (ADR-0028, #166).
+  Security tab), webhook retention and rate limits (ADR-0028, #166; done: delivery retention and
+  per-webhook rate limits with deferred delivery, ADR-0050).
 
 ## Phase 4 — Developer Ecosystem ✅ `0.5.0`
 

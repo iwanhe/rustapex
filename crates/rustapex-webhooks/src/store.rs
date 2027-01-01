@@ -12,14 +12,18 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::{
-    DELIVER_JOB, DELIVERY_ATTEMPTS, EVENT_TYPES, MAX_WEBHOOKS_PER_APPLICATION, PING, WebhookError,
-    event_type_for_action, new_secret,
+    DELIVER_JOB, DELIVERY_ATTEMPTS, EVENT_TYPES, MAX_RATE_LIMIT_PER_MINUTE,
+    MAX_WEBHOOKS_PER_APPLICATION, PING, WebhookError, event_type_for_action, new_secret,
 };
 
 const MAX_URL_CHARS: usize = 2000;
 const MAX_DESCRIPTION_CHARS: usize = 200;
-const WEBHOOK_COLUMNS: &str =
-    "id, url, description, events, enabled, created_by, created_at, updated_at";
+const WEBHOOK_COLUMNS: &str = "id, url, description, events, enabled, rate_limit_per_minute, \
+     created_by, created_at, updated_at";
+const DELIVERY_COLUMNS: &str = "id, event_type, status, attempts, response_status, last_error, \
+     payload, created_at, delivered_at, deferred_until";
+/// Most finished deliveries one clean-up statement deletes; the clean-up repeats until done.
+const PRUNE_BATCH: i64 = 5_000;
 
 /// A registered webhook, without its secret.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -29,6 +33,8 @@ pub struct Webhook {
     pub description: Option<String>,
     pub events: Vec<String>,
     pub enabled: bool,
+    /// Requests per minute this webhook receives at most; `None` uses the server's default.
+    pub rate_limit_per_minute: Option<i32>,
     pub created_by: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -46,9 +52,13 @@ pub struct NewWebhook {
     pub description: Option<String>,
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// 1–600; absent uses the server's default.
+    #[serde(default)]
+    pub rate_limit_per_minute: Option<i32>,
 }
 
-/// A change to a webhook; absent fields stay as they are, an empty description clears it.
+/// A change to a webhook; absent fields stay as they are, an empty description clears it and
+/// a `null` rate limit goes back to the server's default.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookPatch {
@@ -56,6 +66,17 @@ pub struct WebhookPatch {
     pub events: Option<Vec<String>>,
     pub description: Option<String>,
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub rate_limit_per_minute: Option<Option<i32>>,
+}
+
+/// A field that is present, `null` included, is `Some`; an absent one stays `None`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// One delivery of an event to a webhook.
@@ -64,7 +85,8 @@ pub struct Delivery {
     pub id: Uuid,
     pub event_type: String,
     /// `pending`, `delivered`, `failed` (the latest attempt failed; retries continue while
-    /// its job lives) or `skipped` (the webhook was disabled).
+    /// its job lives) or `skipped` (the webhook was disabled). A pending delivery with
+    /// `deferred_until` waits for its slot under the webhook's rate limit.
     pub status: String,
     pub attempts: i32,
     pub response_status: Option<i32>,
@@ -74,12 +96,20 @@ pub struct Delivery {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
     pub delivered_at: Option<OffsetDateTime>,
+    /// When the delivery is sent, if the rate limit made it wait.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub deferred_until: Option<OffsetDateTime>,
 }
 
 /// What a delivery job sends.
 #[derive(Debug, Clone)]
 pub struct Outgoing {
     pub delivery_id: Uuid,
+    pub webhook_id: Uuid,
+    /// Whether the rate limit applies: every event but `ping`.
+    pub limited: bool,
+    /// The slot this delivery already holds, if the rate limit made it wait.
+    pub deferred_until: Option<OffsetDateTime>,
     pub url: String,
     pub secret: String,
     /// The JSON body, byte for byte as signed.
@@ -100,6 +130,7 @@ fn webhook(r: &PgRow) -> Result<Webhook, sqlx::Error> {
         description: r.try_get("description")?,
         events: r.try_get("events")?,
         enabled: r.try_get("enabled")?,
+        rate_limit_per_minute: r.try_get("rate_limit_per_minute")?,
         created_by: r.try_get("created_by")?,
         created_at: r.try_get("created_at")?,
         updated_at: r.try_get("updated_at")?,
@@ -117,6 +148,7 @@ fn delivery(r: &PgRow) -> Result<Delivery, sqlx::Error> {
         payload: r.try_get("payload")?,
         created_at: r.try_get("created_at")?,
         delivered_at: r.try_get("delivered_at")?,
+        deferred_until: r.try_get("deferred_until")?,
     })
 }
 
@@ -126,7 +158,13 @@ fn rfc3339(t: OffsetDateTime) -> String {
 
 /// What an audit row records about a webhook: never the secret.
 fn audited(w: &Webhook) -> Json {
-    json!({ "url": w.url, "events": w.events, "enabled": w.enabled, "description": w.description })
+    json!({
+        "url": w.url,
+        "events": w.events,
+        "enabled": w.enabled,
+        "description": w.description,
+        "rate_limit_per_minute": w.rate_limit_per_minute,
+    })
 }
 
 async fn audit(
@@ -226,6 +264,15 @@ impl WebhookStore {
         Ok(d.map(str::to_owned))
     }
 
+    fn check_rate_limit(limit: Option<i32>) -> Result<Option<i32>, WebhookError> {
+        if limit.is_some_and(|n| !(1..=MAX_RATE_LIMIT_PER_MINUTE).contains(&n)) {
+            return Err(WebhookError::Invalid(format!(
+                "rate_limit_per_minute must be between 1 and {MAX_RATE_LIMIT_PER_MINUTE}"
+            )));
+        }
+        Ok(limit)
+    }
+
     /// Registers a webhook and returns it with its secret, which is never shown again.
     pub async fn create(
         &self,
@@ -236,6 +283,7 @@ impl WebhookStore {
         let url = self.check_url(&new.url)?;
         let events = Self::check_events(&new.events)?;
         let description = Self::check_description(new.description.as_deref())?;
+        let rate_limit = Self::check_rate_limit(new.rate_limit_per_minute)?;
         let secret = new_secret()?;
         let mut tx = self.pool.begin().await?;
         // Serialises registrations per application, so the limit holds under concurrency.
@@ -255,8 +303,9 @@ impl WebhookStore {
         }
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "insert into webhooks
-                (id, application_id, url, description, events, secret, enabled, created_by)
-             values ($1, $2, $3, $4, $5, $6, $7, $8)
+                (id, application_id, url, description, events, secret, enabled, created_by,
+                 rate_limit_per_minute)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              returning {WEBHOOK_COLUMNS}"
         )))
         .bind(rustapex_core::new_id())
@@ -267,6 +316,7 @@ impl WebhookStore {
         .bind(&secret)
         .bind(new.enabled.unwrap_or(true))
         .bind(&actor.name)
+        .bind(rate_limit)
         .fetch_one(&mut *tx)
         .await?;
         let hook = webhook(&row)?;
@@ -309,7 +359,7 @@ impl WebhookStore {
         Ok(webhook(&row)?)
     }
 
-    /// Changes the URL, events, description or enabled flag.
+    /// Changes the URL, events, description, enabled flag or rate limit.
     pub async fn update(
         &self,
         application_id: Uuid,
@@ -328,6 +378,7 @@ impl WebhookStore {
             .map(Self::check_events)
             .transpose()?;
         let description = Self::check_description(patch.description.as_deref())?;
+        let rate_limit = Self::check_rate_limit(patch.rate_limit_per_minute.flatten())?;
         let mut tx = self.pool.begin().await?;
         let old = sqlx::query(sqlx::AssertSqlSafe(format!(
             "select {WEBHOOK_COLUMNS} from webhooks
@@ -345,6 +396,7 @@ impl WebhookStore {
                     events = coalesce($4, events),
                     description = case when $5 then $6 else description end,
                     enabled = coalesce($7, enabled),
+                    rate_limit_per_minute = case when $8 then $9 else rate_limit_per_minute end,
                     updated_at = now()
               where application_id = $1 and id = $2
               returning {WEBHOOK_COLUMNS}"
@@ -356,6 +408,8 @@ impl WebhookStore {
         .bind(patch.description.is_some())
         .bind(description)
         .bind(patch.enabled)
+        .bind(patch.rate_limit_per_minute.is_some())
+        .bind(rate_limit)
         .fetch_one(&mut *tx)
         .await?;
         let hook = webhook(&row)?;
@@ -459,12 +513,11 @@ impl WebhookStore {
             "timestamp": rfc3339(OffsetDateTime::now_utc()),
             "data": { "application": slug, "webhook_id": id },
         });
-        let row = sqlx::query(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "insert into webhook_deliveries (id, webhook_id, event_type, event_key, payload)
              values ($1, $2, $3, $4, $5)
-             returning id, event_type, status, attempts, response_status, last_error, payload,
-                       created_at, delivered_at",
-        )
+             returning {DELIVERY_COLUMNS}"
+        )))
         .bind(delivery_id)
         .bind(id)
         .bind(PING)
@@ -485,12 +538,11 @@ impl WebhookStore {
         limit: i64,
     ) -> Result<Vec<Delivery>, WebhookError> {
         self.get(application_id, id).await?;
-        let rows = sqlx::query(
-            "select id, event_type, status, attempts, response_status, last_error, payload,
-                    created_at, delivered_at
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "select {DELIVERY_COLUMNS}
                from webhook_deliveries where webhook_id = $1
-              order by created_at desc, id desc limit $2",
-        )
+              order by created_at desc, id desc limit $2"
+        )))
         .bind(id)
         .bind(limit.clamp(1, 200))
         .fetch_all(&self.pool)
@@ -585,7 +637,8 @@ impl WebhookStore {
     /// is marked `skipped`; pings are sent anyway).
     pub async fn outgoing(&self, delivery_id: Uuid) -> Result<Option<Outgoing>, WebhookError> {
         let Some(r) = sqlx::query(
-            "select d.payload, d.status, d.event_type, w.url, w.secret, w.enabled
+            "select d.payload, d.status, d.event_type, d.deferred_until, d.webhook_id, w.url,
+                    w.secret, w.enabled
                from webhook_deliveries d join webhooks w on w.id = d.webhook_id
               where d.id = $1",
         )
@@ -614,6 +667,9 @@ impl WebhookStore {
         let payload: Json = r.try_get("payload")?;
         Ok(Some(Outgoing {
             delivery_id,
+            webhook_id: r.try_get("webhook_id")?,
+            limited: event_type != PING,
+            deferred_until: r.try_get("deferred_until")?,
             url: r.try_get("url")?,
             secret: r.try_get("secret")?,
             body: serde_json::to_vec(&payload)
@@ -643,7 +699,8 @@ impl WebhookStore {
         sqlx::query(
             "update webhook_deliveries
                 set status = $2, attempts = attempts + 1, response_status = $3, last_error = $4,
-                    delivered_at = case when $2 = 'delivered' then now() end, updated_at = now()
+                    delivered_at = case when $2 = 'delivered' then now() end,
+                    deferred_until = null, updated_at = now()
               where id = $1 and status <> 'delivered'",
         )
         .bind(delivery_id)
@@ -653,5 +710,93 @@ impl WebhookStore {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Takes the webhook's next free slot under its rate limit (or `default_per_minute`).
+    /// Returns `None` when the slot has started, so the request may go now, or the time it
+    /// starts. A webhook of `n` per minute sends a burst of up to `n` at once, then one every
+    /// `60/n` seconds (GCRA, ADR-0050). The slot is taken in any case, so deliveries that wait
+    /// keep their order and none waits forever. A webhook that no longer exists has no limit.
+    /// Times are the database's, like the job queue's.
+    pub async fn take_slot(
+        &self,
+        webhook_id: Uuid,
+        default_per_minute: i32,
+    ) -> Result<Option<OffsetDateTime>, WebhookError> {
+        let wait: Option<Option<OffsetDateTime>> = sqlx::query_scalar(
+            "update webhooks
+                set rate_tat = greatest(coalesce(rate_tat, now()), now())
+                             + make_interval(secs => 60.0 / coalesce(rate_limit_per_minute, $2))
+              where id = $1
+              returning case when rate_tat - interval '60 seconds' > now()
+                             then rate_tat - interval '60 seconds' end",
+        )
+        .bind(webhook_id)
+        .bind(default_per_minute.clamp(1, MAX_RATE_LIMIT_PER_MINUTE))
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(wait.flatten())
+    }
+
+    /// For a delivery that already holds the slot starting at `slot`: `None` when it has
+    /// started, else `slot` (a deferral lasts at most a day, a slot may be later).
+    pub async fn held_slot(
+        &self,
+        slot: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>, WebhookError> {
+        Ok(
+            sqlx::query_scalar("select case when $1::timestamptz > now() then $1::timestamptz end")
+                .bind(slot)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Records that a pending delivery waits for its slot at `until`.
+    pub async fn defer(
+        &self,
+        delivery_id: Uuid,
+        until: OffsetDateTime,
+    ) -> Result<(), WebhookError> {
+        sqlx::query(
+            "update webhook_deliveries set deferred_until = $2, updated_at = now()
+              where id = $1 and status <> 'delivered'",
+        )
+        .bind(delivery_id)
+        .bind(until)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Deletes finished deliveries (delivered, skipped or failed) not changed for
+    /// `older_than`, in batches. A delivery whose job is still queued or running is kept, so a
+    /// delivery being retried is never removed. Returns how many it deleted.
+    pub async fn prune(&self, older_than: std::time::Duration) -> Result<u64, WebhookError> {
+        let mut deleted = 0;
+        loop {
+            let n = sqlx::query(
+                "delete from webhook_deliveries
+                  where id in (
+                     select d.id from webhook_deliveries d
+                      where d.status <> 'pending'
+                        and d.updated_at < now() - make_interval(secs => $1)
+                        and not exists (
+                           select 1 from jobs j
+                            where j.dedupe_key = $3 || d.id::text
+                              and j.status in ('queued', 'running'))
+                      limit $2)",
+            )
+            .bind(older_than.as_secs_f64())
+            .bind(PRUNE_BATCH)
+            .bind(format!("{DELIVER_JOB}:"))
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            deleted += n;
+            if n < u64::try_from(PRUNE_BATCH).unwrap_or(u64::MAX) {
+                return Ok(deleted);
+            }
+        }
     }
 }

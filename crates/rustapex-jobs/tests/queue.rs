@@ -3,8 +3,8 @@
 
 use async_trait::async_trait;
 use rustapex_jobs::{
-    Backoff, Job, JobError, JobHandler, JobQueue, JobStatus, NewJob, Ran, RequeuedBy, Schedule,
-    Worker,
+    Backoff, Job, JobError, JobHandler, JobQueue, JobStatus, NewJob, Outcome, Ran, RequeuedBy,
+    Schedule, Worker,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -606,4 +606,136 @@ async fn a_dead_job_is_queued_again_and_audited(pool: PgPool) {
     assert_eq!(audit.0, "admin");
     assert_eq!(audit.1["attempts"], 2);
     assert_eq!(audit.1["error"], "boom 2");
+}
+
+/// Defers each job to `until` while its run count is below `defer_first`.
+struct Deferring {
+    runs: Mutex<u32>,
+    defer_first: u32,
+    until: OffsetDateTime,
+}
+
+#[async_trait]
+impl JobHandler for Deferring {
+    async fn run(&self, _job: &Job) -> Result<(), String> {
+        Err("run is not called when attempt is overridden".to_owned())
+    }
+
+    async fn attempt(&self, _job: &Job) -> Result<Outcome, String> {
+        let n = {
+            let mut runs = self.runs.lock().unwrap();
+            *runs += 1;
+            *runs
+        };
+        if n <= self.defer_first {
+            Ok(Outcome::Deferred {
+                until: self.until,
+                reason: format!("not yet {n}"),
+            })
+        } else {
+            Ok(Outcome::Done)
+        }
+    }
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_deferred_job_waits_without_using_an_attempt(pool: PgPool) {
+    let q = immediate(pool.clone());
+    let job = q
+        .enqueue(NewJob::new("limited", json!({})).attempts(1))
+        .await
+        .unwrap()
+        .unwrap();
+    let until = OffsetDateTime::now_utc() + time::Duration::minutes(5);
+    let w = Worker::new(q.clone(), "w").handle(
+        "limited",
+        Arc::new(Deferring {
+            runs: Mutex::new(0),
+            defer_first: 3,
+            until,
+        }),
+    );
+    let Ran::Deferred(later) = w.run_once().await.unwrap() else {
+        panic!("the first run defers")
+    };
+    assert_eq!(later.status, JobStatus::Queued);
+    assert_eq!(later.attempts, 0, "a deferral is not an attempt");
+    assert!((later.run_at - until).abs() < time::Duration::seconds(1));
+    assert!(later.locked_by.is_none());
+    assert_eq!(
+        w.run_once().await.unwrap(),
+        Ran::Idle,
+        "not due before `until`"
+    );
+
+    // Deferred again and again, a job with one attempt never dies of it.
+    for _ in 0..2 {
+        sqlx::query("update jobs set run_at = now() where id = $1")
+            .bind(job.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(w.run_once().await.unwrap(), Ran::Deferred(_)));
+    }
+    sqlx::query("update jobs set run_at = now() where id = $1")
+        .bind(job.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let Ran::Succeeded(done) = w.run_once().await.unwrap() else {
+        panic!("the fourth run succeeds")
+    };
+    assert_eq!(done.attempts, 1);
+    let events = q.events(job.id).await.unwrap();
+    let names: Vec<&str> = events.iter().map(|e| e.event.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "enqueued",
+            "started",
+            "deferred",
+            "started",
+            "deferred",
+            "started",
+            "deferred",
+            "started",
+            "succeeded"
+        ]
+    );
+    assert_eq!(events[2].error.as_deref(), Some("not yet 1"));
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_deferral_is_fenced_and_bounded(pool: PgPool) {
+    let q = immediate(pool);
+    q.enqueue(NewJob::new("limited", json!({})))
+        .await
+        .unwrap()
+        .unwrap();
+    let claimed = q
+        .claim("w1", &kinds(&["limited"]), Duration::from_secs(60))
+        .await
+        .unwrap()
+        .unwrap();
+    let far = OffsetDateTime::now_utc() + time::Duration::days(30);
+    // Another worker cannot defer a job it does not hold.
+    assert!(matches!(
+        q.defer(&claimed, "w2", far, "x").await,
+        Err(JobError::LeaseLost(_))
+    ));
+    let later = q.defer(&claimed, "w1", far, "x").await.unwrap();
+    assert!(
+        later.run_at <= OffsetDateTime::now_utc() + time::Duration::days(1),
+        "a deferral is at most a day"
+    );
+    // Deferring twice with the same claim is refused: the job is no longer running.
+    assert!(matches!(
+        q.defer(&claimed, "w1", far, "x").await,
+        Err(JobError::LeaseLost(_))
+    ));
+    let past = q
+        .claim("w1", &kinds(&["limited"]), Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert!(past.is_none(), "not due yet");
 }

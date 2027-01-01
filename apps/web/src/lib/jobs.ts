@@ -31,7 +31,7 @@ export interface JobEvent {
   id: number;
   job_id: string;
   attempt: number;
-  /** `enqueued`, `started`, `succeeded`, `retry`, `expired`, `dead` or `requeued`. */
+  /** `enqueued`, `started`, `succeeded`, `retry`, `expired`, `dead`, `requeued` or `deferred`. */
   event: string;
   worker: string | null;
   error: string | null;

@@ -232,6 +232,47 @@ impl JobQueue {
         Ok(done)
     }
 
+    /// Gives the claimed `job` back to the queue, due at `until` (at the latest a day from now),
+    /// without counting the attempt: the handler asked to run later (ADR-0050). Recorded as
+    /// `deferred` with `reason` in the trail. `LeaseLost` as for `complete`.
+    pub async fn defer(
+        &self,
+        job: &Job,
+        worker: &str,
+        until: OffsetDateTime,
+        reason: &str,
+    ) -> Result<Job, JobError> {
+        let reason = clip(reason);
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "update jobs
+                set status = 'queued', attempts = attempts - 1,
+                    run_at = least(greatest($4, now()), now() + interval '1 day'),
+                    locked_by = null, locked_until = null
+              where id = $1 and status = 'running' and locked_by = $2 and attempts = $3
+              returning {JOB_COLUMNS}"
+        )))
+        .bind(job.id)
+        .bind(worker)
+        .bind(job.attempts)
+        .bind(until)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(JobError::LeaseLost(job.id))?;
+        let later = job_from_row(&row)?;
+        event(
+            &mut tx,
+            job.id,
+            job.attempts,
+            "deferred",
+            Some(worker),
+            Some(&reason),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(later)
+    }
+
     /// Records that the claimed `job` failed with `error`: queued again after the backoff, or
     /// `dead` (and audited) when it has used `max_attempts`. `LeaseLost` as for `complete`.
     pub async fn fail(&self, job: &Job, worker: &str, error: &str) -> Result<Job, JobError> {

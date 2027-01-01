@@ -34,6 +34,11 @@ pub struct ServerConfig {
     /// How long succeeded jobs and their trail are kept before the daily prune deletes them.
     /// Dead jobs are kept.
     pub jobs_retention: std::time::Duration,
+    /// How long finished webhook deliveries are kept before the daily clean-up deletes them
+    /// (E11-008, ADR-0050).
+    pub webhook_retention: std::time::Duration,
+    /// Requests per minute a webhook receives when it sets no limit of its own (1–600).
+    pub webhook_rate_limit_per_minute: i32,
     /// SMTP settings for email notifications (E11-005); `None` sends no email.
     pub mail: Option<rustapex_mail::MailConfig>,
     /// The web app's public address (`https://apps.example.com`), for links in emails.
