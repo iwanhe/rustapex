@@ -148,7 +148,10 @@ changing an item the user may not change is refused and audited. Row-level polic
 [ADR-0029](adr/0029-row-policies.md)): `row_policies` in the metadata limit a table's rows by user
 attributes (e.g. `department`, set by an administrator) or user name, for reading and writing, in
 reports, forms, lists of values, SQL sources and workflow actions; roles may bypass a policy, and a
-user without a value sees no rows.
+user without a value sees no rows. Since schema 1.9 (E07-015, [ADR-0047](adr/0047-read-and-write-row-policies.md)) a
+policy may limit only reading or only writing (`applies_to`), and conditions take `in`, `not_in`,
+`is_null` or `is_not_null` and fixed values: a user may read rows they cannot change, and a write
+outside the write policies is refused with 403 and audited as `row_denied`.
 
 ## 9. Workflow (FR-WF)
 

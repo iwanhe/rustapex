@@ -46,6 +46,8 @@ pub struct FormAccess {
     options: TransactionOptions,
     /// Rows the viewer may access (E07-012).
     rows: RowFilter,
+    /// Of those, the rows write-only policies let them change (E07-015).
+    writes: RowFilter,
     /// Editable grids (E06-010): the column that ties a row to its master record.
     parent: Option<Col>,
 }
@@ -129,8 +131,9 @@ pub struct GridSaved {
 
 impl FormAccess {
     /// Plans CRUD for `region` (which must have a table `source`) over `table`,
-    /// limited to the rows `rules` admit: others are not found, and a change that would put a
-    /// record outside them is refused.
+    /// limited to the rows `rules` admit: others are not found. A change to a row the viewer
+    /// may read but not change, or one that would put a record outside their rows, is refused
+    /// and audited (E07-015).
     pub fn new(
         dialect: Dialect,
         region: &Region,
@@ -208,6 +211,7 @@ impl FormAccess {
                 statement_timeout: Some(std::time::Duration::from_secs(30)),
             },
             rows: RowFilter::new(rules, table)?,
+            writes: RowFilter::writes_only(rules, table)?,
             parent: None,
         })
     }
@@ -318,6 +322,14 @@ impl FormAccess {
                 let error = self.refuse(tx, audit, &old, None, changed).await;
                 return Err(at(GridRow::Delete(i))(error));
             }
+            if !self
+                .writable(tx.as_mut(), &d.key)
+                .await
+                .map_err(at(GridRow::Delete(i)))?
+            {
+                let error = self.deny(tx, audit, &old, Some(&old), None).await;
+                return Err(at(GridRow::Delete(i))(error));
+            }
             let sql = format!(
                 "delete from {} where {} = {}",
                 self.table_sql,
@@ -337,6 +349,16 @@ impl FormAccess {
                 .map_err(at(GridRow::Update(i)))?;
             if let Some(changed) = self.changed_since(&old, u.expected.as_ref()) {
                 let error = self.refuse(tx, audit, &old, Some(&u.values), changed).await;
+                return Err(at(GridRow::Update(i))(error));
+            }
+            if !self
+                .writable(tx.as_mut(), &u.key)
+                .await
+                .map_err(at(GridRow::Update(i)))?
+            {
+                let error = self
+                    .deny(tx, audit, &old, Some(&old), Some(&u.values))
+                    .await;
                 return Err(at(GridRow::Update(i))(error));
             }
             let (cols, mut params) = self
@@ -364,9 +386,14 @@ impl FormAccess {
                 .await
                 .map_err(|e| at(GridRow::Update(i))(e.into()))
                 .and_then(|r| self.single(r).map_err(at(GridRow::Update(i))))?;
-            self.lock_scoped(tx.as_mut(), &u.key, parent)
+            let inside = self
+                .inside(tx.as_mut(), &u.key, parent)
                 .await
-                .map_err(|e| at(GridRow::Update(i))(outside(e)))?;
+                .map_err(at(GridRow::Update(i)))?;
+            if !inside {
+                let error = self.deny(tx, audit, &new, Some(&old), Some(&new)).await;
+                return Err(at(GridRow::Update(i))(error));
+            }
             audited.push(self.change(DataOperation::Update, &new, Some(&old), Some(&new)));
         }
 
@@ -401,9 +428,14 @@ impl FormAccess {
                 .map_err(|e| at(GridRow::Insert(i))(e.into()))
                 .and_then(|r| self.single(r).map_err(at(GridRow::Insert(i))))?;
             let key = new.get(&self.pk.name).cloned().unwrap_or(Value::Null);
-            self.lock_scoped(tx.as_mut(), &key, parent)
+            let inside = self
+                .inside(tx.as_mut(), &key, parent)
                 .await
-                .map_err(|e| at(GridRow::Insert(i))(outside(e)))?;
+                .map_err(at(GridRow::Insert(i)))?;
+            if !inside {
+                let error = self.deny(tx, audit, &new, None, Some(&new)).await;
+                return Err(at(GridRow::Insert(i))(error));
+            }
             audited.push(self.change(DataOperation::Create, &new, None, Some(&new)));
         }
 
@@ -509,7 +541,7 @@ impl FormAccess {
         };
         let mut tx = db.begin(self.options).await?;
         let new = self.single(tx.query(QueryRequest::new(sql, params)).await?)?;
-        let tx = self.still_accessible(tx, &new).await?;
+        let tx = self.still_accessible(tx, audit, &new, None).await?;
         self.audit_and_commit(tx, audit, DataOperation::Create, &new, None, Some(&new))
             .await?;
         Ok(new)
@@ -530,6 +562,9 @@ impl FormAccess {
         if let Some(changed) = self.changed_since(&old, expected) {
             return Err(self.refuse(tx, audit, &old, Some(values), changed).await);
         }
+        if !self.writable(tx.as_mut(), pk).await? {
+            return Err(self.deny(tx, audit, &old, Some(&old), Some(values)).await);
+        }
         if cols.is_empty() {
             tx.rollback().await?;
             return Ok(old);
@@ -549,7 +584,7 @@ impl FormAccess {
             self.select_list()
         );
         let new = self.single(tx.query(QueryRequest::new(sql, params)).await?)?;
-        let tx = self.still_accessible(tx, &new).await?;
+        let tx = self.still_accessible(tx, audit, &new, Some(&old)).await?;
         self.audit_and_commit(
             tx,
             audit,
@@ -574,6 +609,9 @@ impl FormAccess {
         let old = self.lock(tx.as_mut(), pk).await?;
         if let Some(changed) = self.changed_since(&old, expected) {
             return Err(self.refuse(tx, audit, &old, None, changed).await);
+        }
+        if !self.writable(tx.as_mut(), pk).await? {
+            return Err(self.deny(tx, audit, &old, Some(&old), None).await);
         }
         let sql = format!(
             "delete from {} where {} = {}",
@@ -679,26 +717,85 @@ impl FormAccess {
         }
     }
 
-    /// Rolls back and refuses when the record as just written is outside the viewer's rows:
-    /// nobody creates a record for, or moves one to, rows they cannot access. Reads the stored
-    /// row, so columns the form does not have and values set by defaults or triggers count.
+    /// Rolls back, audits and refuses when the record as just written is outside the rows
+    /// the viewer may read or change: nobody creates a record for, or moves one to, rows they
+    /// cannot access. Reads the stored row, so columns the form does not have and values set
+    /// by defaults or triggers count.
     async fn still_accessible(
         &self,
         mut tx: Box<dyn DatabaseTransaction>,
+        audit: &dyn AuditSink,
         record: &Record,
+        old: Option<&Record>,
     ) -> Result<Box<dyn DatabaseTransaction>, DataError> {
-        if self.rows.is_empty() {
-            return Ok(tx);
-        }
         let key = record.get(&self.pk.name).cloned().unwrap_or(Value::Null);
-        match self.lock(tx.as_mut(), &key).await {
-            Ok(_) => Ok(tx),
-            Err(DataError::NotFound) => {
-                tx.rollback().await?;
-                Err(DataError::RowDenied)
-            }
+        if self.inside(tx.as_mut(), &key, None).await? {
+            Ok(tx)
+        } else {
+            Err(self.deny(tx, audit, record, old, Some(record)).await)
+        }
+    }
+
+    /// Whether the stored row `key` (of the master, with a parent key) is one the viewer may
+    /// read and change. No rules: yes, without a query.
+    async fn inside(
+        &self,
+        tx: &mut dyn DatabaseTransaction,
+        key: &Value,
+        parent: Option<&Value>,
+    ) -> Result<bool, DataError> {
+        if self.rows.is_empty() && self.writes.is_empty() && parent.is_none() {
+            return Ok(true);
+        }
+        match self.lock_scoped(tx, key, parent).await {
+            Ok(_) => self.writable(tx, key).await,
+            Err(DataError::NotFound) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// Whether write-only policies let the viewer change the row `key`, which they can read.
+    async fn writable(
+        &self,
+        tx: &mut dyn DatabaseTransaction,
+        key: &Value,
+    ) -> Result<bool, DataError> {
+        if self.writes.is_empty() {
+            return Ok(true);
+        }
+        let mut params = vec![key.clone()];
+        let sql = format!(
+            "select 1 from {} where {} = {}{}",
+            self.table_sql,
+            self.pk.quoted,
+            self.dialect.placeholder(1),
+            self.writes.and(self.dialect, &mut params)?
+        );
+        let found = tx
+            .query(QueryRequest::new(sql, params).with_max_rows(1))
+            .await?;
+        Ok(!found.rows.is_empty())
+    }
+
+    /// Rolls back a write outside the viewer's rows and audits the attempt (E07-015): `record`
+    /// names it, `old` is the row as the viewer could read it, `attempted` what they tried to
+    /// write. The audit is best effort: the change did not happen either way.
+    async fn deny(
+        &self,
+        tx: Box<dyn DatabaseTransaction>,
+        audit: &dyn AuditSink,
+        record: &Record,
+        old: Option<&Record>,
+        attempted: Option<&Record>,
+    ) -> DataError {
+        if let Err(e) = tx.rollback().await {
+            tracing::warn!(error = %e, table = %self.table_name, "rollback after a denied write failed");
+        }
+        let change = self.change(DataOperation::RowDenied, record, old, attempted);
+        if let Err(e) = audit.record(&change).await {
+            tracing::error!(error = %e, table = %change.table, "could not audit a denied write");
+        }
+        DataError::RowDenied
     }
 
     /// The readable items whose stored value differs from what the caller read, or `None`
@@ -784,14 +881,6 @@ impl FormAccess {
             return Err(e.into());
         }
         Ok(())
-    }
-}
-
-/// A changed row that the scoped re-read no longer finds left the viewer's rows (or the master's).
-fn outside(error: DataError) -> DataError {
-    match error {
-        DataError::NotFound => DataError::RowDenied,
-        other => other,
     }
 }
 

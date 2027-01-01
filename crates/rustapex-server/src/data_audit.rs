@@ -70,6 +70,7 @@ impl AuditSink for PlatformAuditSink {
             DataOperation::Delete => "delete",
             DataOperation::CommitFailed => "commit_failed",
             DataOperation::Conflict => "conflict",
+            DataOperation::RowDenied => "row_denied",
         };
         sqlx::query(
             "insert into audit_logs

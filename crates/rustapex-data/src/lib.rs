@@ -45,7 +45,7 @@ pub use query::{
 pub use report::{
     Filter, FilterOp, MAX_SEARCH_LEN, ReportAccess, ReportPage, ReportRequest, SortSpec,
 };
-pub use rows::{RowCondition, RowRule, row_accessible};
+pub use rows::{RecordAccess, RowCondition, RowOperator, RowRule, RowScope, record_access};
 
 /// Largest page a report may return.
 pub const MAX_PAGE_SIZE: u32 = 1000;
@@ -65,9 +65,11 @@ pub enum DataError {
     /// was written. Names the changed items.
     #[error("the record was changed by someone else since it was read ({})", .0.join(", "))]
     Conflict(Vec<String>),
-    /// The record as written would lie outside the rows the viewer may access (E07-012); the
-    /// change was rolled back.
-    #[error("the record would be outside the rows you may access; nothing was saved")]
+    /// The record is, or as written would be, outside the rows the viewer may change
+    /// (E07-012, E07-015); nothing was saved and the attempt was audited.
+    #[error(
+        "you may not change this record, or it would be outside the rows you may access; nothing was saved"
+    )]
     RowDenied,
     /// The metadata cannot be served against this table (no primary key, unknown column …).
     #[error("{0}")]
@@ -89,6 +91,10 @@ pub enum DataOperation {
     /// An update or delete was refused because the record changed since it was read; it did
     /// not happen. `old` is the record as it is now, `new` what the caller tried to write.
     Conflict,
+    /// A write was refused because the record is, or would be, outside the rows the viewer may
+    /// change (E07-015); it did not happen. `old` is the record as the viewer could read it,
+    /// `new` what they tried to write.
+    RowDenied,
 }
 
 /// One audited data change. `old`/`new` are plain JSON objects (column → value).
