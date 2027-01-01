@@ -434,6 +434,11 @@ fn writing_endpoint(e: &RestEndpoint, schema_name: &str) -> (String, PathItem, S
             "200",
             "The workflow instance after the action.",
         ),
+        (_, Some(RestProcess::Enqueue { .. })) => (
+            HttpMethod::Post,
+            "202",
+            "The job was queued: `{job_id, job, status}`. It runs as the caller.",
+        ),
         (RestMethod::Post, _) => (HttpMethod::Post, "201", "The record as stored."),
         (RestMethod::Put, _) => (HttpMethod::Put, "200", "The record as stored."),
         _ => (HttpMethod::Delete, "200", "The record as it was."),

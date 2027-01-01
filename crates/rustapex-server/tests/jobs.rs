@@ -5,7 +5,9 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use rustapex_jobs::{JobStatus, NewJob, Ran};
-use rustapex_server::jobs::{ESCALATE_OVERDUE, JobOptions, PRUNE, worker};
+use rustapex_server::jobs::{
+    APP_JOB, APP_JOB_SCHEDULE, ESCALATE_OVERDUE, JobOptions, PRUNE, worker,
+};
 use rustapex_server::{AppState, router};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -151,6 +153,8 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
     assert_eq!(
         w.kinds(),
         [
+            APP_JOB.to_owned(),
+            APP_JOB_SCHEDULE.to_owned(),
             PRUNE.to_owned(),
             "mail.approval_request".to_owned(),
             "plugin.invoke".to_owned(),
@@ -160,8 +164,9 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         ]
     );
     let now = OffsetDateTime::now_utc();
-    // Escalation every minute and the daily prune; a second replica adds nothing.
-    assert_eq!(w.tick_schedules(now).await.unwrap(), 2);
+    // Escalation every minute, the daily prune and the applications' schedules every 30
+    // seconds; a second replica adds nothing.
+    assert_eq!(w.tick_schedules(now).await.unwrap(), 3);
     let other = worker(&state, &JobOptions::default());
     assert_eq!(other.tick_schedules(now).await.unwrap(), 0);
     let mut ran = Vec::new();
@@ -173,19 +178,28 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         }
     }
     ran.sort();
-    assert_eq!(ran, [PRUNE.to_owned(), ESCALATE_OVERDUE.to_owned()]);
+    assert_eq!(
+        ran,
+        [
+            APP_JOB_SCHEDULE.to_owned(),
+            PRUNE.to_owned(),
+            ESCALATE_OVERDUE.to_owned()
+        ]
+    );
     let done = state
         .jobs()
-        .list(Some(JobStatus::Succeeded), None, 10)
+        .list(Some(JobStatus::Succeeded), None, None, 10)
         .await
         .unwrap();
-    assert_eq!(done.len(), 2);
+    assert_eq!(done.len(), 3);
 
-    // A zero sweep interval schedules no escalation from this replica, only the prune.
+    // Zero intervals schedule no escalation and no application jobs from this replica, only
+    // the prune.
     let quiet = worker(
         &state,
         &JobOptions {
             sweep_every: Duration::ZERO,
+            app_jobs_every: Duration::ZERO,
             ..JobOptions::default()
         },
     );

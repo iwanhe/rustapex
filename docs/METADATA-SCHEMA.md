@@ -27,6 +27,7 @@ Workspace
     ├── Security (roles, user attributes)
     ├── Row Policy (schema 1.3) ── Condition
     ├── Workflow (schema 1.2) ── Step ── Route
+    ├── Job (schema 1.11) ── Process
     └── Page
         ├── Region (component) ─┬─ Item
         │   └── child Regions   └─ Button
@@ -37,7 +38,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.10"         # required, quoted; "1.0" to "1.9" are still accepted
+schema_version: "1.11"         # required, quoted; "1.0" to "1.10" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -45,6 +46,7 @@ workflows: [ … ]               # optional, schema 1.2
 row_policies: [ … ]            # optional, schema 1.3
 rest_api: { resources: [ … ], endpoints: [ … ] }   # optional, schema 1.4
 themes: [ … ]                  # optional, schema 1.6
+jobs: [ … ]                    # optional, schema 1.11
 ```
 
 ### `application`
@@ -846,8 +848,81 @@ rest_api:
 - `workflow` submits a record for approval or cancels it, with the workflow panel's checks.
 - Unknown body members and values of the wrong type are refused with `400`. The primary key is
   never written: `put` and `delete` name the record with `key`.
-- Queueing an application job from an endpoint comes with application jobs (#164).
+- From schema **1.11**, `process: { type: enqueue, job: <id> }` (a `post`) queues an application
+  job with the endpoint's parameters, by name, and answers `202` with `{job_id, job, status}`; see
+  [Application jobs](#application-jobs-schema-111).
 - Publish checks the table and every written column, and that the method fits the process.
+
+### Application jobs (schema 1.11)
+
+Background work an application declares ([ADR-0049](adr/0049-application-jobs.md)): a job runs
+its `process` on a `schedule`, or when a writing endpoint queues it. Only the published version's
+jobs run; rolling back to a version without a job stops it.
+
+```yaml
+jobs:
+  - id: daily_snapshot
+    description: Writes one snapshot row a day
+    schedule: { every: 86400, offset: 68400 }   # seconds; slots from the Unix epoch + offset
+    roles: [BATCH]                             # what a scheduled run holds (no user attributes)
+    max_attempts: 1                            # 1-10; default 1 scheduled, 3 queued
+    process:
+      type: write
+      operation: create                        # create | update | delete
+      datasource: primary
+      table: snapshots
+      primary_key: id
+      values:
+        taken_by: { username: true }           # `job:daily_snapshot` in a scheduled run
+        kind: { value: daily }
+  - id: close_request                          # queued by an `enqueue` endpoint
+    roles: [APP_USER]                          # the caller needs one of them
+    parameters:
+      - { name: id, type: integer, required: true }
+      - { name: reason, type: string }
+    validations:
+      - { id: reason_short, type: max_length, item: reason, value: 200 }
+    process:
+      type: write
+      operation: update
+      datasource: primary
+      table: purchase_requests
+      primary_key: id
+      key: id
+      values:
+        note: { parameter: reason }
+  - id: sync_erp
+    schedule: { every: 3600 }
+    roles: [BATCH]
+    process:
+      type: plugin                             # an installed action plugin (ADR-0039)
+      plugin: example.erp
+      action: sync
+      inputs:
+        company: { value: NTI }                # or { parameter: … } (needs `item_values`)
+```
+
+- **Schedules.** `every` is 60 seconds to 30 days; `offset` (shorter than `every`) shifts the slots,
+  so `every: 86400, offset: 68400` runs at 19:00 UTC, 02:00 in Jakarta. Every replica queues the
+  next slot of each scheduled job once; a run starts at its slot. A scheduled job requires no
+  parameter (nobody gives one).
+- **Who a run is.** A scheduled run holds the job's `roles` and no user attributes, as the user
+  `job:<id>`; row policies apply to it like to any user. A queued run is the endpoint's caller:
+  they hold one of the job's roles when they queue it and again when it runs, with their current
+  roles and attributes.
+- **Processes.** `write` writes one record as a writing endpoint does (row policies, one
+  transaction, the audit record); `update` and `delete` need `key`, `create` takes none, `delete`
+  writes no values. `workflow` submits a record for approval or cancels it (`action`, `key`,
+  `comment`). `plugin` queues one invocation of an installed plugin's action, checked on publish as
+  plugin steps are.
+- **Failures.** A run that fails is retried with backoff until `max_attempts`, then it is dead and
+  audited (`job_dead`). `POST /api/v1/jobs/{id}/requeue` or `rustapex jobs requeue` queues a dead
+  job again (`jobs:manage`, audited `job_requeued`). `GET /api/v1/jobs?application=<slug>` lists an
+  application's jobs.
+- **Publish** checks the roles, the schedule, the parameters, validations and every reference of
+  the process, the table and written columns of a `write`, and the plugin of a `plugin`.
+- An `enqueue` endpoint passes each of its parameters to the job's parameter of the same name and
+  type, and requires every parameter the job requires.
 
 ## Validation pipeline
 
@@ -865,7 +940,10 @@ rest_api:
    or used by a form, editable grid, workflow, REST resource or REST endpoint; (schema 1.9)
    `applies_to`, row condition operators and fixed values in a document older than 1.9; (schema
    1.10) writing endpoints in a document older than 1.10, or whose method, process, key, values or
-   validations do not fit; query lists in a 1.0 document or with other than two columns;
+   validations do not fit; (schema 1.11) jobs or `enqueue` processes in a document older than 1.11,
+   duplicate job ids, undeclared job roles, schedules or offsets out of range, required parameters
+   on a scheduled job, job processes whose references or operation do not fit, and `enqueue`
+   endpoints whose parameters do not match the job's; query lists in a 1.0 document or with other than two columns;
    list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
    with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
@@ -903,7 +981,7 @@ changes meaning is **breaking** and gets a new version together with a migration
 - can be rolled back.
 
 The chain lives in `rustapex_metadata::migrate` (E03-010): one step per version (1.0 → 1.1 →
-1.2 → 1.3 → 1.4 → 1.5 → 1.6 → 1.7), each working on the raw document. `migrate` checks the document in its own version
+1.2 → … → 1.11), each working on the raw document. `migrate` checks the document in its own version
 first and in the latest version last, refuses a chain that changed any `id`, and returns a report
 of the applied steps with their breaking changes (none so far). Golden tests
 (`crates/rustapex-metadata/tests/golden`) upgrade a document of every older version and compare
@@ -928,7 +1006,7 @@ in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and s
 `modal` regions, aggregate query builders and `themes`; its migration also resets a
 `settings.theme` other than `default`, which named nothing before (the look stays the same).
 Schema **1.7** adds `plugin` steps to dynamic actions, schema **1.8** Oracle datasources and
-schema **1.9** `applies_to`, `operator` and `values` in row policies, and schema **1.10** writing
-REST endpoints; their migrations only rewrite `schema_version`. New applications from the Builder
-start at 1.10. TypeScript types for the web app are
+schema **1.9** `applies_to`, `operator` and `values` in row policies, schema **1.10** writing
+REST endpoints and schema **1.11** application `jobs` and the `enqueue` endpoint process; their
+migrations only rewrite `schema_version`. New applications from the Builder start at 1.11. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

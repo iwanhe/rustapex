@@ -13,6 +13,10 @@ use crate::model::{
 use crate::workflow::Decision;
 use crate::{Issue, IssueKind};
 
+/// The shortest and longest schedule of an application job, in seconds (ADR-0049).
+pub const MIN_JOB_EVERY: u32 = 60;
+pub const MAX_JOB_EVERY: u32 = 30 * 86_400;
+
 pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     let mut v = Checker {
         def,
@@ -23,6 +27,7 @@ pub(crate) fn validate(def: &ApplicationDefinition) -> Vec<Issue> {
     v.workflows();
     v.row_policies();
     v.rest_api();
+    v.jobs();
     v.read_only_datasources();
     v.issues
 }
@@ -176,6 +181,14 @@ impl Checker<'_> {
                     &mut missing,
                 );
             }
+        }
+        for j in &self.def.jobs {
+            collect_unknown(
+                &j.roles,
+                declared,
+                &format!("/jobs[{}]/roles", j.id),
+                &mut missing,
+            );
         }
         for (path, role) in missing {
             self.push(
@@ -1453,6 +1466,9 @@ impl Checker<'_> {
                             }
                         }
                     }
+                    RestProcess::Enqueue { job } => {
+                        self.enqueue_process(e, job, base);
+                    }
                     RestProcess::Workflow {
                         workflow,
                         key,
@@ -1501,6 +1517,263 @@ impl Checker<'_> {
                 );
             }
             self.validation(v, &vpath);
+        }
+    }
+
+    /// An `enqueue` endpoint process (schema 1.11, ADR-0049): a `post` that names a declared
+    /// job, whose every parameter it passes on by name and type, so the job's required
+    /// parameters are required by the endpoint too.
+    fn enqueue_process(&mut self, e: &RestEndpoint, job: &str, base: &str) {
+        if e.method != crate::model::RestMethod::Post {
+            self.push(
+                format!("{base}/method"),
+                "an `enqueue` endpoint is a `post`",
+            );
+        }
+        if self.before("1.11") {
+            self.push(
+                format!("{base}/process"),
+                "the `enqueue` process needs `schema_version: \"1.11\"`",
+            );
+        }
+        let Some(j) = self.def.job(job) else {
+            self.push(
+                format!("{base}/process/job"),
+                format!("unknown job `{job}`"),
+            );
+            return;
+        };
+        for (i, p) in e.parameters.iter().enumerate() {
+            match j.parameters.iter().find(|q| q.name == p.name) {
+                None => self.push(
+                    format!("{base}/parameters/{i}/name"),
+                    format!("job `{job}` has no parameter `{}`", p.name),
+                ),
+                Some(q) if q.kind != p.kind => self.push(
+                    format!("{base}/parameters/{i}/type"),
+                    format!("parameter `{}` of job `{job}` has another type", p.name),
+                ),
+                Some(q) if q.required && !p.required => self.push(
+                    format!("{base}/parameters/{i}/required"),
+                    format!("job `{job}` requires parameter `{}`", p.name),
+                ),
+                Some(_) => {}
+            }
+        }
+        for q in j.parameters.iter().filter(|q| q.required) {
+            if !e.parameters.iter().any(|p| p.name == q.name) {
+                self.push(
+                    format!("{base}/parameters"),
+                    format!("job `{job}` requires parameter `{}`", q.name),
+                );
+            }
+        }
+    }
+
+    /// Whether the document's schema version is older than `version` (both `1.x`).
+    fn before(&self, version: &str) -> bool {
+        let minor = |v: &str| {
+            v.strip_prefix("1.")
+                .and_then(|m| m.parse::<u32>().ok())
+                .unwrap_or(0)
+        };
+        minor(&self.def.schema_version) < minor(version)
+    }
+
+    /// Application jobs (schema 1.11, E02-008, ADR-0049): unique ids, a schedule that fits in
+    /// a slot, attempts in range, parameters and validations like a writing endpoint's, and a
+    /// process whose references resolve and whose operation fits what it writes.
+    fn jobs(&mut self) {
+        use crate::model::{JobProcess, JobWriteOperation};
+        let def = self.def;
+        if !def.jobs.is_empty() && self.before("1.11") {
+            self.push("/jobs", "application jobs need `schema_version: \"1.11\"`");
+        }
+        if def.jobs.len() > 50 {
+            self.push("/jobs", "an application declares at most 50 jobs");
+        }
+        let mut ids = HashSet::new();
+        for j in &def.jobs {
+            let base = format!("/jobs[{}]", j.id);
+            if !ids.insert(j.id.as_str()) {
+                self.push(base.clone(), format!("duplicate job `{}`", j.id));
+            }
+            if j.roles.is_empty() {
+                self.push(
+                    format!("{base}/roles"),
+                    "name the application roles the job runs with",
+                );
+            }
+            if let Some(s) = &j.schedule {
+                if !(MIN_JOB_EVERY..=MAX_JOB_EVERY).contains(&s.every) {
+                    self.push(
+                        format!("{base}/schedule/every"),
+                        format!(
+                            "a job runs every {MIN_JOB_EVERY} to {MAX_JOB_EVERY} seconds (30 days)"
+                        ),
+                    );
+                }
+                if s.offset.is_some_and(|o| o >= s.every) {
+                    self.push(
+                        format!("{base}/schedule/offset"),
+                        "the offset is shorter than `every`",
+                    );
+                }
+                for (i, p) in j.parameters.iter().enumerate() {
+                    if p.required {
+                        self.push(
+                            format!("{base}/parameters/{i}/required"),
+                            "a scheduled run gives no parameters, so a scheduled job requires none",
+                        );
+                    }
+                }
+            }
+            if let Some(n) = j.max_attempts
+                && !(1..=10).contains(&n)
+            {
+                self.push(format!("{base}/max_attempts"), "a job has 1 to 10 attempts");
+            }
+            let mut params = HashSet::new();
+            for (i, p) in j.parameters.iter().enumerate() {
+                if !params.insert(p.name.as_str()) {
+                    self.push(
+                        format!("{base}/parameters/{i}/name"),
+                        format!("duplicate parameter `{}`", p.name),
+                    );
+                }
+            }
+            let param = |name: &str| params.contains(name);
+            let mut vids = HashSet::new();
+            for (i, v) in j.validations.iter().enumerate() {
+                let vpath = format!("{base}/validations/{i}");
+                if !vids.insert(v.id.as_str()) {
+                    self.push(vpath.clone(), format!("duplicate validation `{}`", v.id));
+                }
+                if !param(&v.item) {
+                    self.push(
+                        format!("{vpath}/item"),
+                        format!("`{}` is not a parameter of the job", v.item),
+                    );
+                }
+                self.validation(v, &vpath);
+            }
+            let ppath = format!("{base}/process");
+            match &j.process {
+                JobProcess::Write {
+                    operation,
+                    datasource,
+                    primary_key,
+                    key,
+                    values,
+                    ..
+                } => {
+                    if !def.datasources.contains_key(datasource) {
+                        self.push(
+                            format!("{ppath}/datasource"),
+                            format!("unknown datasource `{datasource}`"),
+                        );
+                    }
+                    if values.contains_key(primary_key) {
+                        self.push(
+                            format!("{ppath}/values/{primary_key}"),
+                            "the primary key is never written; `update` and `delete` name the record with `key`",
+                        );
+                    }
+                    let needs_key = *operation != JobWriteOperation::Create;
+                    match key {
+                        Some(_) if !needs_key => self.push(
+                            format!("{ppath}/key"),
+                            "`create` makes a new record: it takes no key",
+                        ),
+                        Some(k) if !param(k) => self.push(
+                            format!("{ppath}/key"),
+                            format!("`{k}` is not a parameter of the job"),
+                        ),
+                        None if needs_key => self.push(
+                            format!("{ppath}/key"),
+                            format!(
+                                "`{}` needs the parameter that holds the record's key",
+                                operation.as_str()
+                            ),
+                        ),
+                        _ => {}
+                    }
+                    if *operation == JobWriteOperation::Delete && !values.is_empty() {
+                        self.push(format!("{ppath}/values"), "`delete` writes no values");
+                    }
+                    if *operation != JobWriteOperation::Delete && values.is_empty() {
+                        self.push(
+                            format!("{ppath}/values"),
+                            "say which columns the job writes",
+                        );
+                    }
+                    for (column, v) in values {
+                        let path = format!("{ppath}/values/{column}");
+                        let sources = usize::from(v.parameter.is_some())
+                            + usize::from(v.value.is_some())
+                            + usize::from(v.username.is_some());
+                        if sources != 1 {
+                            self.push(
+                                path.clone(),
+                                "a value comes from exactly one of `parameter`, `value` and `username: true`",
+                            );
+                        }
+                        if let Some(p) = &v.parameter
+                            && !param(p)
+                        {
+                            self.push(
+                                format!("{path}/parameter"),
+                                format!("`{p}` is not a parameter of the job"),
+                            );
+                        }
+                    }
+                }
+                JobProcess::Workflow {
+                    workflow,
+                    key,
+                    comment,
+                    ..
+                } => {
+                    if def.workflow(workflow).is_none() {
+                        self.push(
+                            format!("{ppath}/workflow"),
+                            format!("unknown workflow `{workflow}`"),
+                        );
+                    }
+                    for (field, name) in [("key", Some(key)), ("comment", comment.as_ref())] {
+                        if let Some(n) = name
+                            && !param(n)
+                        {
+                            self.push(
+                                format!("{ppath}/{field}"),
+                                format!("`{n}` is not a parameter of the job"),
+                            );
+                        }
+                    }
+                }
+                JobProcess::Plugin { inputs, .. } => {
+                    for (name, input) in inputs {
+                        let path = format!("{ppath}/inputs/{name}");
+                        if usize::from(input.parameter.is_some())
+                            + usize::from(input.value.is_some())
+                            != 1
+                        {
+                            self.push(
+                                path.clone(),
+                                "an input comes from exactly one of `parameter` and `value`",
+                            );
+                        }
+                        if let Some(p) = &input.parameter
+                            && !param(p)
+                        {
+                            self.push(
+                                format!("{path}/parameter"),
+                                format!("`{p}` is not a parameter of the job"),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2532,6 +2805,16 @@ impl Checker<'_> {
                         refused("a writing REST endpoint", datasource),
                     );
                 }
+            }
+        }
+        for j in &def.jobs {
+            if let crate::model::JobProcess::Write { datasource, .. } = &j.process
+                && read_only(datasource)
+            {
+                self.push(
+                    format!("/jobs[{}]/process/datasource", j.id),
+                    refused("a writing job", datasource),
+                );
             }
         }
     }

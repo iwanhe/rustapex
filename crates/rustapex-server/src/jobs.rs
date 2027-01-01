@@ -9,7 +9,9 @@
 //! - `webhook.event` and `webhook.deliver` (E11-003): fan a workflow event out to the
 //!   subscribed webhooks and send each signed delivery.
 //! - `plugin.invoke` (E12-001): sends one signed request to an action plugin; queued by the
-//!   plugin steps of a successful page submit.
+//!   plugin steps of a successful page submit and by plugin jobs.
+//! - `app.jobs.schedule` and `app.job` (E02-008, ADR-0049): queue the next slot of every
+//!   scheduled application job, scheduled every `app_jobs_every`, and run one application job.
 
 use async_trait::async_trait;
 use rustapex_jobs::{Job, JobHandler, JobQueue, Schedule, Worker};
@@ -27,6 +29,7 @@ use crate::webhooks::{WebhookDeliver, WebhookEvent};
 pub const ESCALATE_OVERDUE: &str = "workflow.escalate_overdue";
 /// Deletes old succeeded jobs.
 pub const PRUNE: &str = "jobs.prune";
+pub use crate::routes::app_jobs::{APP_JOB, APP_JOB_SCHEDULE, schedule_app_jobs};
 
 /// Most overdue tasks one escalation job handles; the next slot continues.
 const ESCALATION_BATCH: usize = 500;
@@ -83,6 +86,9 @@ pub struct JobOptions {
     pub mailer: Option<Arc<dyn Mailer>>,
     /// The web app's public address, for links in emails.
     pub public_url: Option<String>,
+    /// How often this replica queues the next slot of the applications' scheduled jobs (zero:
+    /// never; another replica may).
+    pub app_jobs_every: Duration,
 }
 
 impl Default for JobOptions {
@@ -92,6 +98,7 @@ impl Default for JobOptions {
             retention: Duration::from_secs(30 * 86_400),
             mailer: None,
             public_url: None,
+            app_jobs_every: Duration::from_secs(30),
         }
     }
 }
@@ -140,8 +147,17 @@ pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
             }),
         )
         .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)));
+    for (kind, handler) in crate::routes::app_jobs::handlers(state) {
+        worker = worker.handle(kind, handler);
+    }
     if !options.sweep_every.is_zero() {
         worker = worker.schedule(Schedule::every(ESCALATE_OVERDUE, options.sweep_every));
+    }
+    if !options.app_jobs_every.is_zero() {
+        worker = worker.schedule(Schedule::every(
+            crate::routes::app_jobs::APP_JOB_SCHEDULE,
+            options.app_jobs_every,
+        ));
     }
     worker
 }

@@ -73,33 +73,27 @@ pub(super) async fn run(
         Input::Body(headers, body) => body_parameters(headers, body)?,
         Input::Query(pairs) => query_parameters(pairs)?,
     };
-    let values = parameters(endpoint, given)?;
-    let required: Vec<&str> = endpoint
-        .parameters
-        .iter()
-        .filter(|p| p.required)
-        .map(|p| p.name.as_str())
-        .collect();
-    let errors = RuleSet::for_parameters(&endpoint.validations, &required).validate(&values, None);
-    if !errors.is_empty() {
-        return Err(ApiError::ValidationFailed(
-            errors
-                .into_iter()
-                .map(|e| ItemError {
-                    item: e.item,
-                    validation: e.validation,
-                    message: e.message,
-                    row: None,
-                })
-                .collect(),
-        ));
-    }
+    let values = parameters(&endpoint.parameters, given)?;
+    check(&endpoint.parameters, &endpoint.validations, &values)?;
     let process = endpoint.process.as_ref().ok_or_else(|| {
         ApiError::NotFound(format!("endpoint `{name}` version {version} not found"))
     })?;
     let mut response = match process {
         RestProcess::Write { .. } => {
             write(state, call, context, endpoint, process, &values).await?
+        }
+        RestProcess::Enqueue { job } => {
+            let ctx = context.map(|Extension(c)| c).unwrap_or_default();
+            super::super::app_jobs::enqueue(
+                state,
+                &call.record,
+                &call.viewer,
+                &call.identity,
+                job,
+                values,
+                &ctx,
+            )
+            .await?
         }
         RestProcess::Workflow {
             workflow,
@@ -152,37 +146,140 @@ async fn write(
     else {
         return Err(ApiError::Internal(anyhow::anyhow!("not a write process")));
     };
-    let def = &call.record.definition;
+    let operation = match endpoint.method {
+        RestMethod::Post => WriteOperation::Create,
+        RestMethod::Put => WriteOperation::Update,
+        RestMethod::Delete => WriteOperation::Delete,
+        RestMethod::Get => {
+            return Err(ApiError::Internal(anyhow::anyhow!(
+                "endpoint `{}` has an invalid process",
+                endpoint.name
+            )));
+        }
+    };
+    let spec = WriteSpec {
+        region: format!("rest_{}_v{}", endpoint.name, endpoint.version),
+        operation,
+        datasource,
+        schema: schema.as_deref(),
+        table,
+        primary_key,
+        key: key.as_deref(),
+        columns,
+    };
+    let audit = call.audit(state, context);
+    let written = write_record(
+        state,
+        &call.record.definition,
+        &call.viewer,
+        &audit,
+        &call.identity.username,
+        &spec,
+        values,
+    )
+    .await?;
+    let status = if operation == WriteOperation::Create {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let mut response = (
+        status,
+        Json(json!({ "operation": operation.as_str(), "record": object(&written.record) })),
+    )
+        .into_response();
+    if status == StatusCode::CREATED
+        && let Some(key) = written.key
+        && let Ok(v) = HeaderValue::from_str(&utf8_percent_encode(&key))
+    {
+        response.headers_mut().insert("x-record-key", v);
+    }
+    Ok(response)
+}
+
+/// What a `write` process does to one record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::routes) enum WriteOperation {
+    Create,
+    Update,
+    Delete,
+}
+
+impl WriteOperation {
+    pub(in crate::routes) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// A `write` process of a writing endpoint or an application job (ADR-0048, ADR-0049).
+pub(in crate::routes) struct WriteSpec<'a> {
+    /// The id of the form the process runs as (audit, errors).
+    pub region: String,
+    pub operation: WriteOperation,
+    pub datasource: &'a str,
+    pub schema: Option<&'a str>,
+    pub table: &'a str,
+    pub primary_key: &'a str,
+    /// The parameter that holds the record's key (`update` and `delete`).
+    pub key: Option<&'a str>,
+    pub columns: &'a BTreeMap<String, RestValue>,
+}
+
+/// The record a `write` process wrote (deleted: as it was), and its key as text.
+pub(in crate::routes) struct Written {
+    pub record: rustapex_data::Record,
+    pub key: Option<String>,
+}
+
+/// Runs a `write` process as `viewer`: one record through [`FormAccess`] over the columns it
+/// names, so the row policies (reading and writing), the transaction and the audit record are
+/// a form's. `username` is what `username: true` writes.
+pub(in crate::routes) async fn write_record(
+    state: &AppState,
+    def: &rustapex_metadata::ApplicationDefinition,
+    viewer: &crate::routes::runtime::Viewer,
+    audit: &crate::data_audit::PlatformAuditSink,
+    username: &str,
+    spec: &WriteSpec<'_>,
+    values: &BTreeMap<String, Value>,
+) -> ApiResult<Written> {
     let ds = def
         .datasources
-        .get(datasource)
-        .ok_or_else(|| ApiError::NotFound(format!("datasource `{datasource}` not found")))?;
+        .get(spec.datasource)
+        .ok_or_else(|| ApiError::NotFound(format!("datasource `{}` not found", spec.datasource)))?;
     let meta = state
         .datasources()
-        .describe(ds, schema.as_deref(), table)
+        .describe(ds, spec.schema, spec.table)
         .await
         .map_err(|e| {
-            tracing::warn!(endpoint = %endpoint.name, error = %e, "REST catalogue lookup failed");
+            tracing::warn!(process = %spec.region, error = %e, "catalogue lookup failed");
             ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
         })?;
     let db = state.datasources().adapter(ds)?;
     // A form over the columns the process writes: one item per column, named like it.
-    let items: Vec<Value> = columns
+    let items: Vec<Value> = spec
+        .columns
         .keys()
-        .filter(|c| *c != primary_key)
+        .filter(|c| c.as_str() != spec.primary_key)
         .map(|c| json!({ "name": c, "type": "text", "source": c }))
         .collect();
     let region: Region = serde_json::from_value(json!({
-        "id": format!("rest_{}_v{}", endpoint.name, endpoint.version),
+        "id": spec.region,
         "type": "form",
-        "source": { "datasource": datasource, "schema": schema, "table": table, "primary_key": primary_key },
+        "source": {
+            "datasource": spec.datasource, "schema": spec.schema, "table": spec.table,
+            "primary_key": spec.primary_key
+        },
         "items": items,
     }))
     .map_err(|e| ApiError::Internal(anyhow::Error::new(e)))?;
-    let rules = call.viewer.row_rules(def, datasource);
+    let rules = viewer.row_rules(def, spec.datasource);
     let access = FormAccess::new(db.dialect(), &region, &meta, &rules)?;
-    let audit = call.audit(state, context);
-    let pk = match key {
+    let pk = match spec.key {
         Some(k) => {
             let raw = text(values, k)
                 .ok_or_else(|| ApiError::BadRequest(format!("parameter `{k}` is required")))?;
@@ -191,48 +288,35 @@ async fn write(
         None => None,
     };
     let record = || -> ApiResult<rustapex_data::Record> {
-        let input: Map<String, Value> = columns
+        let input: Map<String, Value> = spec
+            .columns
             .iter()
-            .filter(|(c, _)| *c != primary_key)
-            .map(|(c, v)| (c.clone(), column_value(v, values, &call.identity.username)))
+            .filter(|(c, _)| c.as_str() != spec.primary_key)
+            .map(|(c, v)| (c.clone(), column_value(v, values, username)))
             .collect();
         Ok(access.coerce_input(&input)?)
     };
-    let (status, operation, stored) = match (endpoint.method, pk) {
-        (RestMethod::Post, None) => {
-            let created = access.create(db.as_ref(), &audit, &record()?).await?;
-            (StatusCode::CREATED, "create", created)
+    let stored = match (spec.operation, pk) {
+        (WriteOperation::Create, None) => access.create(db.as_ref(), audit, &record()?).await?,
+        (WriteOperation::Update, Some(pk)) => {
+            access
+                .update(db.as_ref(), audit, &pk, &record()?, None)
+                .await?
         }
-        (RestMethod::Put, Some(pk)) => {
-            let updated = access
-                .update(db.as_ref(), &audit, &pk, &record()?, None)
-                .await?;
-            (StatusCode::OK, "update", updated)
-        }
-        (RestMethod::Delete, Some(pk)) => {
-            let deleted = access.delete(db.as_ref(), &audit, &pk, None).await?;
-            (StatusCode::OK, "delete", deleted)
-        }
+        (WriteOperation::Delete, Some(pk)) => access.delete(db.as_ref(), audit, &pk, None).await?,
         // Publish refuses every other combination.
         _ => {
             return Err(ApiError::Internal(anyhow::anyhow!(
-                "endpoint `{}` has an invalid process",
-                endpoint.name
+                "`{}` has an invalid write process",
+                spec.region
             )));
         }
     };
-    let mut response = (
-        status,
-        Json(json!({ "operation": operation, "record": object(&stored) })),
-    )
-        .into_response();
-    if status == StatusCode::CREATED
-        && let Some(key) = access.key_text(&stored)
-        && let Ok(v) = HeaderValue::from_str(&utf8_percent_encode(&key))
-    {
-        response.headers_mut().insert("x-record-key", v);
-    }
-    Ok(response)
+    let key = access.key_text(&stored);
+    Ok(Written {
+        record: stored,
+        key,
+    })
 }
 
 /// The value written to a column: a parameter's (null when not given), a fixed one, or the
@@ -298,20 +382,48 @@ fn query_parameters(pairs: &[(String, String)]) -> ApiResult<Map<String, Value>>
 
 /// The given parameters, checked against their declared types: unknown names are refused, and
 /// `null` or an empty string means "not given".
-fn parameters(
-    endpoint: &RestEndpoint,
+pub(in crate::routes) fn parameters(
+    declared: &[RestParameter],
     given: Map<String, Value>,
 ) -> ApiResult<BTreeMap<String, Value>> {
     let mut values = BTreeMap::new();
     for (name, raw) in given {
-        let p = endpoint
-            .parameters
+        let p = declared
             .iter()
             .find(|p| p.name == name)
             .ok_or_else(|| ApiError::BadRequest(format!("unknown parameter `{name}`")))?;
         values.insert(name, parameter(p, raw)?);
     }
     Ok(values)
+}
+
+/// The required parameters and the validations (ADR-0048): every failure at once as `422
+/// validation_failed`.
+pub(in crate::routes) fn check(
+    declared: &[RestParameter],
+    validations: &[rustapex_metadata::model::Validation],
+    values: &BTreeMap<String, Value>,
+) -> ApiResult<()> {
+    let required: Vec<&str> = declared
+        .iter()
+        .filter(|p| p.required)
+        .map(|p| p.name.as_str())
+        .collect();
+    let errors = RuleSet::for_parameters(validations, &required).validate(values, None);
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::ValidationFailed(
+        errors
+            .into_iter()
+            .map(|e| ItemError {
+                item: e.item,
+                validation: e.validation,
+                message: e.message,
+                row: None,
+            })
+            .collect(),
+    ))
 }
 
 fn parameter(p: &RestParameter, raw: Value) -> ApiResult<Value> {

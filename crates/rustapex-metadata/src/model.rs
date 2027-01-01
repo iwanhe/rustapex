@@ -28,6 +28,120 @@ pub struct ApplicationDefinition {
     /// Themes (schema 1.6, E12-002): tokens only, chosen with `application.settings.theme`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<Theme>,
+    /// Application jobs (schema 1.11, E02-008, ADR-0049): background work on a schedule, or
+    /// queued by a writing endpoint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<JobDefinition>,
+}
+
+/// A background job of the application (schema 1.11, ADR-0049). It runs `process` on its
+/// `schedule` with the job's `roles`, or when a writing endpoint with an `enqueue` process
+/// queues it, as the caller. Only the published version's jobs run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobDefinition {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// When to run it; without one the job runs only when an endpoint queues it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<JobSchedule>,
+    /// The application roles a scheduled run holds; a caller who queues the job needs one of
+    /// them.
+    pub roles: Vec<String>,
+    /// The job's inputs, given by the endpoint that queues it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<RestParameter>,
+    /// Checks on the parameters before the process runs (`item` names a parameter).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub validations: Vec<Validation>,
+    /// Attempts before a failed run is dead (1–10). Default: 1 for a schedule (the next slot
+    /// follows), 3 for a queued run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_attempts: Option<u32>,
+    pub process: JobProcess,
+}
+
+impl JobDefinition {
+    /// How many attempts a run of this job gets.
+    #[must_use]
+    pub fn attempts(&self, scheduled: bool) -> u32 {
+        self.max_attempts.unwrap_or(if scheduled { 1 } else { 3 })
+    }
+}
+
+/// Every `every` seconds, in slots counted from the Unix epoch, shifted by `offset` seconds
+/// (so `every: 86400, offset: 68400` runs at 19:00 UTC, 02:00 in Jakarta).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobSchedule {
+    pub every: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+}
+
+/// What an application job does (schema 1.11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobProcess {
+    /// Writes one record like a writing endpoint (ADR-0048): `create`, or `update` or `delete`
+    /// the record whose primary key is the `key` parameter.
+    Write {
+        operation: JobWriteOperation,
+        datasource: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<String>,
+        table: String,
+        primary_key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, RestValue>,
+    },
+    /// Submits a record for approval, or cancels its approval.
+    Workflow {
+        workflow: String,
+        action: RestWorkflowAction,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<String>,
+    },
+    /// Calls an installed action plugin (ADR-0039) with inputs from parameters or constants.
+    Plugin {
+        plugin: String,
+        action: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        inputs: BTreeMap<String, JobInput>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobWriteOperation {
+    Create,
+    Update,
+    Delete,
+}
+
+impl JobWriteOperation {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// One input of a plugin process: exactly one of a job parameter and a constant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }
 
 /// The application's REST API (E11-001, ADR-0031).
@@ -128,6 +242,9 @@ pub enum RestProcess {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         comment: Option<String>,
     },
+    /// Queues an application job (schema 1.11, ADR-0049) with the endpoint's parameters, by
+    /// name (`post`). The call answers `202` with the job's id; the job runs as the caller.
+    Enqueue { job: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,6 +488,12 @@ impl ApplicationDefinition {
     #[must_use]
     pub fn workflow(&self, id: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.id == id)
+    }
+
+    /// The application job `id` (schema 1.11).
+    #[must_use]
+    pub fn job(&self, id: &str) -> Option<&JobDefinition> {
+        self.jobs.iter().find(|j| j.id == id)
     }
 }
 

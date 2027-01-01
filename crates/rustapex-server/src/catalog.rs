@@ -221,6 +221,35 @@ pub async fn verify(
         );
     }
 
+    // Application jobs (ADR-0049): the table, key and written columns of a `write` process.
+    for j in &def.jobs {
+        let rustapex_metadata::model::JobProcess::Write {
+            datasource,
+            schema,
+            table,
+            primary_key,
+            values,
+            ..
+        } = &j.process
+        else {
+            continue;
+        };
+        let base = format!("/jobs[{}]/process", j.id);
+        let mut cols = vec![(format!("{base}/primary_key"), primary_key.clone())];
+        cols.extend(
+            values
+                .keys()
+                .map(|c| (format!("{base}/values/{c}"), c.clone())),
+        );
+        add(
+            datasource,
+            schema.as_deref(),
+            table,
+            format!("{base}/table"),
+            cols,
+        );
+    }
+
     // Row policies (E07-012): the table and columns they name, on every table they limit.
     let secret = |ds: &str| {
         def.datasources

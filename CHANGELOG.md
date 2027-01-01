@@ -8,6 +8,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Application jobs and queueing dead jobs again (E02-008, #164, ADR-0049), metadata schema 1.11:
+  - **`jobs`.** An application declares background jobs: a `schedule` (`every` 60 s to 30 days,
+    optional `offset`), the `roles` a scheduled run holds, `parameters`, `validations`,
+    `max_attempts` and a `process`: `write` one record (create, update, delete, with row policies
+    and audit), a `workflow` action, or a `plugin` action. Checked on publish.
+  - **Only the published version runs.** The server queues the next slot of every scheduled job of
+    the published applications once across replicas; a run reads the published version again and
+    does nothing when it no longer declares the job, so a rollback stops it.
+  - **From endpoints.** A `post` endpoint with `process: { type: enqueue, job }` queues a run as the
+    caller (`202` with the job id, audited `job_enqueued`); the caller needs one of the job's roles
+    then and when it runs, and the job's validations run first (`422`).
+  - **Dead jobs run again.** `POST /api/v1/jobs/{id}/requeue` and `rustapex jobs requeue` queue a
+    dead job again with the new permission `jobs:manage` (ADMIN), audited `job_requeued` and
+    `requeued` in the trail. `GET /api/v1/jobs?application=<slug>` and `rustapex jobs list|show`.
+
 - Writing and process REST endpoints (E11-007, #163, ADR-0048), metadata schema 1.10:
   - **Methods.** A custom endpoint takes `method: post`, `put` or `delete` and a `process` instead
     of a query; `get` stays read-only.

@@ -116,6 +116,13 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: unchanged,
     },
+    Step {
+        from: "1.10",
+        to: "1.11",
+        summary: "adds application jobs (`jobs`) and the `enqueue` endpoint process",
+        breaking: &[],
+        apply: unchanged,
+    },
 ];
 
 /// 1.6 resolves `application.settings.theme` against `themes`; before 1.6 there were none, so

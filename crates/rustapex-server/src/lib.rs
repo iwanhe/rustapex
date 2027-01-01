@@ -262,6 +262,7 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
                 retention: config.jobs_retention,
                 mailer: mailer.clone(),
                 public_url: config.public_url.clone(),
+                ..jobs::JobOptions::default()
             },
         );
         tracing::info!(workers = config.job_workers, kinds = ?worker.kinds(), "background jobs started");
