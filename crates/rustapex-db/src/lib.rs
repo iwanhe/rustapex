@@ -172,6 +172,21 @@ impl Dialect {
         }
     }
 
+    /// Whether `expr` is not null and, compared as text, is none of the strings of the JSON
+    /// array bound to `param`; an empty array admits nothing (row policies, ADR-0047). `param`
+    /// appears once, so positional binds need one value.
+    #[must_use]
+    pub fn not_in_json_text_array(self, expr: &str, param: &str) -> String {
+        match self {
+            Self::Postgres => format!(
+                "({expr} is not null and (select count(*) > 0 and coalesce(sum(case when row_values.v = {expr}::text then 1 else 0 end), 0) = 0 from jsonb_array_elements_text({param}::text::jsonb) as row_values(v)))"
+            ),
+            Self::Oracle => format!(
+                "({expr} is not null and (select case when count(*) > 0 and sum(case when jt.v = to_char({expr}) then 1 else 0 end) = 0 then 1 else 0 end from json_table({param}, '$[*]' columns (v varchar2(4000) path '$')) jt) = 1)"
+            ),
+        }
+    }
+
     /// Clause that keeps the first rows of an ordered query; `param` holds the row count.
     #[must_use]
     pub fn limit(self, param: &str) -> String {

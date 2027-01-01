@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Read and write row policies (E07-015, #165 part 1, ADR-0047), metadata schema 1.9:
+  - **`applies_to`.** A row policy limits `read`, `write` or both (the default, as before). Users
+    read rows every read policy admits and change only those every read and write policy admits.
+  - **Refused and audited.** A create, update, delete, grid batch, workflow submit or cancel on a
+    row the user can read but not change answers `403` and is audited as `row_denied` with the row
+    and the attempted values; the stored row is checked again after the write and rolled back if it
+    left the user's rows. Hidden rows stay `404`.
+  - **Operators and fixed values.** Conditions take `operator` (`in`, `not_in`, `is_null`,
+    `is_not_null`) and fixed `values` besides `attribute` and `username`. `not_in` without values
+    admits no rows; SQL sources are rewritten with the same operators.
+
 ## [0.6.0] — 2026-12-31 — AI & Migration (Phase 5)
 
 ### Added

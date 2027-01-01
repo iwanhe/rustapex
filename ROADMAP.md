@@ -141,7 +141,8 @@ Carried forward:
 - an OpenAPI document for the platform API (NFR-013 covers application REST APIs only; #162);
 - writing and process endpoints (ADR-0032, #163), application-defined jobs and re-enqueueing dead
   jobs (ADR-0026, #164), separate read and write row policies with a Builder screen (ADR-0029,
-  #165), webhook retention and rate limits (ADR-0028, #166).
+  #165; read and write policies and operators done in schema 1.9, ADR-0047, the Builder screen
+  next), webhook retention and rate limits (ADR-0028, #166).
 
 ## Phase 4 — Developer Ecosystem ✅ `0.5.0`
 

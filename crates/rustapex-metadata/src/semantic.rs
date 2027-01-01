@@ -1340,8 +1340,9 @@ impl Checker<'_> {
         }
     }
 
-    /// Row policies (schema 1.3, E07-012, ADR-0029): every reference resolves and every
-    /// condition compares with exactly one thing.
+    /// Row policies (schema 1.3, E07-012, ADR-0029; 1.9, E07-015, ADR-0047): every reference
+    /// resolves and every condition compares with exactly one thing, or with nothing for the
+    /// null tests.
     fn row_policies(&mut self) {
         let security = self.def.application.security.as_ref();
         let attributes: HashSet<&str> = security
@@ -1351,6 +1352,10 @@ impl Checker<'_> {
             .map(|s| s.roles.iter().map(String::as_str).collect())
             .unwrap_or_default();
         let old = matches!(self.def.schema_version.as_str(), "1.0" | "1.1" | "1.2");
+        let before_1_9 = matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8"
+        );
         if old && !attributes.is_empty() {
             self.push(
                 "/application/security/user_attributes",
@@ -1386,20 +1391,44 @@ impl Checker<'_> {
                     );
                 }
             }
+            if before_1_9 && !policy.applies_to.is_empty() {
+                self.push(
+                    format!("{base}/applies_to"),
+                    "read and write row policies need `schema_version: \"1.9\"`",
+                );
+            }
             for (i, c) in policy.conditions.iter().enumerate() {
                 let path = format!("{base}/conditions/{i}");
-                match (&c.attribute, c.username) {
-                    (Some(name), None) if !attributes.contains(name.as_str()) => self.push(
+                if before_1_9 && (c.operator.is_some() || c.values.is_some()) {
+                    self.push(
+                        path.clone(),
+                        "row condition operators and fixed values need `schema_version: \"1.9\"`",
+                    );
+                }
+                if let Some(name) = &c.attribute
+                    && !attributes.contains(name.as_str())
+                {
+                    self.push(
                         format!("{path}/attribute"),
                         format!(
                             "attribute `{name}` is not declared in application.security.user_attributes"
                         ),
-                    ),
-                    (Some(_), None) | (None, Some(true)) => {}
-                    _ => self.push(
+                    );
+                }
+                let sources = usize::from(c.attribute.is_some())
+                    + usize::from(c.username.is_some())
+                    + usize::from(c.values.is_some());
+                let operator = c.operator();
+                if operator.takes_values() && sources != 1 {
+                    self.push(
                         path,
-                        "a condition needs exactly one of `attribute` and `username: true`",
-                    ),
+                        "a condition needs exactly one of `attribute`, `username: true` and `values`",
+                    );
+                } else if !operator.takes_values() && sources != 0 {
+                    self.push(
+                        path,
+                        "`is_null` and `is_not_null` compare with nothing: remove `attribute`, `username` and `values`",
+                    );
                 }
             }
         }

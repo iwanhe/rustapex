@@ -42,6 +42,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use rustapex_auth::UserStatus;
+use rustapex_data::{AuditSink, DataChange, DataError, DataOperation, RecordAccess};
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::{Page, RegionType, Workflow};
 use rustapex_workflow::{
@@ -56,6 +57,7 @@ use uuid::Uuid;
 use super::auth::auth_error;
 use super::form::{form_region, state_key};
 use super::runtime::{Viewer, load, open_page, region_visible};
+use crate::PlatformAuditSink;
 use crate::error::{ApiError, ApiResult};
 use crate::page_state;
 use crate::security::RequestContext;
@@ -341,7 +343,7 @@ async fn submit(
     require_workflows(def, &slug)?;
     let actor = actor(&state, app.application_id, &viewer, context).await?;
     if let Some(wf) = def.workflow(&workflow_id) {
-        require_record(&state, def, &viewer, wf, &body.key).await?;
+        require_record(&state, def, &viewer, wf, &body.key, Need::Write(&actor)).await?;
     }
     let outcome = state
         .workflows()
@@ -379,7 +381,7 @@ async fn cancel(
     require_workflows(def, &slug)?;
     let actor = actor(&state, app.application_id, &viewer, context).await?;
     if let Some(wf) = def.workflow(&workflow_id) {
-        require_record(&state, def, &viewer, wf, &body.key).await?;
+        require_record(&state, def, &viewer, wf, &body.key, Need::Write(&actor)).await?;
     }
     let outcome = cancel_record(
         &state,
@@ -393,15 +395,27 @@ async fn cancel(
     Ok(Json(outcome_body(def, &outcome)))
 }
 
+/// What an action needs of the workflow's record.
+#[derive(Debug, Clone, Copy)]
+enum Need<'a> {
+    /// Following its approval: the viewer must be able to read it.
+    Read,
+    /// Submitting or cancelling it, by this actor: they must be able to change it.
+    Write(&'a Actor),
+}
+
 /// 404 unless the viewer may access the record of `workflow` (row policies, E07-012): nobody
-/// submits, cancels or follows the approval of a record they cannot see. Deciding a task is
-/// different: the workflow gives an approver the record, whatever their rows.
+/// submits, cancels or follows the approval of a record they cannot see. Submitting or
+/// cancelling a record they may read but not change is refused with 403 and audited
+/// (`row_denied`, E07-015). Deciding a task is different: the workflow gives an approver the
+/// record, whatever their rows.
 async fn require_record(
     state: &AppState,
     def: &ApplicationDefinition,
     viewer: &Viewer,
     workflow: &Workflow,
     key: &str,
+    need: Need<'_>,
 ) -> ApiResult<()> {
     let subject = &workflow.subject;
     let rules = viewer.row_rules(def, &subject.datasource);
@@ -420,18 +434,36 @@ async fn require_record(
             ApiError::DatasourceUnavailable("the datasource is unavailable".to_owned())
         })?;
     let db = state.datasources().adapter(ds)?;
-    if rustapex_data::row_accessible(
-        db.as_ref(),
-        &table,
-        &subject.primary_key,
-        key.trim(),
-        &rules,
-    )
-    .await?
-    {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound("record not found".to_owned()))
+    let key = key.trim();
+    let access =
+        rustapex_data::record_access(db.as_ref(), &table, &subject.primary_key, key, &rules)
+            .await?;
+    match (access, need) {
+        (RecordAccess::Hidden, _) => Err(ApiError::NotFound("record not found".to_owned())),
+        (RecordAccess::ReadOnly, Need::Write(actor)) => {
+            if let Some(identity) = &viewer.identity {
+                let audit = PlatformAuditSink::new(
+                    state.pool().clone(),
+                    identity.workspace_id,
+                    identity.application_id,
+                    identity.username.clone(),
+                )
+                .with_actor_id(identity.user_id)
+                .with_request(actor.request_id.clone(), actor.ip.clone());
+                let change = DataChange {
+                    operation: DataOperation::RowDenied,
+                    table: format!("{}.{}", table.schema, table.name),
+                    record_id: key.to_owned(),
+                    old: None,
+                    new: Some(serde_json::json!({ "workflow": workflow.id })),
+                };
+                if let Err(e) = audit.record(&change).await {
+                    tracing::error!(error = %e, workflow = %workflow.id, "could not audit a denied workflow action");
+                }
+            }
+            Err(DataError::RowDenied.into())
+        }
+        (RecordAccess::ReadOnly, Need::Read) | (RecordAccess::Writable, _) => Ok(()),
     }
 }
 
@@ -510,7 +542,7 @@ async fn page_record<'d>(
         .and_then(|s| s.record_key);
     // The record was accessible when it was opened; the viewer's rows may have changed since.
     if let (Some(key), Some(wf)) = (&key, workflows.first()) {
-        require_record(state, def, viewer, wf, key).await?;
+        require_record(state, def, viewer, wf, key, Need::Read).await?;
     }
     Ok(PageRecord {
         page,
@@ -643,6 +675,7 @@ async fn page_action(
     let key = record.key.as_deref().ok_or_else(|| {
         ApiError::BadRequest("save the record before submitting it for approval".to_owned())
     })?;
+    require_record(&state, def, &viewer, wf, key, Need::Write(&actor)).await?;
     let comment = body.comment.as_deref();
     let outcome = match body.action.as_str() {
         "submit" => state

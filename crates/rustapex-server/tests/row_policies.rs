@@ -639,3 +639,101 @@ async fn publishing_checks_policies_against_the_database(pool: PgPool) {
         );
     }
 }
+
+/// A write-only policy (schema 1.9, E07-015, ADR-0047): requesters read every request of
+/// their department but change only drafts. A write outside is refused with 403 and audited.
+fn drafts_only() -> String {
+    without_department_list_policy()
+        .replacen("schema_version: \"1.6\"", "schema_version: \"1.9\"", 1)
+        .replacen(
+            "row_policies:\n",
+            "row_policies:\n  - id: change_drafts_only\n    datasource: primary\n    table: purchase_requests\n    applies_to: [write]\n    bypass_roles: [APPROVER, FINANCE]\n    conditions:\n      - column: status\n        values: [DRAFT]\n",
+            1,
+        )
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_write_policy_leaves_rows_readable_but_refuses_changes(pool: PgPool) {
+    let demo = Demo::with_app(pool, &drafts_only()).await;
+    let andi = demo.user("andi", &["APP_USER"], &["IT"]).await;
+    let (draft, submitted) = (demo.insert("IT").await, demo.insert("IT").await);
+    sqlx::query("update purchase_requests set status = 'SUBMITTED' where id = $1::bigint")
+        .bind(&submitted)
+        .execute(&demo.pool)
+        .await
+        .unwrap();
+
+    // Both can be read: the write policy does not limit reading.
+    assert_eq!(demo.total(&andi, "").await, 9);
+    assert_eq!(demo.state(&andi, &submitted).await.status, StatusCode::OK);
+
+    // Saving or deleting the submitted request is refused, changes nothing and is audited.
+    for (button, items) in [("SAVE", item("IT")), ("DELETE", json!({}))] {
+        let r = demo.submit(&andi, button, items).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{button}: {}", r.json);
+    }
+    let described: String =
+        sqlx::query_scalar("select description from purchase_requests where id = $1::bigint")
+            .bind(&submitted)
+            .fetch_one(&demo.pool)
+            .await
+            .unwrap();
+    assert_eq!(described, "Row policy");
+    let (object, old, new): (String, Option<Value>, Option<Value>) = sqlx::query_as(
+        "select object_id, old_data, new_data from audit_logs
+          where action = 'row_denied' and actor = 'andi' order by created_at, id limit 1",
+    )
+    .fetch_one(&demo.pool)
+    .await
+    .unwrap();
+    assert_eq!(object, format!("public.purchase_requests:{submitted}"));
+    assert_eq!(old.unwrap()["status"], "SUBMITTED");
+    assert_eq!(new.unwrap()["description"], "Monitors");
+
+    // Submitting or cancelling its approval is a change too.
+    let workflow = format!("{API}/workflows/purchase_approval");
+    for action in ["submit", "cancel"] {
+        let r = demo
+            .post(
+                &format!("{workflow}/{action}"),
+                &andi,
+                json!({ "key": submitted }),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{action}: {}", r.json);
+    }
+    assert_eq!(
+        demo.scalar(
+            "select count(*) from audit_logs where action = 'row_denied' and actor = 'andi'"
+        )
+        .await,
+        4
+    );
+    assert_eq!(
+        demo.scalar("select count(*) from workflow_instances").await,
+        0
+    );
+
+    // A draft can still be changed, and a new request starts as a draft.
+    assert_eq!(demo.state(&andi, &draft).await.status, StatusCode::OK);
+    let saved = demo.submit(&andi, "SAVE", item("IT")).await;
+    assert_eq!(saved.json["operation"], "update", "{}", saved.json);
+    demo.get(&format!("{API}/page/state?path={FORM}"), Some(&andi))
+        .await;
+    let created = demo.submit(&andi, "SAVE", item("IT")).await;
+    assert_eq!(created.json["operation"], "create", "{}", created.json);
+    let r = demo
+        .post(
+            &format!("{workflow}/submit"),
+            &andi,
+            json!({ "key": draft }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+
+    // A bypass role changes any of them.
+    let fina = demo.user("fina", &["APP_USER", "FINANCE"], &[]).await;
+    assert_eq!(demo.state(&fina, &submitted).await.status, StatusCode::OK);
+    let r = demo.submit(&fina, "SAVE", item("IT")).await;
+    assert_eq!(r.json["operation"], "update", "{}", r.json);
+}

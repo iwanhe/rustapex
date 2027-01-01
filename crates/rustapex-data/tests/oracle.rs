@@ -5,7 +5,7 @@
 use rust_decimal::Decimal;
 use rustapex_data::{
     Filter, FilterOp, LovAccess, LovScope, ParamSource, ReportAccess, ReportRequest, RowCondition,
-    RowRule, SortSpec, bind_values, render_query,
+    RowOperator, RowRule, RowScope, SortSpec, bind_values, render_query,
 };
 use rustapex_db::{DatabaseAdapter, QueryRequest, TableRef, Value};
 use rustapex_db_oracle::{OracleAdapter, OracleSettings};
@@ -275,10 +275,11 @@ async fn aggregates_and_row_rules_render_for_oracle() {
     let rules = vec![RowRule {
         schema: None,
         table: "rx_invoices".into(),
-        conditions: vec![RowCondition {
-            column: "vendor_id".into(),
-            values: vec!["1".into(), "3".into()],
-        }],
+        scope: RowScope::All,
+        conditions: vec![RowCondition::equals(
+            "vendor_id",
+            vec!["1".into(), "3".into()],
+        )],
     }];
     let rendered = render_query(db.dialect(), &page(), &chart, &rules).unwrap();
     let params = bind_values(
@@ -322,6 +323,69 @@ async fn aggregates_and_row_rules_render_for_oracle() {
         .await
         .unwrap();
     assert_eq!(decimal(&count.rows[0][0]), Decimal::from(80));
+}
+
+/// `not_in` and the null tests (E07-015, ADR-0047) on Oracle: one bind per condition.
+#[tokio::test]
+async fn row_rule_operators_render_for_oracle() {
+    let Some(db) = adapter().await else { return };
+    let chart: Query = serde_json::from_value(json!({
+        "type": "query_builder", "source": { "table": "rx_invoices" },
+        "select": ["vendor_id"], "group_by": ["vendor_id"],
+        "aggregates": [ { "function": "count", "as": "invoices" } ]
+    }))
+    .unwrap();
+    let vendors = |operator: RowOperator, values: &[&str]| {
+        let rules = vec![RowRule {
+            schema: None,
+            table: "rx_invoices".into(),
+            scope: RowScope::Read,
+            conditions: vec![RowCondition {
+                column: "vendor_id".into(),
+                operator,
+                values: values.iter().map(|v| (*v).to_owned()).collect(),
+            }],
+        }];
+        let rendered = render_query(db.dialect(), &page(), &chart, &rules).unwrap();
+        let params = bind_values(
+            &rendered,
+            &vec!["VARCHAR2".to_owned(); rendered.params.len()],
+            |p| match p {
+                ParamSource::Constant(v) => v.to_json(),
+                _ => serde_json::Value::Null,
+            },
+        )
+        .unwrap();
+        let db = &db;
+        async move {
+            let result = db
+                .query(QueryRequest::new(
+                    format!("{} order by 1", rendered.sql),
+                    params,
+                ))
+                .await
+                .unwrap();
+            result
+                .rows
+                .iter()
+                .map(|r| r[0].clone())
+                .collect::<Vec<Value>>()
+        }
+    };
+    let others = vendors(RowOperator::NotIn, &["1", "3"]).await;
+    assert!(!others.is_empty());
+    assert!(
+        others
+            .iter()
+            .all(|v| *v != Value::Int(1) && *v != Value::Int(3)),
+        "{others:?}"
+    );
+    assert!(vendors(RowOperator::NotIn, &[]).await.is_empty());
+    assert!(vendors(RowOperator::IsNull, &[]).await.is_empty());
+    assert_eq!(
+        vendors(RowOperator::IsNotNull, &[]).await.len(),
+        others.len() + 2
+    );
 }
 
 #[tokio::test]

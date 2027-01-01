@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use rustapex_data::{
     AuditSink, DataChange, DataError, DataOperation, Expected, FormAccess, GridChanges, GridDelete,
-    GridRow, GridUpdate, Record, RowCondition, RowRule,
+    GridRow, GridUpdate, Record, RowCondition, RowRule, RowScope,
 };
 use rustapex_db::{DatabaseAdapter, QueryRequest, TableRef, Value};
 use rustapex_db_postgres::PostgresAdapter;
@@ -310,10 +310,8 @@ async fn row_policies_limit_what_a_grid_sees_and_changes(pool: PgPool) {
     let rules = [RowRule {
         schema: None,
         table: "lines".into(),
-        conditions: vec![RowCondition {
-            column: "site".into(),
-            values: vec!["HQ".into()],
-        }],
+        scope: RowScope::All,
+        conditions: vec![RowCondition::equals("site", vec!["HQ".into()])],
     }];
     let (db, grid) = setup(pool, &rules).await;
     let audit = MemoryAudit::default();

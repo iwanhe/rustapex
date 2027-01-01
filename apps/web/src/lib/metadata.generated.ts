@@ -140,7 +140,7 @@ export interface RustAPEXApplicationDefinition {
   /**
    * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -800,7 +800,7 @@ export interface WorkflowSla {
   };
 }
 /**
- * Limits the rows of one table (E07-012). A row is accessible when every condition holds, or when the viewer has one of `bypass_roles`. When several policies name a table, all of them apply. A viewer without a value for an attribute sees no rows.
+ * Limits the rows of one table (E07-012, E07-015). A row is accessible when every condition holds, or when the viewer has one of `bypass_roles`. When several policies name a table, all of them apply: a viewer reads the rows every read policy admits and changes those that every read and write policy admits. A viewer without a value for an attribute gets no rows.
  */
 export interface RowPolicy {
   id: Identifier;
@@ -811,6 +811,12 @@ export interface RowPolicy {
    */
   schema?: ColumnName;
   table: ColumnName;
+  /**
+   * What the policy limits (schema 1.9). `read`: which rows can be seen, in every region, form, list of values and query. `write`: which of the rows a viewer can read they may create, change, delete, submit or cancel; a write outside is refused with 403 and audited. Omit for both.
+   *
+   * @minItems 1
+   */
+  applies_to?: ["read" | "write", ...("read" | "write")[]];
   /**
    * Application roles this policy does not limit.
    *
@@ -855,10 +861,21 @@ export interface RowPolicy {
       ];
 }
 /**
- * The column must equal one of the viewer's values: of a user attribute, or their user name. Exactly one of `attribute` and `username`. Values are compared as text; a null column never matches.
+ * A test on one column. `in` (the default) and `not_in` compare with exactly one of `attribute`, `username` and `values`; `is_null` and `is_not_null` with none of them. Values are compared as text; a null column matches neither `in` nor `not_in`, and no values admit no rows.
  */
 export interface RowCondition {
   column: ColumnName;
+  /**
+   * Schema 1.9. `in`: equals one of the values. `not_in`: not null and equals none of them. `is_null`, `is_not_null`: compares with nothing.
+   */
+  operator?: "in" | "not_in" | "is_null" | "is_not_null";
+  /**
+   * Schema 1.9: fixed values, the same for every viewer, e.g. `["DRAFT"]`.
+   *
+   * @minItems 1
+   * @maxItems 100
+   */
+  values?: [string, ...string[]];
   /**
    * An attribute declared in `application.security.user_attributes`.
    */

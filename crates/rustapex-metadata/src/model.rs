@@ -167,6 +167,9 @@ pub struct RowPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub table: String,
+    /// Schema 1.9 (E07-015, ADR-0047): what the policy limits. Omitted: reading and writing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applies_to: Vec<RowAccess>,
     /// Roles this policy does not limit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bypass_roles: Vec<String>,
@@ -174,15 +177,73 @@ pub struct RowPolicy {
     pub conditions: Vec<RowCondition>,
 }
 
-/// `column` equals one of the viewer's values; exactly one of `attribute` and `username`.
+impl RowPolicy {
+    /// Whether the policy limits which rows a viewer can read.
+    #[must_use]
+    pub fn limits_reads(&self) -> bool {
+        self.applies_to.is_empty() || self.applies_to.contains(&RowAccess::Read)
+    }
+
+    /// Whether the policy limits which rows a viewer can create, change, delete or submit.
+    #[must_use]
+    pub fn limits_writes(&self) -> bool {
+        self.applies_to.is_empty() || self.applies_to.contains(&RowAccess::Write)
+    }
+}
+
+/// What a row policy limits (schema 1.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowAccess {
+    Read,
+    Write,
+}
+
+/// How a row condition compares its column (schema 1.9; before it, always `in`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowOperator {
+    /// The column equals one of the values.
+    #[default]
+    In,
+    /// The column is not null and equals none of the values.
+    NotIn,
+    IsNull,
+    IsNotNull,
+}
+
+impl RowOperator {
+    /// Whether the operator compares with values (of an attribute, the user name or a list).
+    #[must_use]
+    pub const fn takes_values(self) -> bool {
+        matches!(self, Self::In | Self::NotIn)
+    }
+}
+
+/// A test on one column. `in` and `not_in` compare with exactly one of `attribute`,
+/// `username` and `values`; `is_null` and `is_not_null` with none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RowCondition {
     pub column: String,
+    /// Schema 1.9. Omitted: `in`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<RowOperator>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<bool>,
+    /// Schema 1.9: fixed values, compared as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<String>>,
+}
+
+impl RowCondition {
+    /// The operator, `in` when omitted.
+    #[must_use]
+    pub fn operator(&self) -> RowOperator {
+        self.operator.unwrap_or_default()
+    }
 }
 
 impl ApplicationDefinition {

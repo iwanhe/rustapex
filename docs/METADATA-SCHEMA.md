@@ -37,7 +37,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.8"          # required, quoted; "1.0" to "1.7" are still accepted
+schema_version: "1.9"          # required, quoted; "1.0" to "1.8" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -693,9 +693,46 @@ row_policies:
 - `schema` is optional; without it every table of that name is protected.
 - Values are compared as text.
 - **Views and database functions are separate objects**: give a view its own policy.
-- Publish refuses unknown datasources, tables, columns, roles and attributes, a condition with none
-  or both of `attribute` and `username`, and SQL sources that are not valid once limited, such as a
+- Publish refuses unknown datasources, tables, columns, roles and attributes, a condition that
+  compares with none or more than one of `attribute`, `username` and `values`, and SQL sources that are not valid once limited, such as a
   `WITH` query named like a protected table.
+
+From schema **1.9** ([ADR-0047](adr/0047-read-and-write-row-policies.md)) a policy can limit only
+reading or only writing, and conditions take an operator and fixed values:
+
+```yaml
+row_policies:
+  - id: own_department_requests        # no applies_to: limits reading and writing, as before
+    datasource: primary
+    table: purchase_requests
+    conditions:
+      - column: department
+        attribute: department
+  - id: change_drafts_only
+    datasource: primary
+    table: purchase_requests
+    applies_to: [write]                  # [read], [write] or both (the default)
+    bypass_roles: [APPROVER]
+    conditions:
+      - column: status
+        values: [DRAFT, RETURNED]        # fixed values, the same for everyone
+      - column: locked_at
+        operator: is_null                # in (default), not_in, is_null, is_not_null
+```
+
+- A viewer **reads** the rows every read policy (`read` or both) admits, and **changes** those that
+  every read and write policy admits: create, update and delete in forms, editable grids and the REST
+  API, and submitting or cancelling a workflow.
+- A row outside the read policies is *not found* (`404`), as before. A row the viewer can read but
+  not change is refused with `403` and audited as `row_denied`, with the row and what was attempted.
+- The stored row is checked after the write, in its transaction: a create or update that would put
+  it outside the read or write policies is rolled back, refused and audited the same way. A write
+  policy on a status column therefore also stops a form from moving a record out of that status;
+  let the workflow's `status_column` do that.
+- `in` and `not_in` compare with exactly one of `attribute`, `username: true` and `values`;
+  `is_null` and `is_not_null` with none. `not_in` needs a non-null column and at least one value:
+  a user without a value for the attribute gets no rows, as with `in`.
+- Write policies never limit reports, lists of values or queries.
 
 Policies are never sent to the browser by the runtime API.
 
@@ -777,7 +814,8 @@ rest_api:
    supported or do not fit the item type; query sources in a 1.0 document, on regions that are
    not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
    query; unknown bind variables; (schema 1.8) Oracle datasources in a document older than 1.8,
-   or used by a form, editable grid, workflow, REST resource or REST endpoint; query lists in a 1.0 document or with other than two columns;
+   or used by a form, editable grid, workflow, REST resource or REST endpoint; (schema 1.9)
+   `applies_to`, row condition operators and fixed values in a document older than 1.9; query lists in a 1.0 document or with other than two columns;
    list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
    with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
@@ -839,6 +877,7 @@ in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and s
 `editable_grid` regions and `file` items. Schema **1.6** adds `chart`, `kpi`, `cards`, `tabs` and
 `modal` regions, aggregate query builders and `themes`; its migration also resets a
 `settings.theme` other than `default`, which named nothing before (the look stays the same).
-Schema **1.7** adds `plugin` steps to dynamic actions; its migration only rewrites
-`schema_version`. New applications from the Builder start at 1.7. TypeScript types for the web app are
+Schema **1.7** adds `plugin` steps to dynamic actions, schema **1.8** Oracle datasources and
+schema **1.9** `applies_to`, `operator` and `values` in row policies; their migrations only rewrite
+`schema_version`. New applications from the Builder start at 1.9. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.

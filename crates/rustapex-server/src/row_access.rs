@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rustapex_data::{RowCondition, RowRule};
+use rustapex_data::{RowCondition, RowRule, RowScope};
 use rustapex_metadata::ApplicationDefinition;
 use rustapex_metadata::model::RowPolicy;
 
@@ -22,24 +22,35 @@ fn policies<'a>(
 
 fn rule(
     policy: &RowPolicy,
-    values: impl Fn(&rustapex_metadata::model::RowCondition) -> Vec<String>,
+    viewer_values: impl Fn(&rustapex_metadata::model::RowCondition) -> Vec<String>,
 ) -> RowRule {
     RowRule {
         schema: policy.schema.clone(),
         table: policy.table.clone(),
+        scope: match (policy.limits_reads(), policy.limits_writes()) {
+            (true, false) => RowScope::Read,
+            (false, true) => RowScope::Write,
+            _ => RowScope::All,
+        },
         conditions: policy
             .conditions
             .iter()
             .map(|c| RowCondition {
                 column: c.column.clone(),
-                values: values(c),
+                operator: c.operator(),
+                values: match &c.values {
+                    Some(fixed) => fixed.clone(),
+                    None if c.operator().takes_values() => viewer_values(c),
+                    None => Vec::new(),
+                },
             })
             .collect(),
     }
 }
 
 /// The rules for a viewer: every policy none of their roles bypasses, with their values. An
-/// attribute without values, or a user name when nobody is signed in, admits no rows.
+/// attribute without values, or a user name when nobody is signed in, admits no rows. Fixed
+/// `values` are the same for everyone.
 pub fn rules(
     def: &ApplicationDefinition,
     datasource: &str,
@@ -59,8 +70,8 @@ pub fn rules(
         .collect()
 }
 
-/// Every policy on tables of `datasource`, admitting no rows: what publishing checks queries
-/// with. The SQL is the one a limited viewer gets.
+/// Every policy on tables of `datasource`, with no viewer values: what publishing checks
+/// queries with. The SQL is the one a limited viewer gets.
 pub fn rules_for_check(def: &ApplicationDefinition, datasource: &str) -> Vec<RowRule> {
     policies(def, datasource)
         .map(|p| rule(p, |_| Vec::new()))

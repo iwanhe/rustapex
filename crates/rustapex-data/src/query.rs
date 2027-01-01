@@ -101,9 +101,10 @@ fn render_sql(
     let mut row_values: Vec<Value> = Vec::new();
     let restrictions = rules
         .iter()
+        .filter(|r| r.scope.reads())
         .map(|r| {
-            r.restriction(dialect, |c| {
-                row_values.push(c.param());
+            r.restriction(dialect, |value| {
+                row_values.push(value);
                 format!(":{ROW_BIND_PREFIX}{}", row_values.len())
             })
         })
@@ -208,16 +209,19 @@ fn render_builder(
     }
     let limits = rules
         .iter()
-        .filter(|r| r.limits(builder.source.schema.as_deref(), &builder.source.table))
+        .filter(|r| {
+            r.scope.reads() && r.limits(builder.source.schema.as_deref(), &builder.source.table)
+        })
         .flat_map(|r| &r.conditions);
+    let mut first = builder.filters.is_empty();
     for c in limits {
-        sql.push_str(if params.is_empty() && builder.filters.is_empty() {
-            " where "
-        } else {
-            " and "
-        });
-        params.push(ParamSource::Constant(c.param()));
-        sql.push_str(&c.sql(dialect, None, &dialect.placeholder(params.len()))?);
+        sql.push_str(if first { " where " } else { " and " });
+        first = false;
+        let condition = c.sql(dialect, None, |value| {
+            params.push(ParamSource::Constant(value));
+            dialect.placeholder(params.len())
+        })?;
+        sql.push_str(&condition);
     }
     if !builder.group_by.is_empty() {
         let group = builder

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 const definition: Definition = {
-  schema_version: "1.8",
+  schema_version: "1.9",
   application: {
     id: "app_demo",
     name: "Demo",
