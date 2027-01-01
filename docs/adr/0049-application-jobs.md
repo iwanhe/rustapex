@@ -42,8 +42,9 @@ declares it is rolled back; queueing a dead job again needs a permission and is 
    longer declares the job or schedules it differently. Rolling back to a version without the job
    therefore stops it: no new slot is queued and a queued slot runs nothing. Jobs name their
    application (`jobs.application_id`) and go with it.
-6. **Dead jobs can be queued again.** `POST /api/v1/jobs/{id}/requeue` and `rustapex jobs requeue`
-   give a dead job a new run: due now, attempts counted afresh,
+6. **Dead jobs can be queued again.** `POST /api/v1/jobs/{id}/requeue`, `rustapex jobs requeue` and
+   the Builder's *Jobs* screen (a list of jobs, dead ones first, with each job's trail) give a dead
+   job a new run: due now, attempts counted afresh,
    optionally another budget. Only a dead job qualifies (`409` otherwise). It needs the new
    platform permission `jobs:manage` (ADMIN; with `apps:write`, as every platform write) and is
    recorded as `requeued` in the job's trail and `job_requeued` in the audit trail with the old
@@ -74,5 +75,5 @@ declares it is rolled back; queueing a dead job again needs a permission and is 
 | Criterion | Covered by |
 | --- | --- |
 | An application job runs on its schedule and stops when the version that declares it is rolled back | server `app_jobs` tests: a scheduled write runs on its slot with its roles, the rolled-back job queues no slot and its queued slot writes nothing; `plugins` test: a scheduled plugin job calls its action |
-| Re-enqueueing needs a permission and is audited | server `app_jobs` test (developer and token without `jobs:manage` refused, `job_requeued` audited, trail `requeued`); `rustapex-jobs` queue test |
+| Re-enqueueing needs a permission and is audited | server `app_jobs` test (developer and token without `jobs:manage` refused, `job_requeued` audited, trail `requeued`); `rustapex-jobs` queue test; Playwright `25-builder-jobs` (an ADMIN queues a dead job again from the Builder, an AUDITOR reads jobs without the button) |
 | Tests added (positive and negative); CI green | metadata `job_tests` (schema, semantic and enqueue checks), queue, server and CLI tests |

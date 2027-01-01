@@ -58,6 +58,8 @@ const KNOWN_ACTIONS = [
   "webhook_deleted",
   "webhook_secret_rotated",
   "job_dead",
+  "job_enqueued",
+  "job_requeued",
   "audit_exported",
 ];
 

@@ -6,6 +6,7 @@ import { SESSION_COOKIE, parseSessionCookie, type SessionCookie } from "./auth-s
 import type { AuditPage } from "./audit";
 import type { Definition, MetadataIssue } from "./builder/definition";
 import type { GridBatch, GridData } from "./grid";
+import type { Job, JobEvent } from "./jobs";
 import type { Page } from "./metadata.generated";
 import type { ReportQuery, ReportSettings } from "./report-view";
 import type {
@@ -156,6 +157,31 @@ export async function exportAudit(query: string): Promise<Response> {
   });
   if (!res.ok) throw await failure(res);
   return res;
+}
+
+/** Background jobs, newest first (`apps:read`); `query` comes from `jobsQuery`. */
+export async function listJobs(query: string): Promise<Job[]> {
+  const body = await request<{ jobs: Job[] }>(`/api/v1/jobs${query ? `?${query}` : ""}`, { session: true });
+  return body.jobs;
+}
+
+/** One job and its trail (`apps:read`). */
+export async function getJob(id: string): Promise<{ job: Job; events: JobEvent[] }> {
+  return request(`/api/v1/jobs/${enc(id)}`, { session: true });
+}
+
+/**
+ * Queues a dead job again (`jobs:manage`, audited as `job_requeued`). `maxAttempts` omitted:
+ * the job's old budget.
+ */
+export async function requeueJob(id: string, csrfToken: string, maxAttempts?: number): Promise<Job> {
+  const body = await request<{ job: Job }>(`/api/v1/jobs/${enc(id)}/requeue`, {
+    method: "POST",
+    session: true,
+    body: maxAttempts === undefined ? {} : { max_attempts: maxAttempts },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  return body.job;
 }
 
 export async function listApplications(): Promise<ApplicationSummary[]> {

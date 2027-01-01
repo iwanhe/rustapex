@@ -65,7 +65,7 @@ Hierarchical: Workspace → Application → Page → Region → Component → Ac
 | `deployments:approve` | approve or reject a pending deployment or rollback another user requested, where the server requires approval (`rustapex app approve`); never one's own | ✓ | | |
 | `plugins:manage` | install, change, enable, disable and remove plugins, grant their permissions, rotate their signing secrets, read their invocations (`/api/v1/plugins`, `rustapex plugin`) | ✓ | | |
 | `ai:generate` | ask the configured AI provider for draft metadata (`/api/v1/ai/applications`, `/api/v1/applications/{slug}/ai`, `rustapex app ai`, the Builder's "Generate with AI"); with `apps:write`; never publishes | ✓ | ✓ | |
-| `jobs:manage` | queue a dead background job again (`POST /api/v1/jobs/{id}/requeue`, `rustapex jobs requeue`), with `apps:write`, audited `job_requeued`; reading jobs needs only `apps:read` | ✓ | | |
+| `jobs:manage` | queue a dead background job again (`POST /api/v1/jobs/{id}/requeue`, `rustapex jobs requeue`, the Builder's *Jobs* screen), with `apps:write`, audited `job_requeued`; reading jobs needs only `apps:read` | ✓ | | |
 | `data:api` | call application REST APIs (`/api/v1/rest`), within the application's roles and row policies | every user, with or without a platform role | | |
 
 Platform roles are granted with `rustapex user grant <user> <ROLE>` (and removed with `revoke`);
