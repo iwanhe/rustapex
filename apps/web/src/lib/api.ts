@@ -169,6 +169,49 @@ export async function getApplication(
   return request(`/api/v1/applications/${enc(slug)}`, { session: true });
 }
 
+/** One user's values of one attribute (E07-012). */
+export interface UserAttributeValues {
+  username: string;
+  name: string;
+  values: string[];
+}
+
+/** The attribute names the published version declares, and every value set (`apps:read`). */
+export interface AttributeList {
+  declared: string[];
+  attributes: UserAttributeValues[];
+}
+
+export async function getAttributes(slug: string): Promise<AttributeList> {
+  return request(`/api/v1/applications/${enc(slug)}/attributes`, { session: true });
+}
+
+/** Replaces a user's values of an attribute (`roles:manage`); audited by the server. */
+export async function setAttribute(
+  slug: string,
+  csrfToken: string,
+  name: string,
+  username: string,
+  values: string[],
+): Promise<UserAttributeValues> {
+  return request(`/api/v1/applications/${enc(slug)}/attributes/${enc(name)}/users/${enc(username)}`, {
+    method: "PUT",
+    session: true,
+    body: { values },
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+}
+
+/** Removes a user's values of an attribute (`roles:manage`). */
+export async function removeAttribute(slug: string, csrfToken: string, name: string, username: string): Promise<void> {
+  const res = await send(`/api/v1/applications/${enc(slug)}/attributes/${enc(name)}/users/${enc(username)}`, {
+    method: "DELETE",
+    session: true,
+    extraHeaders: { "x-csrf-token": csrfToken },
+  });
+  if (!res.ok) throw await failure(res);
+}
+
 /** A version's definition with the checksum the server stores for it. */
 export interface DefinitionRecord {
   definition: Definition;

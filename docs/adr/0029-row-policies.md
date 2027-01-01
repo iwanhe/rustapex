@@ -65,4 +65,4 @@ approver, whose inbox shows it as submitted.
   date column needs an expression index on its text for large tables.
 - Constraint errors can still reveal that a value exists in a hidden row (a unique number, say).
 - Separate read and write policies and other operators came with schema 1.9
-  ([ADR-0047](0047-read-and-write-row-policies.md)); a Builder screen is later work.
+  ([ADR-0047](0047-read-and-write-row-policies.md)), with the Builder's Security tab.

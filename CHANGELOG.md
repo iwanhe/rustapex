@@ -18,6 +18,11 @@ All notable changes to this project are documented here. The format follows
   - **Operators and fixed values.** Conditions take `operator` (`in`, `not_in`, `is_null`,
     `is_not_null`) and fixed `values` besides `attribute` and `username`. `not_in` without values
     admits no rows; SQL sources are rewritten with the same operators.
+- Builder **Security** tab (E07-015, #165 part 2): row policies listed in words (what each limits,
+  its conditions, the roles it does not limit), added, edited and removed with a form per
+  condition; user attribute names declared and removed (not while a policy uses one); users' values
+  of the live version listed and set (`roles:manage`, audited, applied at the next request). Policy
+  edits are draft edits with undo; a policy that needs schema 1.9 moves the draft there.
 
 ## [0.6.0] — 2026-12-31 — AI & Migration (Phase 5)
 
