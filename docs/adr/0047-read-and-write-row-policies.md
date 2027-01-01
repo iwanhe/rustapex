@@ -55,4 +55,6 @@ cannot change, and a write outside the write policy is refused with `403` and au
   Let the workflow's `status_column` move it; the engine is not limited by row policies.
 - Deciding a workflow task is still not limited (ADR-0029).
 - The `403` says only that the record cannot be changed; the audit record has the details.
-- A Builder screen for row policies and user attribute values is the second part of E07-015.
+- The Builder's Security tab edits policies and attribute names as draft edits and sets users'
+  values on the live version through the attributes API (`roles:manage`). A policy saved there
+  that needs schema 1.9 moves the draft to 1.9, as `rustapex_metadata::upgrade` would.

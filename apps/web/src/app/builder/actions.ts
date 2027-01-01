@@ -12,8 +12,10 @@ import {
   getSession,
   proposeWithAi,
   publishApplication,
+  removeAttribute,
   rollbackApplication,
   saveDraft,
+  setAttribute,
 } from "@/lib/api";
 import {
   addNavigationItem,
@@ -47,6 +49,14 @@ import {
 } from "@/lib/builder/design";
 import { diffDefinitions, diffLines, hunks } from "@/lib/builder/diff";
 import { restoreDefinition } from "@/lib/builder/history";
+import {
+  addUserAttribute,
+  policyFromForm,
+  removeRowPolicy,
+  removeUserAttribute,
+  saveRowPolicy,
+  splitValues,
+} from "@/lib/builder/row-policies";
 import { loadDiscovery } from "@/lib/builder/discovery";
 import { NO_DISCOVERY, parseTab, setProperties, type Discovery } from "@/lib/builder/inspector";
 import {
@@ -220,6 +230,11 @@ const OPERATIONS: Record<string, Operation> = {
     const ref = component(f);
     return ref ? duplicateComponent(d, text(f, "page_id", 63), ref) : stale;
   },
+  // Security tab (E07-015): row policies and the attribute names they compare with.
+  save_row_policy: (d, f) => saveRowPolicy(d, text(f, "original", 63) || null, policyFromForm(f)),
+  remove_row_policy: (d, f) => removeRowPolicy(d, text(f, "policy_id", 63)),
+  add_user_attribute: (d, f) => addUserAttribute(d, text(f, "attribute", 63)),
+  remove_user_attribute: (d, f) => removeUserAttribute(d, text(f, "attribute", 63)),
   // Undo and redo (E08-011): saves a snapshot the Designer kept back as the draft.
   restore_definition: (d, f) => restoreDefinition(d, f.get("definition"), text(f, "history", 10) === "redo"),
   // Inspector (E08-007): one tab's fields, named `f.<property>`.
@@ -279,6 +294,7 @@ const ECHOED_FIELDS = [
   "kind",
   "datasource",
   "table",
+  "attribute",
 ];
 
 async function applyEdit(form: FormData): Promise<ActionState & { redirectTo?: string }> {
@@ -582,5 +598,54 @@ export async function applyAiDraftAction(_prev: AiDraftState, form: FormData): P
     };
   } catch (error) {
     return failure(error, "The change could not be saved. Try again.");
+  }
+}
+
+// --- user attribute values (E07-012, E07-015) --------------------------------------------
+
+const ATTRIBUTE = /^[a-z][a-z0-9_]{0,62}$/;
+const USERNAME = /^[A-Za-z0-9._@-]{1,128}$/;
+
+/**
+ * Sets (or, with no values, removes) one user's values of a declared attribute of the
+ * published version. The server needs `roles:manage`, audits the change and applies it to the
+ * user's next request.
+ */
+export async function setAttributeValuesAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const slug = text(form, "slug", 63);
+  const name = text(form, "attribute", 63);
+  const username = text(form, "username", 128).toLowerCase();
+  const values = splitValues(text(form, "values", 20000));
+  if (!SLUG_PARAM.test(slug) || !ATTRIBUTE.test(name)) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  if (!USERNAME.test(username)) return { status: "error", message: "Enter the user name.", issues: [] };
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    if (values.length === 0) {
+      await removeAttribute(slug, token, name, username);
+    } else {
+      await setAttribute(slug, token, name, username, values);
+    }
+    revalidatePath(`/builder/apps/${encodeURIComponent(slug)}`);
+    return {
+      status: "ok",
+      message:
+        values.length === 0
+          ? `Removed ${name} of ${username}. It applies to their next request.`
+          : `Set ${name} of ${username} to ${values.join(", ")}. It applies to their next request.`,
+      issues: [],
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return {
+        status: "error",
+        message: "Setting attribute values needs the permission to manage roles.",
+        issues: [],
+        requestId: error.requestId,
+      };
+    }
+    return failure(error, "The value could not be saved. Try again.");
   }
 }

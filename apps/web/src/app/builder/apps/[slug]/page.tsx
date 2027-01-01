@@ -8,10 +8,20 @@ import { WarningPanel } from "@/components/builder/feedback";
 import { PublishControl, VersionHistory } from "@/components/builder/lifecycle";
 import { NavigationEditor } from "@/components/builder/navigation-editor";
 import { PageManager, type PageRow } from "@/components/builder/page-manager";
+import { SecurityEditor } from "@/components/builder/security-editor";
 import { runtimeHref } from "@/components/renderer/page-renderer";
 import { ErrorPanel } from "@/components/ui/error-panel";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ApiError, getAiStatus, getApplication, getDefinition, getDefinitionYaml, getSession } from "@/lib/api";
+import {
+  ApiError,
+  getAiStatus,
+  getApplication,
+  getAttributes,
+  getDefinition,
+  getDefinitionYaml,
+  getSession,
+  type AttributeList,
+} from "@/lib/api";
 import { draftWarnings, homePageId, nextPageNumber, type PageType } from "@/lib/builder/definition";
 import { editableRevision } from "@/lib/builder/state";
 
@@ -20,6 +30,7 @@ import { signInAgainOn401 } from "../../guard";
 const TABS = [
   { id: "pages", label: "Pages" },
   { id: "navigation", label: "Menu" },
+  { id: "security", label: "Security" },
   { id: "history", label: "Versions" },
   { id: "metadata", label: "Metadata" },
 ] as const;
@@ -173,6 +184,17 @@ async function tabBody(tab: Exclude<Tab, "history">, slug: string, revision: num
   const menu = definition.application.navigation;
   const pages = definition.pages.map((p) => ({ id: p.id, page_number: p.page_number, name: p.name }));
   const warnings = draftWarnings(definition);
+  if (tab === "security") {
+    // Values belong to the published application; a user without `apps:read` there sees none.
+    let attributes: AttributeList | null = null;
+    if (isLive) attributes = await getAttributes(slug).catch(() => null);
+    return (
+      <>
+        <WarningPanel warnings={warnings} />
+        <SecurityEditor slug={slug} base={checksum} definition={definition} canWrite={canWrite} attributes={attributes} />
+      </>
+    );
+  }
   if (tab === "navigation") {
     return (
       <>
