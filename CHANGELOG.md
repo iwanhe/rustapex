@@ -22,6 +22,9 @@ All notable changes to this project are documented here. The format follows
   - **Dead jobs run again.** `POST /api/v1/jobs/{id}/requeue` and `rustapex jobs requeue` queue a
     dead job again with the new permission `jobs:manage` (ADMIN), audited `job_requeued` and
     `requeued` in the trail. `GET /api/v1/jobs?application=<slug>` and `rustapex jobs list|show`.
+- Builder **Jobs** screen (E02-008, #164 part 2): every platform role lists background jobs (dead
+  ones by default, filtered by status, application and kind) and opens a job's payload and trail;
+  an ADMIN queues a dead job again in two steps, optionally with another number of attempts.
 
 - Writing and process REST endpoints (E11-007, #163, ADR-0048), metadata schema 1.10:
   - **Methods.** A custom endpoint takes `method: post`, `put` or `delete` and a `process` instead

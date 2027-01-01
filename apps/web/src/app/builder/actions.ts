@@ -13,6 +13,7 @@ import {
   proposeWithAi,
   publishApplication,
   removeAttribute,
+  requeueJob,
   rollbackApplication,
   saveDraft,
   setAttribute,
@@ -396,6 +397,45 @@ export async function rollbackAction(_prev: ActionState, form: FormData): Promis
     return { status: "ok", message: `Revision r${live.version.revision} is live again.`, issues: [] };
   } catch (error) {
     return failure(error, "The rollback did not go through. Try again.");
+  }
+}
+
+// --- background jobs (E02-008) --------------------------------------------------------
+
+const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Queues a dead job again. The Rust server checks `jobs:manage`, refuses a job that is not
+ * dead (409) and writes the audit record (`job_requeued`).
+ */
+export async function requeueJobAction(_prev: ActionState, form: FormData): Promise<ActionState> {
+  const id = text(form, "id", 36);
+  const raw = text(form, "max_attempts", 3);
+  const maxAttempts = raw === "" ? undefined : Number(raw);
+  if (!JOB_ID.test(id) || (maxAttempts !== undefined && (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 100))) {
+    return { status: "error", message: "The request is not valid. Reload the page.", issues: [] };
+  }
+  const token = await csrfToken();
+  if (!token) return { status: "error", message: "Your session has ended. Sign in again.", issues: [] };
+  try {
+    const job = await requeueJob(id, token, maxAttempts);
+    revalidatePath("/builder/jobs");
+    revalidatePath(`/builder/jobs/${id}`);
+    return {
+      status: "ok",
+      message: `The job is queued again with ${job.max_attempts} attempt${job.max_attempts === 1 ? "" : "s"}.`,
+      issues: [],
+    };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return {
+        status: "error",
+        message: "Queueing a job again needs the jobs:manage permission (ADMIN).",
+        issues: [],
+        requestId: error.requestId,
+      };
+    }
+    return failure(error, "The job could not be queued again. Try again.");
   }
 }
 

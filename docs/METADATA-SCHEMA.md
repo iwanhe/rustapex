@@ -916,8 +916,8 @@ jobs:
   `comment`). `plugin` queues one invocation of an installed plugin's action, checked on publish as
   plugin steps are.
 - **Failures.** A run that fails is retried with backoff until `max_attempts`, then it is dead and
-  audited (`job_dead`). `POST /api/v1/jobs/{id}/requeue` or `rustapex jobs requeue` queues a dead
-  job again (`jobs:manage`, audited `job_requeued`). `GET /api/v1/jobs?application=<slug>` lists an
+  audited (`job_dead`). `POST /api/v1/jobs/{id}/requeue`, `rustapex jobs requeue` or the Builder's
+  *Jobs* screen queues a dead job again (`jobs:manage`, audited `job_requeued`). `GET /api/v1/jobs?application=<slug>` lists an
   application's jobs.
 - **Publish** checks the roles, the schedule, the parameters, validations and every reference of
   the process, the table and written columns of a `write`, and the plugin of a `plugin`.

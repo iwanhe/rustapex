@@ -34,3 +34,15 @@ export async function AuditLink() {
     </Link>
   );
 }
+
+/** The background jobs link, for every platform role (`apps:read`); the server decides. */
+export async function JobsLink() {
+  await connection();
+  const session = await getSession().catch(() => null);
+  if (!session || session.platform_roles.length === 0) return null;
+  return (
+    <Link href="/builder/jobs" className="text-sm text-slate-600 hover:text-slate-900 hover:underline">
+      Jobs
+    </Link>
+  );
+}
