@@ -22,7 +22,7 @@ const ID = "0194a0a0-0000-7000-8000-000000000001";
 
 describe("JobRequeue", () => {
   it("asks before it queues a dead job again", async () => {
-    render(<JobRequeue id={ID} maxAttempts={3} />);
+    render(<JobRequeue id={ID} maxAttempts={3} dead />);
     expect(screen.queryByRole("form", { name: "Queue the job again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Queue again…" }));
     const attempts = screen.getByLabelText("Attempts") as HTMLInputElement;
@@ -34,8 +34,20 @@ describe("JobRequeue", () => {
     expect(screen.queryByRole("button", { name: "Queue again…" })).toBeNull();
   });
 
+  it("offers nothing for a job that is not dead, and keeps the outcome when the job moves on", async () => {
+    const { rerender } = render(<JobRequeue id={ID} maxAttempts={3} dead={false} />);
+    expect(screen.queryByRole("button", { name: "Queue again…" })).toBeNull();
+    rerender(<JobRequeue id={ID} maxAttempts={3} dead />);
+    fireEvent.click(screen.getByRole("button", { name: "Queue again…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("queued again"));
+    // The page refreshes with the job queued: the confirmation stays.
+    rerender(<JobRequeue id={ID} maxAttempts={3} dead={false} />);
+    expect(screen.getByRole("status").textContent).toContain("queued again");
+  });
+
   it("shows the server's refusal and lets the user cancel", async () => {
-    render(<JobRequeue id={ID} maxAttempts={1} />);
+    render(<JobRequeue id={ID} maxAttempts={1} dead />);
     fireEvent.click(screen.getByRole("button", { name: "Queue again…" }));
     fireEvent.change(screen.getByLabelText("Attempts"), { target: { value: "7" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));

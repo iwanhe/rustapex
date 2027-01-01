@@ -99,7 +99,7 @@ async function JobList({ searchParams }: { searchParams: Promise<Record<string, 
                   </td>
                   <td className="max-w-sm break-words px-4 py-2 text-xs text-slate-700">{job.last_error ?? "—"}</td>
                   <td className="px-4 py-2">
-                    {canManage && job.status === "dead" && <JobRequeue id={job.id} maxAttempts={job.max_attempts} />}
+                    {canManage && <JobRequeue id={job.id} maxAttempts={job.max_attempts} dead={job.status === "dead"} />}
                   </td>
                 </tr>
               ))}

@@ -59,7 +59,7 @@ async function JobDetail({ params }: { params: Promise<{ id: string }> }) {
           </h1>
           <p className="mt-1 font-mono text-xs text-slate-500">{job.id}</p>
         </div>
-        {canManage && job.status === "dead" && <JobRequeue id={job.id} maxAttempts={job.max_attempts} />}
+        {canManage && <JobRequeue id={job.id} maxAttempts={job.max_attempts} dead={job.status === "dead"} />}
       </div>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-white p-4 text-sm shadow-sm md:grid-cols-4">
         <Fact label="Status" value={job.status} testId="job-detail-status" />

@@ -15,12 +15,14 @@ const secondary =
 /**
  * Queues a dead job again (E02-008, ADR-0049), in two steps so a click alone changes nothing.
  * The confirmation may give the new run another number of attempts. The server checks
- * `jobs:manage` and audits it.
+ * `jobs:manage` and audits it. It stays mounted whatever the job's status, so the outcome is still
+ * shown after the page refreshes with the job queued; the button shows only for a dead job.
  */
-export function JobRequeue({ id, maxAttempts }: { id: string; maxAttempts: number }) {
+export function JobRequeue({ id, maxAttempts, dead }: { id: string; maxAttempts: number; dead: boolean }) {
   const [state, action, pending] = useActionState(requeueJobAction, IDLE);
   const [confirming, setConfirming] = useState(false);
   if (state.status === "ok") return <ActionFeedback state={state} />;
+  if (!dead) return null;
   return (
     <div className="flex flex-col gap-2">
       <ActionFeedback state={state} />
