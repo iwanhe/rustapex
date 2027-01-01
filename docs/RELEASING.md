@@ -57,6 +57,11 @@ the maintainer wrote their own on GitHub.
    anything is built; delete the release if you made one and the tag
    (`git push origin :refs/tags/v0.5.0`), fix, tag again.
 
+   When a build fails or GitHub cancels it (for example, no macOS runner was free), nothing is
+   published; a release you published on GitHub stays without files. Keep the release and the
+   tag, and choose *Re-run jobs → Re-run failed jobs* within 7 days, while the results of the
+   other builds are kept.
+
 A tag with a suffix (`v0.5.0-rc.1`) makes a pre-release; it does not move `latest` or
 `<major.minor>`.
 

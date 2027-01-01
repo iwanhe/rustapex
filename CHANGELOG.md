@@ -117,6 +117,12 @@ All notable changes to this project are documented here. The format follows
   checks the package artifact it uploads, so changes to that workflow are tested before an
   application repository uses them.
 
+### Fixed
+
+- Release pipeline (ADR-0035): a build that GitHub cancels, such as a macOS build without a free
+  runner, now stops the release like a failed one. Before, v0.5.0 was first published without its
+  macOS arm64 binary. Images are tagged only after every build succeeded.
+
 ## [0.5.0] — 2026-12-30 — Developer Ecosystem (Phase 4)
 
 ### Added
