@@ -12,6 +12,8 @@
 //! - A failed job is retried with exponential backoff until `max_attempts`, then it is `dead`
 //!   (also written to `audit_logs`). [`JobQueue::reap_expired`] gives back jobs whose worker
 //!   vanished.
+//! - A handler may defer its job ([`Outcome::Deferred`]): it is queued again for a later time
+//!   and the attempt does not count (ADR-0050).
 //! - Every transition is in the `job_events` trail. [`JobQueue::requeue`] gives a dead job
 //!   back to the queue, audited (ADR-0049).
 //! - [`Worker`] runs registered [`JobHandler`]s; [`Schedule`] enqueues recurring jobs.
@@ -32,7 +34,7 @@ pub use queue::{
     Backoff, JobQueue, MAX_PAYLOAD_BYTES, NewJob, RequeuedBy, SYSTEM_ACTOR, enqueue_in,
 };
 pub use schedule::Schedule;
-pub use worker::{JobHandler, Ran, Worker};
+pub use worker::{JobHandler, Outcome, Ran, Worker};
 
 /// Where a job is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -104,7 +106,8 @@ pub struct JobEvent {
     pub id: i64,
     pub job_id: Uuid,
     pub attempt: i32,
-    /// `enqueued`, `started`, `succeeded`, `retry`, `expired`, `dead` or `requeued`.
+    /// `enqueued`, `started`, `succeeded`, `retry`, `expired`, `dead`, `requeued` or
+    /// `deferred` (the handler asked for a later run; the attempt did not count).
     pub event: String,
     pub worker: Option<String>,
     pub error: Option<String>,

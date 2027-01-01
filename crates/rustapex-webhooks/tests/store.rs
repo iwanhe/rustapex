@@ -1,14 +1,16 @@
 //! Registrations: validation, the per-application limit, audit without secrets, pings and
-//! delivery bookkeeping.
+//! delivery bookkeeping, rate-limit slots and the clean-up of old deliveries.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use rustapex_auth::AuditActor;
 use rustapex_outbound::OutboundPolicy;
 use rustapex_webhooks::{
-    DELIVER_JOB, MAX_WEBHOOKS_PER_APPLICATION, NewWebhook, WebhookError, WebhookPatch, WebhookStore,
+    DELIVER_JOB, MAX_RATE_LIMIT_PER_MINUTE, MAX_WEBHOOKS_PER_APPLICATION, NewWebhook, WebhookError,
+    WebhookPatch, WebhookStore,
 };
 use serde_json::Value;
 use sqlx::PgPool;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 async fn application(pool: &PgPool, slug: &str) -> Uuid {
@@ -44,6 +46,7 @@ fn new(url: &str, events: &[&str]) -> NewWebhook {
         events: events.iter().map(|e| (*e).to_owned()).collect(),
         description: Some(" ERP sync ".to_owned()),
         enabled: None,
+        rate_limit_per_minute: None,
     }
 }
 
@@ -348,4 +351,164 @@ async fn pings_queue_a_delivery_and_attempts_are_recorded(pool: PgPool) {
 
     s.delete(app, hook.id, &admin()).await.unwrap();
     assert!(s.outgoing(ping.id).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn rate_limits_are_checked_changed_and_audited(pool: PgPool) {
+    let app = application(&pool, "orders").await;
+    let s = store(&pool);
+    for bad in [0, -1, MAX_RATE_LIMIT_PER_MINUTE + 1] {
+        let mut n = new("https://hooks.example.com/", &["workflow.approved"]);
+        n.rate_limit_per_minute = Some(bad);
+        assert!(
+            matches!(
+                s.create(app, &n, &admin()).await,
+                Err(WebhookError::Invalid(_))
+            ),
+            "{bad} is refused"
+        );
+    }
+    let mut n = new("https://hooks.example.com/", &["workflow.approved"]);
+    n.rate_limit_per_minute = Some(120);
+    let (hook, _) = s.create(app, &n, &admin()).await.unwrap();
+    assert_eq!(hook.rate_limit_per_minute, Some(120));
+
+    let bad: WebhookPatch = serde_json::from_str(r#"{"rate_limit_per_minute": 601}"#).unwrap();
+    assert!(matches!(
+        s.update(app, hook.id, &bad, &admin()).await,
+        Err(WebhookError::Invalid(_))
+    ));
+    let other: WebhookPatch = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    let kept = s.update(app, hook.id, &other, &admin()).await.unwrap();
+    assert_eq!(
+        kept.rate_limit_per_minute,
+        Some(120),
+        "absent stays as it is"
+    );
+    let reset: WebhookPatch = serde_json::from_str(r#"{"rate_limit_per_minute": null}"#).unwrap();
+    let reset = s.update(app, hook.id, &reset, &admin()).await.unwrap();
+    assert_eq!(
+        reset.rate_limit_per_minute, None,
+        "null is the server's default"
+    );
+
+    let audit = audit_rows(&pool).await;
+    let last = audit.last().unwrap();
+    assert_eq!(last.1.as_ref().unwrap()["rate_limit_per_minute"], 120);
+    assert!(last.2.as_ref().unwrap()["rate_limit_per_minute"].is_null());
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn slots_allow_a_burst_then_space_requests_out(pool: PgPool) {
+    let app = application(&pool, "orders").await;
+    let s = store(&pool);
+    let mut n = new("https://hooks.example.com/", &["workflow.approved"]);
+    n.rate_limit_per_minute = Some(2);
+    let (hook, _) = s.create(app, &n, &admin()).await.unwrap();
+    let now = OffsetDateTime::now_utc();
+    let mut waits = Vec::new();
+    for _ in 0..4 {
+        waits.push(s.take_slot(hook.id, 60).await.unwrap());
+    }
+    // Two per minute: a burst of two now, then one every 30 seconds.
+    assert_eq!(waits[..2], [None, None]);
+    let (third, fourth) = (waits[2].unwrap(), waits[3].unwrap());
+    assert!(
+        (29_000..=31_000).contains(&(third - now).whole_milliseconds()),
+        "{waits:?}"
+    );
+    assert_eq!((fourth - third).whole_milliseconds(), 30_000);
+    assert_eq!(s.held_slot(fourth).await.unwrap(), Some(fourth));
+    assert_eq!(s.held_slot(now - Duration::seconds(1)).await.unwrap(), None);
+
+    // Without a limit of its own the webhook uses the server's default.
+    let (other, _) = s
+        .create(
+            app,
+            &new("https://hooks.example.com/b", &["workflow.approved"]),
+            &admin(),
+        )
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        assert_eq!(s.take_slot(other.id, 3).await.unwrap(), None);
+    }
+    assert!(s.take_slot(other.id, 3).await.unwrap().is_some());
+    assert_eq!(s.take_slot(Uuid::now_v7(), 60).await.unwrap(), None);
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn prune_deletes_old_finished_deliveries_only(pool: PgPool) {
+    let app = application(&pool, "orders").await;
+    let s = store(&pool);
+    let (hook, _) = s
+        .create(
+            app,
+            &new("https://hooks.example.com/", &["workflow.approved"]),
+            &admin(),
+        )
+        .await
+        .unwrap();
+    // One delivery per case: (status, days since the last change, job still live).
+    let cases = [
+        ("delivered", 31, false, false),
+        ("skipped", 31, false, false),
+        ("failed", 31, false, false),
+        ("failed", 31, true, true),
+        ("pending", 31, false, true),
+        ("delivered", 29, false, true),
+    ];
+    let mut ids = Vec::new();
+    for (i, (status, days, live, _)) in cases.iter().enumerate() {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "insert into webhook_deliveries
+                (id, webhook_id, event_type, event_key, payload, status, updated_at)
+             values ($1, $2, 'workflow.approved', $3, '{}', $4,
+                     now() - make_interval(days => $5))",
+        )
+        .bind(id)
+        .bind(hook.id)
+        .bind(format!("case:{i}"))
+        .bind(status)
+        .bind(days)
+        .execute(&pool)
+        .await
+        .unwrap();
+        if *live {
+            sqlx::query(
+                "insert into jobs (id, kind, payload, max_attempts, run_at, dedupe_key)
+                 values ($1, $2, '{}', 8, now() + interval '1 minute', $3)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(DELIVER_JOB)
+            .bind(format!("{DELIVER_JOB}:{id}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        ids.push(id);
+    }
+    let deleted = s
+        .prune(std::time::Duration::from_secs(30 * 86_400))
+        .await
+        .unwrap();
+    assert_eq!(deleted, 3);
+    let left: Vec<Uuid> = sqlx::query_scalar("select id from webhook_deliveries")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    for (id, (status, days, live, kept)) in ids.iter().zip(cases) {
+        assert_eq!(
+            left.contains(id),
+            kept,
+            "{status}, {days} days, live job {live}"
+        );
+    }
+    assert_eq!(
+        s.prune(std::time::Duration::from_secs(30 * 86_400))
+            .await
+            .unwrap(),
+        0
+    );
 }

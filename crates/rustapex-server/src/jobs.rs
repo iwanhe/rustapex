@@ -7,7 +7,10 @@
 //! - `mail.approval_request` (E11-005): emails the approvers of a new or escalated task;
 //!   enqueued by the workflow engine.
 //! - `webhook.event` and `webhook.deliver` (E11-003): fan a workflow event out to the
-//!   subscribed webhooks and send each signed delivery.
+//!   subscribed webhooks and send each signed delivery, within each webhook's rate limit
+//!   (E11-008).
+//! - `webhook.prune` (E11-008): deletes finished webhook deliveries older than
+//!   `RUSTAPEX_WEBHOOK_RETENTION_DAYS`, daily.
 //! - `plugin.invoke` (E12-001): sends one signed request to an action plugin; queued by the
 //!   plugin steps of a successful page submit and by plugin jobs.
 //! - `app.jobs.schedule` and `app.job` (E02-008, ADR-0049): queue the next slot of every
@@ -23,7 +26,7 @@ use time::OffsetDateTime;
 
 use crate::AppState;
 use crate::notifications::ApprovalMail;
-use crate::webhooks::{WebhookDeliver, WebhookEvent};
+use crate::webhooks::{WebhookDeliver, WebhookEvent, WebhookPrune};
 
 /// Escalates overdue workflow tasks.
 pub const ESCALATE_OVERDUE: &str = "workflow.escalate_overdue";
@@ -89,6 +92,10 @@ pub struct JobOptions {
     /// How often this replica queues the next slot of the applications' scheduled jobs (zero:
     /// never; another replica may).
     pub app_jobs_every: Duration,
+    /// How long finished webhook deliveries are kept.
+    pub webhook_retention: Duration,
+    /// Requests per minute a webhook receives when it sets no limit of its own.
+    pub webhook_rate_limit: i32,
 }
 
 impl Default for JobOptions {
@@ -99,6 +106,8 @@ impl Default for JobOptions {
             mailer: None,
             public_url: None,
             app_jobs_every: Duration::from_secs(30),
+            webhook_retention: Duration::from_secs(30 * 86_400),
+            webhook_rate_limit: rustapex_webhooks::DEFAULT_RATE_LIMIT_PER_MINUTE,
         }
     }
 }
@@ -137,6 +146,14 @@ pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
             Arc::new(WebhookDeliver {
                 store: state.webhooks().clone(),
                 client: state.outbound().clone(),
+                default_rate_limit: options.webhook_rate_limit,
+            }),
+        )
+        .handle(
+            rustapex_webhooks::PRUNE_JOB,
+            Arc::new(WebhookPrune {
+                store: state.webhooks().clone(),
+                older_than: options.webhook_retention,
             }),
         )
         .handle(
@@ -146,7 +163,11 @@ pub fn worker(state: &AppState, options: &JobOptions) -> Worker {
                 client: state.plugin_client().clone(),
             }),
         )
-        .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)));
+        .schedule(Schedule::every(PRUNE, Duration::from_secs(86_400)))
+        .schedule(Schedule::every(
+            rustapex_webhooks::PRUNE_JOB,
+            Duration::from_secs(86_400),
+        ));
     for (kind, handler) in crate::routes::app_jobs::handlers(state) {
         worker = worker.handle(kind, handler);
     }

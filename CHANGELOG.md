@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Webhook delivery retention and rate limits (E11-008, #166, ADR-0050); no metadata schema change:
+  - **Retention.** The daily job `webhook.prune` deletes finished deliveries (delivered, skipped or
+    failed) not changed for `RUSTAPEX_WEBHOOK_RETENTION_DAYS` (default 30). Pending deliveries and
+    deliveries whose job is still queued or running are kept.
+  - **Rate limit per webhook.** `rate_limit_per_minute` (1–600) on create and change, through the
+    API, `rustapex webhook create --rate-limit` and `rustapex webhook rate-limit`; `null` uses
+    `RUSTAPEX_WEBHOOK_RATE_LIMIT_PER_MINUTE` (default 60). A burst of up to the limit goes at once,
+    then one request every `60/n` seconds; `ping` is not limited.
+  - **Delivered later, not dropped.** A delivery over the limit records `deferred_until` and its job
+    is deferred to its slot without using one of its 8 attempts.
+  - **Deferred jobs.** A job handler may defer its job (`Outcome::Deferred`): it is queued again for
+    a later time (at most a day ahead), the attempt is not counted, and the trail records
+    `deferred`.
+
 - Application jobs and queueing dead jobs again (E02-008, #164, ADR-0049), metadata schema 1.11:
   - **`jobs`.** An application declares background jobs: a `schedule` (`every` 60 s to 30 days,
     optional `offset`), the `roles` a scheduled run holds, `parameters`, `validations`,

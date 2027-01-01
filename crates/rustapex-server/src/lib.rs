@@ -260,6 +260,8 @@ pub async fn serve(config: ServerConfig) -> anyhow::Result<()> {
             &jobs::JobOptions {
                 sweep_every: config.workflow_sweep_interval,
                 retention: config.jobs_retention,
+                webhook_retention: config.webhook_retention,
+                webhook_rate_limit: config.webhook_rate_limit_per_minute,
                 mailer: mailer.clone(),
                 public_url: config.public_url.clone(),
                 ..jobs::JobOptions::default()

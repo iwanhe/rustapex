@@ -15,6 +15,26 @@ use crate::{Job, JobError, JobQueue, JobStatus, Schedule};
 #[async_trait]
 pub trait JobHandler: Send + Sync {
     async fn run(&self, job: &Job) -> Result<(), String>;
+
+    /// Runs the job, or asks for it to run again later ([`Outcome::Deferred`]) without
+    /// counting the attempt, as a rate-limited delivery does. The worker calls this; the
+    /// default runs [`Self::run`].
+    async fn attempt(&self, job: &Job) -> Result<Outcome, String> {
+        self.run(job).await.map(|()| Outcome::Done)
+    }
+}
+
+/// What a handler's [`JobHandler::attempt`] ended with, when it did not fail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The job is done.
+    Done,
+    /// Not yet: run it again at `until`; the attempt does not count (ADR-0050).
+    Deferred {
+        until: OffsetDateTime,
+        /// Why, for the job trail (no secrets).
+        reason: String,
+    },
 }
 
 /// What one [`Worker::run_once`] did.
@@ -25,6 +45,8 @@ pub enum Ran {
     Succeeded(Job),
     /// Failed; queued again or dead (see the job's status).
     Failed(Job),
+    /// The handler asked for a later run; the job is queued again for then.
+    Deferred(Job),
     /// The lease was lost before the result could be recorded; another claim owns the job.
     LeaseLost(Job),
 }
@@ -130,8 +152,18 @@ impl Worker {
                 .await?;
             return Ok(Ran::Failed(failed));
         };
-        let outcome = match tokio::time::timeout(self.lease, handler.run(&job)).await {
-            Ok(Ok(())) => self.queue.complete(&job, &self.id).await,
+        let outcome = match tokio::time::timeout(self.lease, handler.attempt(&job)).await {
+            Ok(Ok(Outcome::Done)) => self.queue.complete(&job, &self.id).await,
+            Ok(Ok(Outcome::Deferred { until, reason })) => {
+                return match self.queue.defer(&job, &self.id, until, &reason).await {
+                    Ok(later) => Ok(Ran::Deferred(later)),
+                    Err(JobError::LeaseLost(_)) => {
+                        tracing::warn!(job = %job.id, kind = %job.kind, "job lease lost; deferral discarded");
+                        Ok(Ran::LeaseLost(job))
+                    }
+                    Err(e) => Err(e),
+                };
+            }
             Ok(Err(e)) => self.queue.fail(&job, &self.id, &e).await,
             Err(_) => {
                 self.queue

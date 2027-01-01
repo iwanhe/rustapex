@@ -149,6 +149,19 @@ struct ServerArgs {
     /// Days to keep succeeded jobs before the daily prune deletes them (dead jobs are kept).
     #[arg(long, env = "RUSTAPEX_JOBS_RETENTION_DAYS", default_value_t = 30)]
     jobs_retention_days: u64,
+    /// Days to keep finished webhook deliveries (delivered, skipped or failed) before the
+    /// daily clean-up deletes them.
+    #[arg(long, env = "RUSTAPEX_WEBHOOK_RETENTION_DAYS", default_value_t = 30)]
+    webhook_retention_days: u64,
+    /// Requests per minute a webhook receives when it sets no limit of its own (1-600);
+    /// deliveries over it wait for their slot.
+    #[arg(
+        long,
+        env = "RUSTAPEX_WEBHOOK_RATE_LIMIT_PER_MINUTE",
+        default_value_t = 60,
+        value_parser = clap::value_parser!(i32).range(1..=600)
+    )]
+    webhook_rate_limit_per_minute: i32,
     /// SMTP server for email notifications: smtp://host:port (add ?tls=required for STARTTLS)
     /// or smtps://host:port. Unset: no email is sent.
     #[arg(long, env = "RUSTAPEX_SMTP_URL")]
@@ -292,6 +305,27 @@ enum WebhookCommand {
         /// Register it disabled.
         #[arg(long)]
         disabled: bool,
+        /// Requests per minute it receives at most (1-600); default: the server's.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..=600))]
+        rate_limit: Option<i32>,
+        #[command(flatten)]
+        remote: RemoteArgs,
+    },
+    /// Set how many requests per minute a webhook receives at most; deliveries over it wait.
+    RateLimit {
+        slug: String,
+        id: String,
+        /// Requests per minute (1-600).
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(i32).range(1..=600),
+            required_unless_present = "server_default",
+            conflicts_with = "server_default"
+        )]
+        per_minute: Option<i32>,
+        /// Go back to the server's default (RUSTAPEX_WEBHOOK_RATE_LIMIT_PER_MINUTE).
+        #[arg(long)]
+        server_default: bool,
         #[command(flatten)]
         remote: RemoteArgs,
     },
@@ -811,6 +845,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 jobs_retention: std::time::Duration::from_secs(
                     args.jobs_retention_days.saturating_mul(86_400),
                 ),
+                webhook_retention: std::time::Duration::from_secs(
+                    args.webhook_retention_days.saturating_mul(86_400),
+                ),
+                webhook_rate_limit_per_minute: args.webhook_rate_limit_per_minute,
                 environment: rustapex_server::EnvironmentConfig::new(
                     &args.environment,
                     args.deploy_approval == DeployApprovalArg::Required,
@@ -867,7 +905,7 @@ fn webhooks_path(slug: &str) -> String {
 
 fn print_webhook(w: &Value) {
     println!(
-        "{}  {:<8} {}  [{}]{}",
+        "{}  {:<8} {}  [{}]  {}{}",
         w["id"].as_str().unwrap_or("?"),
         if w["enabled"].as_bool().unwrap_or(false) {
             "enabled"
@@ -883,6 +921,9 @@ fn print_webhook(w: &Value) {
                 .collect::<Vec<_>>()
                 .join(", "))
             .unwrap_or_default(),
+        w["rate_limit_per_minute"]
+            .as_i64()
+            .map_or_else(|| "default rate".to_owned(), |n| format!("{n}/min")),
         w["description"]
             .as_str()
             .map(|d| format!("  {d}"))
@@ -924,6 +965,7 @@ async fn webhook(cmd: WebhookCommand) -> anyhow::Result<ExitCode> {
             events,
             description,
             disabled,
+            rate_limit,
             remote,
         } => {
             let client = Client::new(&remote.url, remote.token.as_deref())?;
@@ -935,6 +977,7 @@ async fn webhook(cmd: WebhookCommand) -> anyhow::Result<ExitCode> {
                         "events": events,
                         "description": description,
                         "enabled": !disabled,
+                        "rate_limit_per_minute": rate_limit,
                     })),
                 )
                 .await?;
@@ -943,6 +986,22 @@ async fn webhook(cmd: WebhookCommand) -> anyhow::Result<ExitCode> {
                 "signing secret (shown once): {}",
                 body["secret"].as_str().unwrap_or("?")
             );
+        }
+        WebhookCommand::RateLimit {
+            slug,
+            id,
+            per_minute,
+            server_default: _,
+            remote,
+        } => {
+            let client = Client::new(&remote.url, remote.token.as_deref())?;
+            let body = client
+                .patch_json(
+                    &format!("{}/{id}", webhooks_path(&slug)),
+                    &serde_json::json!({ "rate_limit_per_minute": per_minute }),
+                )
+                .await?;
+            print_webhook(&body["webhook"]);
         }
         WebhookCommand::Enable { slug, id, remote } => {
             set_enabled(&slug, &id, &remote, true).await?;
@@ -994,8 +1053,12 @@ async fn webhook(cmd: WebhookCommand) -> anyhow::Result<ExitCode> {
                 ))
                 .await?;
             for d in body["deliveries"].as_array().cloned().unwrap_or_default() {
+                let waiting = d["deferred_until"]
+                    .as_str()
+                    .map(|t| format!("waits for its slot until {t} "))
+                    .unwrap_or_default();
                 println!(
-                    "{}  {:<20} {:<9} attempts={} {}",
+                    "{}  {:<20} {:<9} attempts={} {waiting}{}",
                     d["created_at"].as_str().unwrap_or("?"),
                     d["event_type"].as_str().unwrap_or("?"),
                     d["status"].as_str().unwrap_or("?"),

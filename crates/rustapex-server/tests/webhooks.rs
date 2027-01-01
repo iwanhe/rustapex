@@ -651,3 +651,187 @@ async fn only_webhook_managers_administer_webhooks(pool: PgPool) {
             .unwrap();
     assert_eq!(actor, common::ADMIN_USER);
 }
+
+/// Moves every waiting delivery and due job `seconds` into the past, as if that time passed.
+async fn let_time_pass(pool: &PgPool, seconds: i32) {
+    sqlx::query(
+        "update webhook_deliveries
+            set deferred_until = deferred_until - make_interval(secs => $1)
+          where deferred_until is not null",
+    )
+    .bind(seconds)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update jobs set run_at = run_at - make_interval(secs => $1) where status = 'queued'",
+    )
+    .bind(seconds)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_burst_over_the_rate_limit_is_delivered_later_not_dropped(pool: PgPool) {
+    let demo = Demo::new(pool).await;
+    let receiver = Receiver::start().await;
+    for bad in [json!(0), json!(601), json!("fast")] {
+        let r = demo
+            .api(
+                Method::POST,
+                HOOKS,
+                Some(TOKEN),
+                json!({ "url": receiver.url, "events": ["workflow.submitted"],
+                        "rate_limit_per_minute": bad }),
+            )
+            .await;
+        assert!(r.status.is_client_error(), "{bad}: {}", r.status);
+    }
+    let (hook, secret) = demo
+        .register(&receiver.url, &["workflow.submitted"], true)
+        .await;
+    let r = demo
+        .api(
+            Method::PATCH,
+            &format!("{HOOKS}/{hook}"),
+            Some(TOKEN),
+            json!({ "rate_limit_per_minute": 1 }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["webhook"]["rate_limit_per_minute"], 1);
+
+    let agus = demo.user("agus", &["APP_USER"]).await;
+    let mut keys = Vec::new();
+    for amount in [1_000_000, 2_000_000, 3_000_000] {
+        let key = demo.request(amount).await;
+        demo.submit(&agus, &key).await;
+        keys.push(key);
+    }
+    let ran = demo.run_jobs(local_policy()).await;
+    let deferred = ran
+        .iter()
+        .filter(|r| matches!(r, rustapex_jobs::Ran::Deferred(_)))
+        .count();
+    assert_eq!(deferred, 2, "{ran:?}");
+    assert_eq!(receiver.requests().len(), 1, "one request per minute");
+    let waiting: Vec<Value> = demo
+        .deliveries(&hook)
+        .await
+        .into_iter()
+        .filter(|d| d["status"] == "pending")
+        .collect();
+    assert_eq!(waiting.len(), 2);
+    assert!(
+        waiting
+            .iter()
+            .all(|d| d["attempts"] == 0 && d["deferred_until"].is_string()),
+        "{waiting:?}"
+    );
+    let jobs: Vec<(String, i32)> =
+        sqlx::query_as("select status, attempts from jobs where kind = $1 and status = 'queued'")
+            .bind(rustapex_webhooks::DELIVER_JOB)
+            .fetch_all(&demo.pool)
+            .await
+            .unwrap();
+    assert_eq!(jobs, [("queued".to_owned(), 0), ("queued".to_owned(), 0)]);
+    let trail: i64 = sqlx::query_scalar("select count(*) from job_events where event = 'deferred'")
+        .fetch_one(&demo.pool)
+        .await
+        .unwrap();
+    assert_eq!(trail, 2);
+
+    // A ping tests the endpoint at once: the rate limit does not apply to it.
+    let ping = demo
+        .api(
+            Method::POST,
+            &format!("{HOOKS}/{hook}/ping"),
+            Some(TOKEN),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(ping.status, StatusCode::ACCEPTED, "{}", ping.json);
+    demo.run_jobs(local_policy()).await;
+    assert_eq!(receiver.requests().len(), 2);
+
+    // A minute later the next delivery goes, another minute later the last.
+    let_time_pass(&demo.pool, 61).await;
+    demo.run_jobs(local_policy()).await;
+    assert_eq!(receiver.requests().len(), 3);
+    let_time_pass(&demo.pool, 61).await;
+    demo.run_jobs(local_policy()).await;
+    let got = receiver.requests();
+    assert_eq!(got.len(), 4);
+    let sent: Vec<String> = got
+        .iter()
+        .map(|r| verified(r, &secret))
+        .filter(|b| b["type"] == "workflow.submitted")
+        .map(|b| b["data"]["key"].as_str().unwrap().to_owned())
+        .collect();
+    let mut expected = keys.clone();
+    let mut actual = sent.clone();
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected, "every event arrives once");
+    let delivered = demo.deliveries(&hook).await;
+    assert!(
+        delivered.iter().all(|d| d["status"] == "delivered"
+            && d["attempts"] == 1
+            && d["deferred_until"].is_null()),
+        "{delivered:?}"
+    );
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn the_daily_clean_up_deletes_old_deliveries(pool: PgPool) {
+    let demo = Demo::new(pool).await;
+    let receiver = Receiver::start().await;
+    let (hook, _) = demo
+        .register(&receiver.url, &["workflow.submitted"], true)
+        .await;
+    for _ in 0..2 {
+        let r = demo
+            .api(
+                Method::POST,
+                &format!("{HOOKS}/{hook}/ping"),
+                Some(TOKEN),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.json);
+    }
+    demo.run_jobs(local_policy()).await;
+    assert_eq!(demo.deliveries(&hook).await.len(), 2);
+    sqlx::query(
+        "update webhook_deliveries set updated_at = now() - interval '31 days'
+          where id = (select id from webhook_deliveries order by created_at limit 1)",
+    )
+    .execute(&demo.pool)
+    .await
+    .unwrap();
+
+    let state = AppState::builder(demo.pool.clone())
+        .outbound(local_policy())
+        .build();
+    let worker =
+        rustapex_server::jobs::worker(&state, &rustapex_server::jobs::JobOptions::default());
+    assert!(
+        worker
+            .kinds()
+            .contains(&rustapex_webhooks::PRUNE_JOB.to_owned())
+    );
+    worker
+        .tick_schedules(time::OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert_eq!(
+        demo.queued(rustapex_webhooks::PRUNE_JOB).await,
+        1,
+        "the clean-up is scheduled"
+    );
+    while worker.run_once().await.unwrap() != rustapex_jobs::Ran::Idle {}
+    let left = demo.deliveries(&hook).await;
+    assert_eq!(left.len(), 1, "only the recent delivery is kept");
+    assert_eq!(left[0]["status"], "delivered");
+}

@@ -54,5 +54,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0047](0047-read-and-write-row-policies.md) | Read and write row policies, operators and fixed values | Accepted |
 | [0048](0048-writing-and-process-endpoints.md) | Writing and process REST endpoints run a declared process like a form submit | Accepted |
 | [0049](0049-application-jobs.md) | Application jobs run a declared process on a schedule or from an endpoint | Accepted |
+| [0050](0050-webhook-retention-and-rate-limits.md) | Webhook deliveries are kept for a retention period and sent within a rate limit | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

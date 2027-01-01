@@ -160,13 +160,14 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
             "plugin.invoke".to_owned(),
             "webhook.deliver".to_owned(),
             "webhook.event".to_owned(),
+            "webhook.prune".to_owned(),
             ESCALATE_OVERDUE.to_owned()
         ]
     );
     let now = OffsetDateTime::now_utc();
-    // Escalation every minute, the daily prune and the applications' schedules every 30
-    // seconds; a second replica adds nothing.
-    assert_eq!(w.tick_schedules(now).await.unwrap(), 3);
+    // Escalation every minute, the daily prunes of jobs and webhook deliveries and the
+    // applications' schedules every 30 seconds; a second replica adds nothing.
+    assert_eq!(w.tick_schedules(now).await.unwrap(), 4);
     let other = worker(&state, &JobOptions::default());
     assert_eq!(other.tick_schedules(now).await.unwrap(), 0);
     let mut ran = Vec::new();
@@ -183,6 +184,7 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         [
             APP_JOB_SCHEDULE.to_owned(),
             PRUNE.to_owned(),
+            "webhook.prune".to_owned(),
             ESCALATE_OVERDUE.to_owned()
         ]
     );
@@ -191,10 +193,10 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         .list(Some(JobStatus::Succeeded), None, None, 10)
         .await
         .unwrap();
-    assert_eq!(done.len(), 3);
+    assert_eq!(done.len(), 4);
 
     // Zero intervals schedule no escalation and no application jobs from this replica, only
-    // the prune.
+    // the two prunes.
     let quiet = worker(
         &state,
         &JobOptions {
@@ -204,5 +206,5 @@ async fn the_server_worker_schedules_and_runs_its_jobs(pool: PgPool) {
         },
     );
     let tomorrow = now + time::Duration::days(1);
-    assert_eq!(quiet.tick_schedules(tomorrow).await.unwrap(), 1);
+    assert_eq!(quiet.tick_schedules(tomorrow).await.unwrap(), 2);
 }

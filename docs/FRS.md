@@ -207,6 +207,10 @@ Webhooks signature (HMAC-SHA256), retried with backoff, and recorded in `webhook
 payloads carry workflow facts, never record data. Outbound requests accept https only, refuse
 loopback, private, link-local (169.254.169.254) and other non-public addresses as literals and
 after DNS, follow no redirects and time out; an optional host allowlist narrows them further.
+Webhook retention and rate limits ✅ (E11-008, ADR-0050). A daily job deletes finished deliveries
+after `RUSTAPEX_WEBHOOK_RETENTION_DAYS` (default 30); pending or retrying ones stay. Each webhook
+receives at most its `rate_limit_per_minute` (1–600, default 60); a delivery over it waits for its
+slot, without using an attempt, and is never dropped.
 
 ## 11. Audit
 
