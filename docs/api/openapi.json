@@ -2878,6 +2878,15 @@
             }
           },
           {
+            "name": "application",
+            "in": "query",
+            "description": "Only the jobs of this application (slug)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "description": "Most rows to return",
@@ -2971,6 +2980,85 @@
             ]
           },
           {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/jobs/{id}/requeue": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Queue a dead job again",
+        "description": "Needs `apps:write`, `jobs:manage` (personal API token scopes, or the signed-in user’s platform roles). Only a dead job can be queued again: due now, its attempts counted afresh. Audited as `job_requeued`.",
+        "operationId": "jobs_requeue",
+        "requestBody": {
+          "description": "Optional `{\"max_attempts\": 1-100}`",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The job, queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not dead"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "api_token": [
+              "apps:write",
+              "jobs:manage"
+            ]
+          },
+          {
+            "csrf": [],
             "session": []
           }
         ],

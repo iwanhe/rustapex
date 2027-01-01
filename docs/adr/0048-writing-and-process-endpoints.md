@@ -44,7 +44,7 @@ reading and writing since ADR-0047, so writes can use them as they are.
 - **Arbitrary SQL or PL/SQL in a process.** Nothing could check row policies or audit it; writes
   stay declarative (ADR-0008).
 - **Queueing application jobs now.** Application-defined jobs do not exist yet (#164, ADR-0026); an
-  endpoint process that enqueues one comes with them.
+  endpoint process that enqueues one comes with them (`enqueue`, ADR-0049).
 
 ## Consequences
 

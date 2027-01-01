@@ -50,5 +50,7 @@ housekeeping. The platform already depends on PostgreSQL, runs several stateless
   platform work (escalation, notifications); bulk data pipelines are out of scope.
 - E11-005 notifications enqueue `mail.*` jobs and get retries, backoff and the trail for free.
 - Job kinds are code, not metadata. Application-defined jobs (Phase 4) will need an
-  authorization model of their own.
-- No admin "retry dead job" action yet: re-enqueue is a follow-up.
+  authorization model of their own: done in ADR-0049 (`app.job`, runs with declared roles or as
+  the caller).
+- No admin "retry dead job" action yet: re-enqueue is a follow-up, done in ADR-0049
+  (`POST /api/v1/jobs/{id}/requeue`, `jobs:manage`).

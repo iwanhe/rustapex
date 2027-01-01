@@ -20,7 +20,7 @@ pub const SYSTEM_ACTOR: &str = "system";
 const MAX_ERROR_CHARS: usize = 2_000;
 
 const JOB_COLUMNS: &str = "id, kind, payload, status, attempts, max_attempts, run_at, dedupe_key, \
-     locked_by, locked_until, last_error, created_at, started_at, finished_at";
+     locked_by, locked_until, last_error, created_at, started_at, finished_at, application_id";
 
 /// A job to add.
 #[derive(Debug, Clone)]
@@ -32,6 +32,8 @@ pub struct NewJob {
     /// One job per key: a second enqueue with the same key adds nothing.
     pub dedupe_key: Option<String>,
     pub max_attempts: i32,
+    /// The application the job belongs to (ADR-0049); it goes with the application.
+    pub application_id: Option<Uuid>,
 }
 
 impl NewJob {
@@ -44,7 +46,15 @@ impl NewJob {
             run_at: None,
             dedupe_key: None,
             max_attempts: 5,
+            application_id: None,
         }
+    }
+
+    /// Marks the job as the application's.
+    #[must_use]
+    pub fn application(mut self, id: Uuid) -> Self {
+        self.application_id = Some(id);
+        self
     }
 
     #[must_use]
@@ -64,6 +74,14 @@ impl NewJob {
         self.max_attempts = max;
         self
     }
+}
+
+/// Who queued a dead job again, for the audit trail.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RequeuedBy<'a> {
+    pub actor: &'a str,
+    pub ip_address: Option<&'a str>,
+    pub correlation_id: Option<&'a str>,
 }
 
 /// Delay before retry `n` (the attempt that failed): `base · 2^(n-1)`, at most `max`.
@@ -297,6 +315,78 @@ impl JobQueue {
         .rows_affected())
     }
 
+    /// Queues a `dead` job again (ADR-0049): due now, its attempts counted afresh, with
+    /// `max_attempts` if given (1–100) or its old budget. Recorded as `requeued` in the trail
+    /// and as `job_requeued` in `audit_logs` under `by`. `NotFound` for an unknown job,
+    /// `Conflict` for one that is not dead (only a dead job is ever queued again).
+    pub async fn requeue(
+        &self,
+        id: Uuid,
+        max_attempts: Option<i32>,
+        by: &RequeuedBy<'_>,
+    ) -> Result<Job, JobError> {
+        if max_attempts.is_some_and(|n| !(1..=100).contains(&n)) {
+            return Err(JobError::Invalid(
+                "max_attempts must be between 1 and 100".to_owned(),
+            ));
+        }
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "select {JOB_COLUMNS} from jobs where id = $1 for update"
+        )))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| JobError::NotFound(format!("unknown job `{id}`")))?;
+        let before = job_from_row(&row)?;
+        if before.status != JobStatus::Dead {
+            return Err(JobError::Conflict(format!(
+                "job `{id}` is {}; only a dead job can be queued again",
+                before.status.as_str()
+            )));
+        }
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "update jobs
+                set status = 'queued', attempts = 0, max_attempts = coalesce($2, max_attempts),
+                    run_at = now(), finished_at = null, locked_by = null, locked_until = null
+              where id = $1
+              returning {JOB_COLUMNS}"
+        )))
+        .bind(id)
+        .bind(max_attempts)
+        .fetch_one(&mut *tx)
+        .await?;
+        let after = job_from_row(&row)?;
+        event(&mut tx, id, before.attempts, "requeued", None, None).await?;
+        sqlx::query(
+            "insert into audit_logs
+                (id, workspace_id, application_id, actor, action, object_type, object_id,
+                 old_data, new_data, ip_address, correlation_id)
+             values ($1, (select workspace_id from applications where id = $2), $2, $3,
+                     'job_requeued', 'job', $4, $5, $6, $7::inet, $8)",
+        )
+        .bind(rustapex_core::new_id())
+        .bind(before.application_id)
+        .bind(by.actor)
+        .bind(id.to_string())
+        .bind(serde_json::json!({
+            "kind": before.kind,
+            "status": before.status.as_str(),
+            "attempts": before.attempts,
+            "error": before.last_error,
+        }))
+        .bind(serde_json::json!({
+            "status": after.status.as_str(),
+            "max_attempts": after.max_attempts,
+        }))
+        .bind(by.ip_address)
+        .bind(by.correlation_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(after)
+    }
+
     /// One job, or `NotFound`.
     pub async fn get(&self, id: Uuid) -> Result<Job, JobError> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -309,21 +399,25 @@ impl JobQueue {
         job_from_row(&row)
     }
 
-    /// The newest jobs, optionally of one status and kind, at most `limit` (1–500).
+    /// The newest jobs, optionally of one status, kind and application, at most `limit`
+    /// (1–500).
     pub async fn list(
         &self,
         status: Option<JobStatus>,
         kind: Option<&str>,
+        application: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<Job>, JobError> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "select {JOB_COLUMNS} from jobs
               where ($1::text is null or status = $1) and ($2::text is null or kind = $2)
+                and ($3::uuid is null or application_id = $3)
               order by created_at desc, id desc
-              limit $3"
+              limit $4"
         )))
         .bind(status.map(JobStatus::as_str))
         .bind(kind)
+        .bind(application)
         .bind(limit.clamp(1, 500))
         .fetch_all(&self.pool)
         .await?;
@@ -388,8 +482,8 @@ pub async fn enqueue_in(
         ));
     }
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "insert into jobs (id, kind, payload, max_attempts, run_at, dedupe_key)
-         values ($1, $2, $3, $4, coalesce($5, now()), $6)
+        "insert into jobs (id, kind, payload, max_attempts, run_at, dedupe_key, application_id)
+         values ($1, $2, $3, $4, coalesce($5, now()), $6, $7)
          on conflict (dedupe_key) where dedupe_key is not null do nothing
          returning {JOB_COLUMNS}"
     )))
@@ -399,6 +493,7 @@ pub async fn enqueue_in(
     .bind(job.max_attempts)
     .bind(job.run_at)
     .bind(&job.dedupe_key)
+    .bind(job.application_id)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
@@ -420,10 +515,12 @@ async fn settle(
     if job.status == JobStatus::Dead {
         event(tx, job.id, job.attempts, "dead", worker, Some(error)).await?;
         sqlx::query(
-            "insert into audit_logs (id, actor, action, object_type, object_id, new_data)
-             values ($1, $2, 'job_dead', 'job', $3, $4)",
+            "insert into audit_logs
+                (id, application_id, actor, action, object_type, object_id, new_data)
+             values ($1, $2, $3, 'job_dead', 'job', $4, $5)",
         )
         .bind(rustapex_core::new_id())
+        .bind(job.application_id)
         .bind(SYSTEM_ACTOR)
         .bind(job.id.to_string())
         .bind(serde_json::json!({
@@ -479,6 +576,7 @@ fn job_from_row(r: &PgRow) -> Result<Job, JobError> {
         created_at: r.try_get("created_at")?,
         started_at: r.try_get("started_at")?,
         finished_at: r.try_get("finished_at")?,
+        application_id: r.try_get("application_id")?,
     })
 }
 

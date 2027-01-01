@@ -97,6 +97,7 @@ describe("saveRowPolicy", () => {
 
   it("leaves a newer document at its version", () => {
     expect(ok(saveRowPolicy(app("1.10"), null, drafts())).schema_version).toBe("1.10");
+    expect(ok(saveRowPolicy(app("1.11"), null, drafts())).schema_version).toBe("1.11");
   });
 
   it("resets an unknown theme when it upgrades past 1.6, as the server's migration does", () => {

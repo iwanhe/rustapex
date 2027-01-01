@@ -35,16 +35,17 @@ use sha2::{Digest, Sha256};
 pub use model::ApplicationDefinition;
 
 /// The latest metadata schema version; [`upgrade`] produces it.
-pub const SCHEMA_VERSION: &str = "1.10";
+pub const SCHEMA_VERSION: &str = "1.11";
 
 /// Every schema version this crate accepts, oldest first. [`migrate::STEPS`] has one step
 /// between each pair. 1.1 only adds query sources, 1.2 only adds workflows, 1.3 only adds row
 /// policies and user attributes and 1.4 only adds the REST API, so those steps change nothing
 /// but `schema_version`; 1.6 resets a `settings.theme` that named no theme; 1.7 only adds
 /// plugin steps; 1.8 only adds Oracle datasources; 1.9 only adds read and write row policies
-/// and condition operators; 1.10 only adds writing REST endpoints.
+/// and condition operators; 1.10 only adds writing REST endpoints; 1.11 only adds application
+/// jobs and the `enqueue` endpoint process.
 pub const SUPPORTED_SCHEMA_VERSIONS: &[&str] = &[
-    "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10",
+    "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11",
 ];
 
 /// Prefix every datasource `connection_secret` must carry. It separates secrets an application
@@ -238,6 +239,8 @@ fn canonicalize(definition: ApplicationDefinition) -> Result<ValidatedDefinition
 mod display_tests;
 #[cfg(test)]
 mod grid_file_tests;
+#[cfg(test)]
+mod job_tests;
 #[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]

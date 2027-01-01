@@ -53,5 +53,6 @@ Add a new numbered file for every new decision; supersede rather than rewrite ol
 | [0046](0046-migration-report-contract.md) | The migration report is a versioned JSON contract with a schema, an example and a checker | Accepted |
 | [0047](0047-read-and-write-row-policies.md) | Read and write row policies, operators and fixed values | Accepted |
 | [0048](0048-writing-and-process-endpoints.md) | Writing and process REST endpoints run a declared process like a form submit | Accepted |
+| [0049](0049-application-jobs.md) | Application jobs run a declared process on a schedule or from an endpoint | Accepted |
 
 Template: [`0000-template.md`](0000-template.md).

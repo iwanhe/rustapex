@@ -1,4 +1,5 @@
 pub mod ai;
+pub(crate) mod app_jobs;
 pub mod applications;
 pub mod attributes;
 pub mod audit;

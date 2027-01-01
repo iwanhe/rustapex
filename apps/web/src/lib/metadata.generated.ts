@@ -129,7 +129,7 @@ export type OrderBy = {
   direction?: "asc" | "desc";
 }[];
 /**
- * `write` writes one record like a form (roles, row policies, validations and audit, in one transaction): `post` creates it, `put` updates and `delete` deletes the record whose key is the `key` parameter. `workflow` submits a record for approval or cancels its approval (`post`), as the workflow panel does.
+ * `write` writes one record like a form (roles, row policies, validations and audit, in one transaction): `post` creates it, `put` updates and `delete` deletes the record whose key is the `key` parameter. `workflow` submits a record for approval or cancels its approval (`post`), as the workflow panel does. `enqueue` (schema 1.11, `post`) queues an application job with the endpoint's parameters and answers `202` with the job's id; the job runs as the caller.
  */
 export type RestProcess =
   | ({
@@ -165,20 +165,81 @@ export type RestProcess =
       comment?: Identifier;
     } & {
       type: "workflow";
+    })
+  | ({
+      type: "enqueue";
+      /**
+       * Schema 1.11: the application job to queue.
+       */
+      job: Identifier;
+    } & {
+      type: "enqueue";
     });
 /**
  * A colour as `#rrggbb`.
  */
 export type Color = string;
+/**
+ * `write` writes one record like a writing endpoint (`create`, or `update` / `delete` the record whose key is the `key` parameter), with the run's roles and row policies, in one transaction with its audit record. `workflow` submits a record for approval or cancels its approval. `plugin` calls an installed action plugin with inputs from parameters or constants.
+ */
+export type JobProcess =
+  | ({
+      type: "write";
+      operation: "create" | "update" | "delete";
+      datasource: Identifier;
+      schema?: ColumnName;
+      table: ColumnName;
+      primary_key: ColumnName;
+      /**
+       * The parameter that holds the record's key (`update` and `delete`).
+       */
+      key?: Identifier;
+      /**
+       * Column → where its value comes from (`create` and `update`); `username: true` writes `job:<id>` in a scheduled run and the caller's user name in a queued one.
+       */
+      values?: {
+        [k: string]: RestValue;
+      };
+    } & {
+      type: "write";
+    })
+  | ({
+      type: "workflow";
+      workflow: Identifier;
+      action: "submit" | "cancel";
+      /**
+       * The parameter that holds the record's key.
+       */
+      key: Identifier;
+      /**
+       * The parameter that holds the comment, if any.
+       */
+      comment?: Identifier;
+    } & {
+      type: "workflow";
+    })
+  | ({
+      type: "plugin";
+      plugin: PluginId;
+      action: Identifier;
+      /**
+       * The action's inputs, each a job parameter or a constant. A parameter is sent only when the plugin was granted `item_values`.
+       */
+      inputs?: {
+        [k: string]: JobInput;
+      };
+    } & {
+      type: "plugin";
+    });
 
 /**
  * Metadata schema v1.7 (1.0 to 1.6 documents remain valid). An application definition is the single source of truth for a RustAPEX application. It is declarative only: no executable code, scripts or raw HTML are accepted.
  */
 export interface RustAPEXApplicationDefinition {
   /**
-   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.
+   * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect, 1.9 adds read and write row policies, 1.10 adds writing REST endpoints, 1.11 adds application jobs and the `enqueue` endpoint process; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10" | "1.11";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -203,6 +264,12 @@ export interface RustAPEXApplicationDefinition {
    * Themes (schema 1.6, E12-002), at most 20: colour, typography and radius tokens, chosen with `application.settings.theme`. Tokens only: no CSS is accepted. Colour pairs must pass WCAG AA contrast (checked on validation).
    */
   themes?: Theme[];
+  /**
+   * Application jobs (schema 1.11, E02-008), at most 50: background work on a `schedule`, run with the job's `roles`, or queued by a writing endpoint whose process is `enqueue`, run as the caller. Only the published version's jobs run; rolling back to a version without a job stops it.
+   *
+   * @maxItems 50
+   */
+  jobs?: Job[];
 }
 export interface Application {
   id: Identifier;
@@ -1293,6 +1360,264 @@ export interface Theme {
    * Corner radius (default: medium).
    */
   radius?: "none" | "small" | "medium" | "large";
+}
+/**
+ * An application job (schema 1.11, ADR-0049).
+ */
+export interface Job {
+  id: Identifier;
+  description?: PlainText;
+  /**
+   * When the job runs: every `every` seconds (60 to 2592000), in slots counted from the Unix epoch, shifted by `offset` seconds. Without a schedule the job runs only when an endpoint queues it.
+   */
+  schedule?: {
+    every: number;
+    offset?: number;
+  };
+  /**
+   * The application roles a scheduled run holds: its row policies apply as to a user with these roles and no attributes. A caller who queues the job needs one of them.
+   *
+   * @minItems 1
+   */
+  roles: [RoleName, ...RoleName[]];
+  /**
+   * The job's inputs, passed by name by the endpoint that queues it. A scheduled job requires none.
+   *
+   * @maxItems 20
+   */
+  parameters?:
+    | []
+    | [RestParameter]
+    | [RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter, RestParameter]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ]
+    | [
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter,
+        RestParameter
+      ];
+  /**
+   * Checks on the parameters before the process runs; `item` names a parameter.
+   */
+  validations?: Validation[];
+  /**
+   * Attempts before a failing run is dead: 1 to 10. Default 1 for a scheduled run (the next slot follows), 3 for a queued run.
+   */
+  max_attempts?: number;
+  process: JobProcess;
+}
+/**
+ * One input of a plugin job: a job parameter or a constant, never both.
+ */
+export interface JobInput {
+  parameter?: Identifier;
+  value?: string | number | boolean;
 }
 /**
  * One SELECT statement in an explicit dialect. Parsed and validated: no DDL/DML, no multiple statements, and only `:P<page>_<ITEM>` bind variables that name items on the same page, and `:APP_USER` (the signed-in user's name).

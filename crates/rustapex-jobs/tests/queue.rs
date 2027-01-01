@@ -3,7 +3,8 @@
 
 use async_trait::async_trait;
 use rustapex_jobs::{
-    Backoff, Job, JobError, JobHandler, JobQueue, JobStatus, NewJob, Ran, Schedule, Worker,
+    Backoff, Job, JobError, JobHandler, JobQueue, JobStatus, NewJob, Ran, RequeuedBy, Schedule,
+    Worker,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -522,11 +523,87 @@ async fn pruning_removes_old_succeeded_jobs_only(pool: PgPool) {
         q.get(kept).await.unwrap();
     }
     // Listing filters by status and kind, newest first.
-    let deads = q.list(Some(JobStatus::Dead), None, 50).await.unwrap();
+    let deads = q.list(Some(JobStatus::Dead), None, None, 50).await.unwrap();
     assert_eq!(deads.iter().map(|j| j.id).collect::<Vec<_>>(), [dead.id]);
-    let oks = q.list(None, Some("ok"), 50).await.unwrap();
+    let oks = q.list(None, Some("ok"), None, 50).await.unwrap();
     assert_eq!(
         oks.iter().map(|j| j.id).collect::<Vec<_>>(),
         [queued.id, recent.id]
     );
+}
+
+const ADMIN: RequeuedBy<'static> = RequeuedBy {
+    actor: "admin",
+    ip_address: Some("10.0.0.9"),
+    correlation_id: Some("req-1"),
+};
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_dead_job_is_queued_again_and_audited(pool: PgPool) {
+    let q = immediate(pool.clone());
+    let counter = Arc::new(Counter {
+        fail_first: 2,
+        ..Counter::default()
+    });
+    let w = Worker::new(q.clone(), "w").handle("flaky", counter.clone());
+    let job = q
+        .enqueue(NewJob::new("flaky", json!({})).attempts(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.application_id, None);
+    while w.run_once().await.unwrap() != Ran::Idle {}
+    assert_eq!(q.get(job.id).await.unwrap().status, JobStatus::Dead);
+
+    // Only a dead job can be queued again, and the budget stays in range.
+    let live = q
+        .enqueue(NewJob::new("other", json!({})))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        q.requeue(live.id, None, &ADMIN).await,
+        Err(JobError::Conflict(_))
+    ));
+    assert!(matches!(
+        q.requeue(Uuid::nil(), None, &ADMIN).await,
+        Err(JobError::NotFound(_))
+    ));
+    assert!(matches!(
+        q.requeue(job.id, Some(0), &ADMIN).await,
+        Err(JobError::Invalid(_))
+    ));
+
+    let again = q.requeue(job.id, Some(3), &ADMIN).await.unwrap();
+    assert_eq!(again.status, JobStatus::Queued);
+    assert_eq!((again.attempts, again.max_attempts), (0, 3));
+    // A second requeue of the same job is refused while it is queued.
+    assert!(matches!(
+        q.requeue(job.id, None, &ADMIN).await,
+        Err(JobError::Conflict(_))
+    ));
+    assert!(matches!(w.run_once().await.unwrap(), Ran::Succeeded(_)));
+    assert_eq!(
+        trail(&q, job.id).await,
+        [
+            "enqueued",
+            "started",
+            "retry",
+            "started",
+            "dead",
+            "requeued",
+            "started",
+            "succeeded"
+        ]
+    );
+    let audit: (String, serde_json::Value) = sqlx::query_as(
+        "select actor, old_data from audit_logs where action = 'job_requeued' and object_id = $1",
+    )
+    .bind(job.id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit.0, "admin");
+    assert_eq!(audit.1["attempts"], 2);
+    assert_eq!(audit.1["error"], "boom 2");
 }

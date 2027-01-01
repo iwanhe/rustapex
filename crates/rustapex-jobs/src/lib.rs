@@ -12,7 +12,8 @@
 //! - A failed job is retried with exponential backoff until `max_attempts`, then it is `dead`
 //!   (also written to `audit_logs`). [`JobQueue::reap_expired`] gives back jobs whose worker
 //!   vanished.
-//! - Every transition is in the `job_events` trail.
+//! - Every transition is in the `job_events` trail. [`JobQueue::requeue`] gives a dead job
+//!   back to the queue, audited (ADR-0049).
 //! - [`Worker`] runs registered [`JobHandler`]s; [`Schedule`] enqueues recurring jobs.
 //!
 //! Delivery is exactly once while workers stay up. A crashed worker's job runs again after its
@@ -27,7 +28,9 @@ use serde_json::Value as Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-pub use queue::{Backoff, JobQueue, MAX_PAYLOAD_BYTES, NewJob, SYSTEM_ACTOR, enqueue_in};
+pub use queue::{
+    Backoff, JobQueue, MAX_PAYLOAD_BYTES, NewJob, RequeuedBy, SYSTEM_ACTOR, enqueue_in,
+};
 pub use schedule::Schedule;
 pub use worker::{JobHandler, Ran, Worker};
 
@@ -91,6 +94,8 @@ pub struct Job {
     pub started_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub finished_at: Option<OffsetDateTime>,
+    /// The application the job belongs to, if any (ADR-0049).
+    pub application_id: Option<Uuid>,
 }
 
 /// One entry of a job's trail.
@@ -99,7 +104,7 @@ pub struct JobEvent {
     pub id: i64,
     pub job_id: Uuid,
     pub attempt: i32,
-    /// `enqueued`, `started`, `succeeded`, `retry`, `expired` or `dead`.
+    /// `enqueued`, `started`, `succeeded`, `retry`, `expired`, `dead` or `requeued`.
     pub event: String,
     pub worker: Option<String>,
     pub error: Option<String>,
@@ -114,6 +119,9 @@ pub enum JobError {
     Invalid(String),
     #[error("{0}")]
     NotFound(String),
+    /// The job is not in a state that allows the request (queueing a live job again).
+    #[error("{0}")]
+    Conflict(String),
     /// The worker no longer holds the job: its lease expired and another claim took over, or
     /// the job already finished. The result is discarded.
     #[error("job {0} is no longer held by this worker")]

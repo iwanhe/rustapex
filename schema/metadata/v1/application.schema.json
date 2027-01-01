@@ -8,8 +8,8 @@
   "required": ["schema_version", "application", "pages"],
   "properties": {
     "schema_version": {
-      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.",
-      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10"]
+      "description": "Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect, 1.9 adds read and write row policies, 1.10 adds writing REST endpoints, 1.11 adds application jobs and the `enqueue` endpoint process; every older document is also valid in a newer version.",
+      "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"]
     },
     "application": { "$ref": "#/$defs/application" },
     "datasources": {
@@ -38,6 +38,12 @@
       "description": "Themes (schema 1.6, E12-002), at most 20: colour, typography and radius tokens, chosen with `application.settings.theme`. Tokens only: no CSS is accepted. Colour pairs must pass WCAG AA contrast (checked on validation).",
       "type": "array",
       "items": { "$ref": "#/$defs/theme" }
+    },
+    "jobs": {
+      "description": "Application jobs (schema 1.11, E02-008), at most 50: background work on a `schedule`, run with the job's `roles`, or queued by a writing endpoint whose process is `enqueue`, run as the caller. Only the published version's jobs run; rolling back to a version without a job stops it.",
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/job" }
     }
   },
   "$defs": {
@@ -811,7 +817,7 @@
       }
     },
     "rest_process": {
-      "description": "`write` writes one record like a form (roles, row policies, validations and audit, in one transaction): `post` creates it, `put` updates and `delete` deletes the record whose key is the `key` parameter. `workflow` submits a record for approval or cancels its approval (`post`), as the workflow panel does.",
+      "description": "`write` writes one record like a form (roles, row policies, validations and audit, in one transaction): `post` creates it, `put` updates and `delete` deletes the record whose key is the `key` parameter. `workflow` submits a record for approval or cancels its approval (`post`), as the workflow panel does. `enqueue` (schema 1.11, `post`) queues an application job with the endpoint's parameters and answers `202` with the job's id; the job runs as the caller.",
       "type": "object",
       "required": ["type"],
       "oneOf": [
@@ -853,8 +859,138 @@
               "$ref": "#/$defs/identifier"
             }
           }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "job"],
+          "properties": {
+            "type": { "const": "enqueue" },
+            "job": {
+              "description": "Schema 1.11: the application job to queue.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
         }
       ]
+    },
+    "job": {
+      "description": "An application job (schema 1.11, ADR-0049).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "roles", "process"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "description": { "$ref": "#/$defs/plain_text" },
+        "schedule": {
+          "description": "When the job runs: every `every` seconds (60 to 2592000), in slots counted from the Unix epoch, shifted by `offset` seconds. Without a schedule the job runs only when an endpoint queues it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["every"],
+          "properties": {
+            "every": { "type": "integer", "minimum": 60, "maximum": 2592000 },
+            "offset": { "type": "integer", "minimum": 0, "maximum": 2591999 }
+          }
+        },
+        "roles": {
+          "description": "The application roles a scheduled run holds: its row policies apply as to a user with these roles and no attributes. A caller who queues the job needs one of them.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/role_name" }
+        },
+        "parameters": {
+          "description": "The job's inputs, passed by name by the endpoint that queues it. A scheduled job requires none.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/rest_parameter" }
+        },
+        "validations": {
+          "description": "Checks on the parameters before the process runs; `item` names a parameter.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/validation" }
+        },
+        "max_attempts": {
+          "description": "Attempts before a failing run is dead: 1 to 10. Default 1 for a scheduled run (the next slot follows), 3 for a queued run.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "process": { "$ref": "#/$defs/job_process" }
+      }
+    },
+    "job_process": {
+      "description": "`write` writes one record like a writing endpoint (`create`, or `update` / `delete` the record whose key is the `key` parameter), with the run's roles and row policies, in one transaction with its audit record. `workflow` submits a record for approval or cancels its approval. `plugin` calls an installed action plugin with inputs from parameters or constants.",
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["type", "operation", "datasource", "table", "primary_key"],
+          "properties": {
+            "type": { "const": "write" },
+            "operation": { "enum": ["create", "update", "delete"] },
+            "datasource": { "$ref": "#/$defs/identifier" },
+            "schema": { "$ref": "#/$defs/column_name" },
+            "table": { "$ref": "#/$defs/column_name" },
+            "primary_key": { "$ref": "#/$defs/column_name" },
+            "key": {
+              "description": "The parameter that holds the record's key (`update` and `delete`).",
+              "$ref": "#/$defs/identifier"
+            },
+            "values": {
+              "description": "Column → where its value comes from (`create` and `update`); `username: true` writes `job:<id>` in a scheduled run and the caller's user name in a queued one.",
+              "type": "object",
+              "maxProperties": 50,
+              "propertyNames": { "$ref": "#/$defs/column_name" },
+              "additionalProperties": { "$ref": "#/$defs/rest_value" }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "workflow", "action", "key"],
+          "properties": {
+            "type": { "const": "workflow" },
+            "workflow": { "$ref": "#/$defs/identifier" },
+            "action": { "enum": ["submit", "cancel"] },
+            "key": {
+              "description": "The parameter that holds the record's key.",
+              "$ref": "#/$defs/identifier"
+            },
+            "comment": {
+              "description": "The parameter that holds the comment, if any.",
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "plugin", "action"],
+          "properties": {
+            "type": { "const": "plugin" },
+            "plugin": { "$ref": "#/$defs/plugin_id" },
+            "action": { "$ref": "#/$defs/identifier" },
+            "inputs": {
+              "description": "The action's inputs, each a job parameter or a constant. A parameter is sent only when the plugin was granted `item_values`.",
+              "type": "object",
+              "maxProperties": 50,
+              "propertyNames": { "$ref": "#/$defs/identifier" },
+              "additionalProperties": { "$ref": "#/$defs/job_input" }
+            }
+          }
+        }
+      ]
+    },
+    "job_input": {
+      "description": "One input of a plugin job: a job parameter or a constant, never both.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "parameter": { "$ref": "#/$defs/identifier" },
+        "value": { "type": ["string", "number", "boolean"] }
+      }
     },
     "rest_value": {
       "description": "Where a written column's value comes from: exactly one of a parameter, a fixed value or the caller's user name.",

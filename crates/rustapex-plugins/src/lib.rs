@@ -13,13 +13,17 @@
 //! granted: page item values with `item_values`, the signed-in user with `user_identity`.
 //! Both are checked when an application is published ([`check_steps`]), when the step runs
 //! ([`invocations_for`]) and again before every request ([`PluginStore::outgoing`]).
+//!
+//! An application job (schema 1.11, ADR-0049) may call a plugin action too: its `plugin`
+//! process is checked on publish ([`check_jobs`]) and queues one invocation per run
+//! ([`job_invocation`]), with the job's parameters as the bound inputs.
 
 mod manifest;
 mod store;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rustapex_metadata::model::{ActionStepType, ApplicationDefinition, Page};
+use rustapex_metadata::model::{ActionStepType, ApplicationDefinition, JobProcess, Page};
 use rustapex_metadata::{Issue, IssueKind};
 use serde_json::{Value as Json, json};
 use time::OffsetDateTime;
@@ -67,10 +71,10 @@ impl From<rustapex_jobs::JobError> for PluginError {
     }
 }
 
-/// The plugin ids the definition's plugin steps name.
+/// The plugin ids the definition's plugin steps and plugin jobs name.
 #[must_use]
 pub fn referenced_plugins(def: &ApplicationDefinition) -> Vec<String> {
-    let ids: BTreeSet<&str> = def
+    let mut ids: BTreeSet<&str> = def
         .pages
         .iter()
         .flat_map(|p| &p.actions)
@@ -78,6 +82,10 @@ pub fn referenced_plugins(def: &ApplicationDefinition) -> Vec<String> {
         .filter(|s| s.kind == ActionStepType::Plugin)
         .filter_map(|s| s.plugin.as_deref())
         .collect();
+    ids.extend(def.jobs.iter().filter_map(|j| match &j.process {
+        JobProcess::Plugin { plugin, .. } => Some(plugin.as_str()),
+        _ => None,
+    }));
     ids.into_iter().map(str::to_owned).collect()
 }
 
@@ -169,6 +177,176 @@ pub fn check_steps(def: &ApplicationDefinition, installed: &HashMap<String, Plug
         }
     }
     issues
+}
+
+/// What publishing needs of the plugin jobs (ADR-0049): as for plugin steps, the plugin is
+/// installed and enabled, offers the action and takes the inputs given (required ones included,
+/// constants of the right type), and an input bound to a job parameter needs `item_values`.
+#[must_use]
+pub fn check_jobs(def: &ApplicationDefinition, installed: &HashMap<String, Plugin>) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for job in &def.jobs {
+        let JobProcess::Plugin {
+            plugin: id,
+            action: action_id,
+            inputs,
+        } = &job.process
+        else {
+            continue;
+        };
+        let ppath = format!("/jobs[{}]/process", job.id);
+        let Some(plugin) = installed.get(id) else {
+            issues.push(plugin_issue(
+                format!("{ppath}/plugin"),
+                format!("plugin `{id}` is not installed on this server"),
+            ));
+            continue;
+        };
+        if !plugin.enabled {
+            issues.push(plugin_issue(
+                format!("{ppath}/plugin"),
+                format!("plugin `{id}` is disabled on this server"),
+            ));
+        }
+        let Some(spec) = plugin.manifest.action(action_id) else {
+            issues.push(plugin_issue(
+                format!("{ppath}/action"),
+                format!(
+                    "plugin `{id}` {} has no action `{action_id}`",
+                    plugin.version
+                ),
+            ));
+            continue;
+        };
+        for (name, input) in inputs {
+            let ipath = format!("{ppath}/inputs/{name}");
+            let Some(want) = spec.input(name) else {
+                issues.push(plugin_issue(
+                    ipath,
+                    format!("action `{action_id}` of `{id}` takes no input `{name}`"),
+                ));
+                continue;
+            };
+            if input.parameter.is_some() && !plugin.has(PluginPermission::ItemValues) {
+                issues.push(plugin_issue(
+                    format!("{ipath}/parameter"),
+                    format!(
+                        "plugin `{id}` is not granted `item_values`, so it cannot receive job parameters"
+                    ),
+                ));
+            }
+            if let Some(value) = &input.value
+                && let Err(e) = want.coerce(value)
+            {
+                issues.push(plugin_issue(format!("{ipath}/value"), e));
+            }
+        }
+        for want in spec.inputs.iter().filter(|i| i.required) {
+            if !inputs.contains_key(&want.name) {
+                issues.push(plugin_issue(
+                    format!("{ppath}/inputs"),
+                    format!("action `{action_id}` of `{id}` needs input `{}`", want.name),
+                ));
+            }
+        }
+    }
+    issues
+}
+
+/// One run of an application job, for [`job_invocation`].
+#[derive(Debug, Clone)]
+pub struct JobRun<'a> {
+    pub application_id: Uuid,
+    pub application: &'a str,
+    /// The job's id in the metadata.
+    pub job: &'a str,
+    /// Who runs it: `job:<id>` for a scheduled run, the caller for a queued one.
+    pub user: Submitter<'a>,
+    /// The job's parameters, checked and typed.
+    pub parameters: &'a BTreeMap<String, Json>,
+}
+
+/// The invocation one run of a plugin job queues, or why none can be sent: the plugin is
+/// gone or disabled, the action or an input no longer fits, or a job parameter would go to a
+/// plugin no longer granted `item_values`. The run fails with that reason.
+pub fn job_invocation(
+    run: &JobRun<'_>,
+    process: &JobProcess,
+    installed: &HashMap<String, Plugin>,
+) -> Result<NewInvocation, String> {
+    let JobProcess::Plugin {
+        plugin: id,
+        action: action_id,
+        inputs: given,
+    } = process
+    else {
+        return Err("not a plugin process".to_owned());
+    };
+    let plugin = installed
+        .get(id)
+        .filter(|p| p.enabled)
+        .ok_or_else(|| format!("plugin `{id}` is not installed or is disabled"))?;
+    let spec = plugin
+        .manifest
+        .action(action_id)
+        .ok_or_else(|| format!("plugin `{id}` has no action `{action_id}`"))?;
+    let mut needs = BTreeSet::from([PluginPermission::OutboundHttp]);
+    let mut inputs = serde_json::Map::new();
+    for (name, input) in given {
+        let want = spec
+            .input(name)
+            .ok_or_else(|| format!("action `{action_id}` of `{id}` takes no input `{name}`"))?;
+        let raw = match (&input.parameter, &input.value) {
+            (Some(p), _) => {
+                needs.insert(PluginPermission::ItemValues);
+                if !plugin.has(PluginPermission::ItemValues) {
+                    return Err(format!("plugin `{id}` is not granted `item_values`"));
+                }
+                run.parameters.get(p).cloned().unwrap_or(Json::Null)
+            }
+            (None, Some(v)) => v.clone(),
+            (None, None) => Json::Null,
+        };
+        inputs.insert(name.clone(), want.coerce(&raw)?);
+    }
+    if let Some(missing) = spec
+        .inputs
+        .iter()
+        .find(|i| i.required && inputs.get(&i.name).is_none_or(Json::is_null))
+    {
+        return Err(format!("required input `{}` is empty", missing.name));
+    }
+    let mut data = json!({
+        "plugin": id,
+        "plugin_version": plugin.version,
+        "action": action_id,
+        "inputs": inputs,
+        "application": run.application,
+        "job": run.job,
+        "operation": "job",
+    });
+    if plugin.has(PluginPermission::UserIdentity) {
+        needs.insert(PluginPermission::UserIdentity);
+        if let Some(map) = data.as_object_mut() {
+            map.insert(
+                "user".to_owned(),
+                json!({ "username": run.user.username, "email": run.user.email }),
+            );
+        }
+    }
+    Ok(NewInvocation {
+        plugin_id: id.clone(),
+        action: action_id.clone(),
+        application_id: run.application_id,
+        page_id: format!("job:{}", run.job),
+        payload: json!({
+            "type": EVENT_TYPE,
+            "timestamp": OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default(),
+            "data": data,
+        }),
+        created_by: run.user.username.to_owned(),
+        needs,
+    })
 }
 
 /// The permission a bound input needs: `user_identity` for `APP_USER`, else `item_values`.

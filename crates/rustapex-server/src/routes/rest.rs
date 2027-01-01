@@ -58,7 +58,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub mod openapi;
-mod write;
+pub(in crate::routes) mod write;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()

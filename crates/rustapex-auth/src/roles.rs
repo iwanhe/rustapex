@@ -121,10 +121,14 @@ pub enum Permission {
     /// saving the result also needs `apps:write`, and nothing AI drafts is published by AI.
     #[serde(rename = "ai:generate")]
     AiGenerate,
+    /// Queue a dead background job again (E02-008, ADR-0049). Reading jobs needs only
+    /// `apps:read`; giving a job another run is audited.
+    #[serde(rename = "jobs:manage")]
+    JobsManage,
 }
 
 impl Permission {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::AppsRead,
         Self::AppsWrite,
         Self::RolesManage,
@@ -135,6 +139,7 @@ impl Permission {
         Self::DeploymentsApprove,
         Self::PluginsManage,
         Self::AiGenerate,
+        Self::JobsManage,
     ];
 
     /// Permissions every user holds, whatever their platform roles.
@@ -153,6 +158,7 @@ impl Permission {
             Self::DeploymentsApprove => "deployments:approve",
             Self::PluginsManage => "plugins:manage",
             Self::AiGenerate => "ai:generate",
+            Self::JobsManage => "jobs:manage",
         }
     }
 }

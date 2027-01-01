@@ -738,3 +738,99 @@ async fn only_plugin_managers_change_plugins(pool: PgPool) {
     let r = app.api(Method::GET, PLUGIN, Some(TOKEN), Value::Null).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+/// The contact page and a weekly plugin job (schema 1.11, ADR-0049) whose `to` input is the
+/// job parameter `to` when `bound`, else a constant.
+fn with_job(bound: bool) -> Value {
+    let mut doc = definition(
+        json!({ "to": { "value": "+62811000111" }, "text": { "value": "Welcome to Contacts!" } }),
+    );
+    doc["schema_version"] = json!("1.11");
+    let to = if bound {
+        json!({ "parameter": "to" })
+    } else {
+        json!({ "value": "+62811000999" })
+    };
+    doc["jobs"] = json!([ {
+        "id": "weekly_reminder",
+        "schedule": { "every": 604_800 },
+        "roles": ["APP_USER"],
+        "parameters": [ { "name": "to", "type": "string" } ],
+        "process": {
+            "type": "plugin", "plugin": "example.notify", "action": "send_whatsapp",
+            "inputs": { "to": to, "text": { "value": "Weekly reminder" } }
+        }
+    } ]);
+    doc
+}
+
+#[sqlx::test(migrator = "rustapex_db_postgres::MIGRATOR")]
+async fn a_plugin_job_calls_its_action_on_schedule(pool: PgPool) {
+    let app = App::new(pool.clone()).await;
+    let receiver = Receiver::start().await;
+    let installed = app.install(&receiver.url, &["outbound_http"]).await;
+    assert_eq!(installed.status, StatusCode::CREATED, "{}", installed.json);
+    // A job parameter would go to a plugin not granted `item_values`: refused on publish.
+    let refused = app.publish(with_job(true)).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        refused.json
+    );
+    assert!(
+        refused.json["error"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["path"] == "/jobs[weekly_reminder]/process/inputs/to/parameter"),
+        "{}",
+        refused.json
+    );
+    let saved = app
+        .api(
+            Method::PUT,
+            "/api/v1/applications/contacts/draft",
+            Some(TOKEN),
+            with_job(false),
+        )
+        .await;
+    assert!(saved.status.is_success(), "{}", saved.json);
+    let published = app
+        .api(
+            Method::POST,
+            "/api/v1/applications/contacts/publish",
+            Some(TOKEN),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(published.status, StatusCode::OK, "{}", published.json);
+
+    let state = AppState::builder(pool.clone())
+        .outbound(local_policy())
+        .build();
+    let added = rustapex_server::jobs::schedule_app_jobs(&state, time::OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert_eq!(added, 1);
+    sqlx::query("update jobs set run_at = now() where kind = 'app.job'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.run_jobs().await;
+
+    let requests = receiver.requests();
+    assert_eq!(requests.len(), 1, "one run, one request");
+    let sent: Value = serde_json::from_slice(&requests[0].1).unwrap();
+    let data = &sent["data"];
+    assert_eq!(data["job"], "weekly_reminder");
+    assert_eq!(data["operation"], "job");
+    assert_eq!(
+        data["inputs"],
+        json!({ "to": "+62811000999", "text": "Weekly reminder" })
+    );
+    let invocations = app.invocations().await;
+    assert_eq!(invocations[0]["page_id"], "job:weekly_reminder");
+    assert_eq!(invocations[0]["created_by"], "job:weekly_reminder");
+    assert_eq!(invocations[0]["status"], "delivered");
+}

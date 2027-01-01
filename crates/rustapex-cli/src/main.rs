@@ -3,6 +3,7 @@
 mod apex;
 mod client;
 mod init;
+mod jobs;
 mod package;
 mod plugin;
 
@@ -63,6 +64,10 @@ enum Command {
     /// Action plugins of this server (through the API; changing them needs `plugins:manage`).
     #[command(subcommand)]
     Plugin(plugin::PluginCommand),
+    /// Background jobs of this server: list them, show one, queue a dead one again (through the
+    /// API; requeueing needs `jobs:manage`).
+    #[command(subcommand)]
+    Jobs(jobs::JobsCommand),
     /// Oracle APEX migration: analyse an APEX export (no server needed).
     #[command(subcommand)]
     Apex(apex::ApexCommand),
@@ -407,8 +412,8 @@ enum TokenCommand {
         #[arg(long)]
         name: String,
         /// Scopes (repeatable): apps:read, apps:write, apps:deploy, roles:manage,
-        /// webhooks:manage, plugins:manage, deployments:approve, ai:generate, audit:read,
-        /// data:api.
+        /// webhooks:manage, plugins:manage, deployments:approve, ai:generate, jobs:manage,
+        /// audit:read, data:api.
         /// Default: everything the user may do.
         #[arg(long = "scope")]
         scopes: Vec<String>,
@@ -851,6 +856,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Token(cmd) => token(cmd).await,
         Command::Webhook(cmd) => webhook(cmd).await,
         Command::Plugin(cmd) => plugin::run(cmd).await.map(|()| ExitCode::SUCCESS),
+        Command::Jobs(cmd) => jobs::run(cmd).await.map(|()| ExitCode::SUCCESS),
         Command::Apex(cmd) => apex::run(cmd),
     }
 }
