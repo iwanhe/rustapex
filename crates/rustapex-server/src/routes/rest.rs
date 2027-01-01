@@ -8,6 +8,9 @@
 //! PATCH  /api/v1/rest/{slug}/{resource}/{key}      change the given columns
 //! DELETE /api/v1/rest/{slug}/{resource}/{key}      delete (204)
 //! GET    /api/v1/rest/{slug}/v{version}/{endpoint} custom endpoint over a query (E11-002)
+//! POST   /api/v1/rest/{slug}/v{version}/{endpoint} writing endpoint: create, or a workflow action (E11-007)
+//! PUT    /api/v1/rest/{slug}/v{version}/{endpoint} writing endpoint: update
+//! DELETE /api/v1/rest/{slug}/v{version}/{endpoint} writing endpoint: delete
 //! ```
 //!
 //! Only resources declared in the published metadata's `rest_api` exist, with the operations
@@ -55,12 +58,13 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub mod openapi;
+mod write;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(document))
         .routes(routes!(list, create))
-        .routes(routes!(read, update, remove))
+        .routes(routes!(read, update, remove, run_post, run_put))
 }
 
 /// The caller of a REST call, as a runtime viewer of the published application.
@@ -374,6 +378,12 @@ async fn run_endpoint(
         .ok_or_else(|| {
             ApiError::NotFound(format!("endpoint `{name}` version {version} not found"))
         })?;
+    if !endpoint.method.is_get() {
+        return Err(ApiError::MethodNotAllowed(format!(
+            "endpoint `{name}` version {version} is called with `{}`",
+            endpoint.method.as_str().to_uppercase()
+        )));
+    }
     if !call.viewer.may(Some(&endpoint.authorization)) {
         return Err(call.viewer.denied("endpoint"));
     }
@@ -416,7 +426,9 @@ async fn run_endpoint(
         }
     }
     let request = report_request(&list)?;
-    let source = &endpoint.source;
+    let source = endpoint.source.as_ref().ok_or_else(|| {
+        ApiError::NotFound(format!("endpoint `{name}` version {version} not found"))
+    })?;
     let planned = crate::queries::plan_for(
         state.datasources(),
         def,
@@ -598,10 +610,29 @@ async fn update(
 async fn remove(
     State(state): State<AppState>,
     Path((slug, name, key)): Path<(String, String, String)>,
+    Query(params): Query<Vec<(String, String)>>,
     context: Option<Extension<RequestContext>>,
     headers: HeaderMap,
-) -> ApiResult<StatusCode> {
+    body: Bytes,
+) -> ApiResult<Response> {
     let call = call(&state, &slug, &headers).await?;
+    if let Some(version) = version_segment(&name) {
+        let input = if body.is_empty() {
+            write::Input::Query(&params)
+        } else {
+            write::Input::Body(&headers, &body)
+        };
+        return write::run(
+            &state,
+            &call,
+            context,
+            &key,
+            version,
+            rustapex_metadata::model::RestMethod::Delete,
+            input,
+        )
+        .await;
+    }
     let resource = call.resource(&name, RestOperation::Delete)?;
     let (table, db) = table(&state, &call.record, resource).await?;
     let access = record_access(&call, resource, &table, db.as_ref())?;
@@ -609,7 +640,71 @@ async fn remove(
     access
         .delete(db.as_ref(), &call.audit(&state, context), &pk, None)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/{slug}/{resource}/{key}",
+    tag = "rest",
+    operation_id = "rest_endpoint_post",
+    summary = "Call a writing endpoint that creates a record or runs a workflow action (`/v{version}/{name}`)",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 201, description = "Created", body = Object), (status = 200, description = "Workflow action done", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [], "csrf" = [])),
+)]
+async fn run_post(
+    State(state): State<AppState>,
+    Path((slug, version, name)): Path<(String, String, String)>,
+    context: Option<Extension<RequestContext>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let call = call(&state, &slug, &headers).await?;
+    let version = version_segment(&version)
+        .ok_or_else(|| ApiError::NotFound(format!("endpoint `{name}` not found")))?;
+    write::run(
+        &state,
+        &call,
+        context,
+        &name,
+        version,
+        rustapex_metadata::model::RestMethod::Post,
+        write::Input::Body(&headers, &body),
+    )
+    .await
+}
+
+#[utoipa::path(
+    put,
+    path = "/{slug}/{resource}/{key}",
+    tag = "rest",
+    operation_id = "rest_endpoint_put",
+    summary = "Call a writing endpoint that updates a record (`/v{version}/{name}`)",
+    request_body(content = Object, content_type = "application/json"),
+    responses((status = 200, description = "Updated", body = Object)),
+    security(("api_token" = ["data:api"]), ("session" = [], "csrf" = [])),
+)]
+async fn run_put(
+    State(state): State<AppState>,
+    Path((slug, version, name)): Path<(String, String, String)>,
+    context: Option<Extension<RequestContext>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let call = call(&state, &slug, &headers).await?;
+    let version = version_segment(&version)
+        .ok_or_else(|| ApiError::NotFound(format!("endpoint `{name}` not found")))?;
+    write::run(
+        &state,
+        &call,
+        context,
+        &name,
+        version,
+        rustapex_metadata::model::RestMethod::Put,
+        write::Input::Body(&headers, &body),
+    )
+    .await
 }
 
 /// Percent-encodes a key for a URL path segment (anything but unreserved characters).

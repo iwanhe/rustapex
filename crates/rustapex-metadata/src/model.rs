@@ -41,7 +41,9 @@ pub struct RestApi {
     pub endpoints: Vec<RestEndpoint>,
 }
 
-/// A custom endpoint: `GET /api/v1/rest/{app}/v{version}/{name}` over a query (E11-002).
+/// A custom endpoint: `GET /api/v1/rest/{app}/v{version}/{name}` over a query (E11-002), or,
+/// from schema 1.10, a `POST`, `PUT` or `DELETE` that runs a declared process (E11-007,
+/// ADR-0048).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestEndpoint {
@@ -51,10 +53,101 @@ pub struct RestEndpoint {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deprecated: bool,
-    pub source: QuerySource,
+    /// Schema 1.10. Omitted: `get`.
+    #[serde(default, skip_serializing_if = "RestMethod::is_get")]
+    pub method: RestMethod,
+    /// The query of a `get` endpoint; writing endpoints have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<QuerySource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<RestParameter>,
+    /// Schema 1.10: checks on the parameters of a writing endpoint, like a page's (`item` names
+    /// a parameter).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub validations: Vec<Validation>,
+    /// Schema 1.10: what a writing endpoint does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<RestProcess>,
     pub authorization: Authorization,
+}
+
+/// The HTTP method of a custom endpoint (schema 1.10).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestMethod {
+    #[default]
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+impl RestMethod {
+    #[must_use]
+    pub const fn is_get(&self) -> bool {
+        matches!(self, Self::Get)
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "get",
+            Self::Post => "post",
+            Self::Put => "put",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// What a writing endpoint does (schema 1.10, ADR-0048).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RestProcess {
+    /// Writes one record of a table, as a form does: `post` creates, `put` updates, `delete`
+    /// deletes the record whose primary key is the `key` parameter.
+    Write {
+        datasource: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema: Option<String>,
+        table: String,
+        primary_key: String,
+        /// The parameter that holds the record's key (`put` and `delete`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        /// Column → where its value comes from (`post` and `put`).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        values: BTreeMap<String, RestValue>,
+    },
+    /// Submits a record for approval, or cancels its approval (`post`).
+    Workflow {
+        workflow: String,
+        action: RestWorkflowAction,
+        /// The parameter that holds the record's key.
+        key: String,
+        /// The parameter that holds the comment, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestWorkflowAction {
+    Submit,
+    Cancel,
+}
+
+/// Where a written column's value comes from: exactly one of a parameter, a fixed value or
+/// the caller's user name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestValue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<bool>,
 }
 
 impl RestEndpoint {

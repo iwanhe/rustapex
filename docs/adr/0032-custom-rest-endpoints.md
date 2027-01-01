@@ -40,5 +40,5 @@ reports, with row policies applied by rewriting (ADR-0029).
 
 - The binder learned a second scope: query rendering takes a resolver, so page items and endpoint
   parameters share one implementation (`render_query_with`).
-- Endpoints never write. Writing endpoints and process endpoints are later work; until then writes
-  go through generated resources or pages.
+- Endpoints never write. Writing endpoints and process endpoints came with schema 1.10
+  ([ADR-0048](0048-writing-and-process-endpoints.md)).

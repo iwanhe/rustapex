@@ -109,6 +109,13 @@ pub const STEPS: &[Step] = &[
         breaking: &[],
         apply: unchanged,
     },
+    Step {
+        from: "1.9",
+        to: "1.10",
+        summary: "adds writing REST endpoints (`method`, `process`, `validations`)",
+        breaking: &[],
+        apply: unchanged,
+    },
 ];
 
 /// 1.6 resolves `application.settings.theme` against `themes`; before 1.6 there were none, so

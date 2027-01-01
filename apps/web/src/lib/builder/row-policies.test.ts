@@ -95,6 +95,10 @@ describe("saveRowPolicy", () => {
     expect(def.row_policies?.[1].conditions).toEqual([{ column: "owner", username: true }]);
   });
 
+  it("leaves a newer document at its version", () => {
+    expect(ok(saveRowPolicy(app("1.10"), null, drafts())).schema_version).toBe("1.10");
+  });
+
   it("resets an unknown theme when it upgrades past 1.6, as the server's migration does", () => {
     const old = app("1.5");
     old.application.settings = { theme: "corporate" };

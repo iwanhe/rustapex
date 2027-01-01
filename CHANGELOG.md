@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Writing and process REST endpoints (E11-007, #163, ADR-0048), metadata schema 1.10:
+  - **Methods.** A custom endpoint takes `method: post`, `put` or `delete` and a `process` instead
+    of a query; `get` stays read-only.
+  - **`write`** creates, updates or deletes one record from a JSON body of typed parameters:
+    columns come from a parameter, a fixed value or the caller's user name. Roles, required
+    parameters and `validations` (`422`), then one transaction with row policies for reading and
+    writing (`404` / `403` + `row_denied` audit) and the audit record, like a form submit.
+  - **`workflow`** submits a record for approval or cancels it, with the workflow panel's checks.
+  - OpenAPI operations with request body schemas; publish checks the table and written columns.
+    Queueing application jobs follows with #164.
+
 - Read and write row policies (E07-015, #165 part 1, ADR-0047), metadata schema 1.9:
   - **`applies_to`.** A row policy limits `read`, `write` or both (the default, as before). Users
     read rows every read policy admits and change only those every read and write policy admits.

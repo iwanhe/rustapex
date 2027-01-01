@@ -467,6 +467,37 @@ async fn require_record(
     }
 }
 
+/// A workflow action from a writing REST endpoint (E11-007, ADR-0048): the same checks as the
+/// workflow buttons (a signed-in actor, a record they may change), then submit or cancel.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn rest_action(
+    state: &AppState,
+    app: &crate::metadata_cache::PublishedApp,
+    viewer: &Viewer,
+    context: Context,
+    workflow_id: &str,
+    key: &str,
+    submit: bool,
+    comment: Option<&str>,
+) -> ApiResult<Value> {
+    let def = &app.record.definition;
+    let wf = def
+        .workflow(workflow_id)
+        .ok_or_else(|| ApiError::NotFound(format!("workflow `{workflow_id}` not found")))?;
+    let actor = actor(state, app.application_id, viewer, context).await?;
+    require_record(state, def, viewer, wf, key, Need::Write(&actor)).await?;
+    let outcome = if submit {
+        state
+            .workflows()
+            .submit(app.application_id, &wf.id, key, &actor, comment)
+            .await
+            .map_err(workflow_error)?
+    } else {
+        cancel_record(state, app.application_id, &wf.id, key, &actor, comment).await?
+    };
+    Ok(outcome_body(def, &outcome))
+}
+
 /// Cancels the running instance of a workflow for one record.
 async fn cancel_record(
     state: &AppState,

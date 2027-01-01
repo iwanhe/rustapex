@@ -1293,10 +1293,12 @@ impl Checker<'_> {
                     format!("duplicate endpoint `{}` version {}", e.name, e.version),
                 );
             }
-            if !self.def.datasources.contains_key(&e.source.datasource) {
+            if let Some(source) = &e.source
+                && !self.def.datasources.contains_key(&source.datasource)
+            {
                 self.push(
                     format!("{base}/source/datasource"),
-                    format!("unknown datasource `{}`", e.source.datasource),
+                    format!("unknown datasource `{}`", source.datasource),
                 );
             }
             let mut params = HashSet::new();
@@ -1314,21 +1316,25 @@ impl Checker<'_> {
                     );
                 }
             }
+            self.endpoint_process(e, &base);
+            let Some(source) = &e.source else {
+                continue;
+            };
             let qpath = format!("{base}/source/query");
             if let Some(columns) = self.query(
                 Binds::Endpoint(e),
-                &e.source.datasource,
-                &e.source.query,
+                &source.datasource,
+                &source.query,
                 &qpath,
             ) {
                 let unknown = |c: &String| !columns.contains(c);
-                if let Some(pk) = e.source.primary_key.as_ref().filter(|c| unknown(c)) {
+                if let Some(pk) = source.primary_key.as_ref().filter(|c| unknown(c)) {
                     self.push(
                         format!("{base}/source/primary_key"),
                         format!("column `{pk}` is not selected by the query"),
                     );
                 }
-                for (i, o) in e.source.order_by.iter().enumerate() {
+                for (i, o) in source.order_by.iter().enumerate() {
                     if unknown(&o.column) {
                         self.push(
                             format!("{base}/source/order_by/{i}/column"),
@@ -1337,6 +1343,164 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Writing endpoints (schema 1.10, E11-007, ADR-0048): a `get` endpoint reads its query
+    /// and runs no process; `post`, `put` and `delete` run exactly one process and have no
+    /// query. The process names declared parameters, and its method fits what it does.
+    fn endpoint_process(&mut self, e: &crate::model::RestEndpoint, base: &str) {
+        use crate::model::{RestMethod, RestProcess};
+        let before_1_10 = matches!(
+            self.def.schema_version.as_str(),
+            "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9"
+        );
+        if before_1_10 && (!e.method.is_get() || e.process.is_some() || !e.validations.is_empty()) {
+            self.push(
+                base.to_owned(),
+                "writing endpoints (`method`, `process`, `validations`) need `schema_version: \"1.10\"`",
+            );
+        }
+        let declared: HashSet<&str> = e.parameters.iter().map(|p| p.name.as_str()).collect();
+        let param = |name: &str| declared.contains(name);
+        match (e.method, &e.process, &e.source) {
+            (RestMethod::Get, None, Some(_)) => {}
+            (RestMethod::Get, None, None) => {
+                self.push(
+                    format!("{base}/source"),
+                    "a `get` endpoint needs a query `source`",
+                );
+            }
+            (RestMethod::Get, Some(_), _) => self.push(
+                format!("{base}/process"),
+                "a `get` endpoint only reads; use `post`, `put` or `delete` to run a process",
+            ),
+            (_, None, _) => self.push(
+                format!("{base}/process"),
+                format!("a `{}` endpoint needs a `process`", e.method.as_str()),
+            ),
+            (_, Some(_), Some(_)) => self.push(
+                format!("{base}/source"),
+                "a writing endpoint has no query `source`",
+            ),
+            (method, Some(process), None) => {
+                match process {
+                    RestProcess::Write {
+                        datasource,
+                        key,
+                        values,
+                        primary_key,
+                        ..
+                    } => {
+                        if values.contains_key(primary_key) {
+                            self.push(
+                            format!("{base}/process/values/{primary_key}"),
+                            "the primary key is never written; a `put` or `delete` names the record with `key`",
+                        );
+                        }
+                        if !self.def.datasources.contains_key(datasource) {
+                            self.push(
+                                format!("{base}/process/datasource"),
+                                format!("unknown datasource `{datasource}`"),
+                            );
+                        }
+                        let needs_key = matches!(method, RestMethod::Put | RestMethod::Delete);
+                        match key {
+                        Some(_) if !needs_key => self.push(
+                            format!("{base}/process/key"),
+                            format!("a `{}` endpoint creates a record: it takes no key", method.as_str()),
+                        ),
+                        Some(k) if !param(k) => self.push(
+                            format!("{base}/process/key"),
+                            format!("`{k}` is not a parameter of the endpoint"),
+                        ),
+                        None if needs_key => self.push(
+                            format!("{base}/process/key"),
+                            format!("a `{}` endpoint needs the parameter that holds the record's key", method.as_str()),
+                        ),
+                        _ => {}
+                    }
+                        if method == RestMethod::Delete && !values.is_empty() {
+                            self.push(
+                                format!("{base}/process/values"),
+                                "a `delete` endpoint writes no values",
+                            );
+                        }
+                        if method != RestMethod::Delete && values.is_empty() {
+                            self.push(
+                                format!("{base}/process/values"),
+                                "say which columns the endpoint writes",
+                            );
+                        }
+                        for (column, v) in values {
+                            let path = format!("{base}/process/values/{column}");
+                            let sources = usize::from(v.parameter.is_some())
+                                + usize::from(v.value.is_some())
+                                + usize::from(v.username.is_some());
+                            if sources != 1 {
+                                self.push(
+                                path.clone(),
+                                "a value comes from exactly one of `parameter`, `value` and `username: true`",
+                            );
+                            }
+                            if let Some(p) = &v.parameter
+                                && !param(p)
+                            {
+                                self.push(
+                                    format!("{path}/parameter"),
+                                    format!("`{p}` is not a parameter of the endpoint"),
+                                );
+                            }
+                        }
+                    }
+                    RestProcess::Workflow {
+                        workflow,
+                        key,
+                        comment,
+                        ..
+                    } => {
+                        if method != RestMethod::Post {
+                            self.push(format!("{base}/method"), "a workflow endpoint is a `post`");
+                        }
+                        if self.def.workflow(workflow).is_none() {
+                            self.push(
+                                format!("{base}/process/workflow"),
+                                format!("unknown workflow `{workflow}`"),
+                            );
+                        }
+                        for (field, name) in [("key", Some(key)), ("comment", comment.as_ref())] {
+                            if let Some(n) = name
+                                && !param(n)
+                            {
+                                self.push(
+                                    format!("{base}/process/{field}"),
+                                    format!("`{n}` is not a parameter of the endpoint"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if e.method.is_get() && !e.validations.is_empty() {
+            self.push(
+                format!("{base}/validations"),
+                "validations belong to writing endpoints",
+            );
+        }
+        let mut ids = HashSet::new();
+        for (i, v) in e.validations.iter().enumerate() {
+            let vpath = format!("{base}/validations/{i}");
+            if !ids.insert(v.id.as_str()) {
+                self.push(vpath.clone(), format!("duplicate validation `{}`", v.id));
+            }
+            if !param(&v.item) {
+                self.push(
+                    format!("{vpath}/item"),
+                    format!("`{}` is not a parameter of the endpoint", v.item),
+                );
+            }
+            self.validation(v, &vpath);
         }
     }
 
@@ -2343,7 +2507,9 @@ impl Checker<'_> {
                 }
             }
             for e in &api.endpoints {
-                if read_only(&e.source.datasource) {
+                if let Some(source) = &e.source
+                    && read_only(&source.datasource)
+                {
                     self.push(
                         format!(
                             "/rest_api/endpoints[{}/v{}]/source/datasource",
@@ -2351,8 +2517,19 @@ impl Checker<'_> {
                         ),
                         refused(
                             "a REST endpoint (not available on Oracle yet)",
-                            &e.source.datasource,
+                            &source.datasource,
                         ),
+                    );
+                }
+                if let Some(crate::model::RestProcess::Write { datasource, .. }) = &e.process
+                    && read_only(datasource)
+                {
+                    self.push(
+                        format!(
+                            "/rest_api/endpoints[{}/v{}]/process/datasource",
+                            e.name, e.version
+                        ),
+                        refused("a writing REST endpoint", datasource),
                     );
                 }
             }

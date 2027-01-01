@@ -242,11 +242,12 @@ function build(definition: Definition, input: PolicyInput): Built {
   return { ok: true, policy, needs19 };
 }
 
-const VERSIONS = ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"];
+const VERSIONS = ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10"];
 
 /**
- * Moves a document to schema 1.9 as `rustapex_metadata::upgrade` would: the one step that
- * changes data (1.5 → 1.6) resets a `settings.theme` that named no theme.
+ * Moves a document older than 1.9 to schema 1.9 as `rustapex_metadata::upgrade` would: the one
+ * step that changes data (1.5 → 1.6) resets a `settings.theme` that named no theme. A newer
+ * document is left as it is.
  */
 function upgradeTo19(definition: Definition): void {
   const at = VERSIONS.indexOf(definition.schema_version);

@@ -129,6 +129,44 @@ export type OrderBy = {
   direction?: "asc" | "desc";
 }[];
 /**
+ * `write` writes one record like a form (roles, row policies, validations and audit, in one transaction): `post` creates it, `put` updates and `delete` deletes the record whose key is the `key` parameter. `workflow` submits a record for approval or cancels its approval (`post`), as the workflow panel does.
+ */
+export type RestProcess =
+  | ({
+      type: "write";
+      datasource: Identifier;
+      schema?: ColumnName;
+      table: ColumnName;
+      primary_key: ColumnName;
+      /**
+       * The parameter that holds the record's key (`put` and `delete`).
+       */
+      key?: Identifier;
+      /**
+       * Column → where its value comes from (`post` and `put`).
+       */
+      values?: {
+        [k: string]: RestValue;
+      };
+    } & {
+      type: "write";
+    })
+  | ({
+      type: "workflow";
+      workflow: Identifier;
+      action: "submit" | "cancel";
+      /**
+       * The parameter that holds the record's key.
+       */
+      key: Identifier;
+      /**
+       * The parameter that holds the comment, if any.
+       */
+      comment?: Identifier;
+    } & {
+      type: "workflow";
+    });
+/**
  * A colour as `#rrggbb`.
  */
 export type Color = string;
@@ -140,7 +178,7 @@ export interface RustAPEXApplicationDefinition {
   /**
    * Version of this metadata schema the document conforms to. 1.1 adds query sources, 1.2 adds workflows, 1.3 adds row policies and user attributes, 1.4 adds the REST API, 1.5 adds editable grids and file items, 1.6 adds charts, KPIs, cards, tabs, modals, aggregate queries and themes, 1.7 adds plugin steps in dynamic actions, 1.8 adds read-only Oracle datasources and the `oracle` SQL dialect; every older document is also valid in a newer version.
    */
-  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9";
+  schema_version: "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "1.8" | "1.9" | "1.10";
   application: Application;
   /**
    * Named datasources. Connection details are never stored here, only the name of a secret supplied by the environment.
@@ -938,7 +976,7 @@ export interface TableSource {
   page_size?: number;
 }
 /**
- * A custom read-only endpoint over a query (E11-002): `GET /api/v1/rest/{app}/v{version}/{name}`. Its parameters come from the query string and are bound by name (`:department`), never written into the SQL. Several versions of an endpoint can be published side by side.
+ * A custom endpoint (E11-002): `GET /api/v1/rest/{app}/v{version}/{name}` over a query, whose parameters come from the query string and are bound by name (`:department`), never written into the SQL. From schema 1.10 (E11-007) a `post`, `put` or `delete` endpoint runs a `process` with parameters from a JSON body, checked like a form submit. Several versions of an endpoint can be published side by side.
  */
 export interface RestEndpoint {
   name: Identifier;
@@ -948,7 +986,14 @@ export interface RestEndpoint {
    * Still served, marked deprecated in the OpenAPI document and with a `Deprecation` header.
    */
   deprecated?: boolean;
-  source: QuerySource;
+  /**
+   * Schema 1.10. `get` (the default) reads `source`; `post` creates (or runs a workflow action), `put` updates and `delete` deletes through `process`.
+   */
+  method?: "get" | "post" | "put" | "delete";
+  /**
+   * The query of a `get` endpoint. Writing endpoints have none.
+   */
+  source?: QuerySource;
   /**
    * @maxItems 20
    */
@@ -1170,6 +1215,14 @@ export interface RestEndpoint {
         RestParameter
       ];
   /**
+   * Schema 1.10: checks on the parameters of a writing endpoint, as on a page; `item` names a parameter. A failure answers `422`.
+   */
+  validations?: Validation[];
+  /**
+   * Schema 1.10: what a `post`, `put` or `delete` endpoint does.
+   */
+  process?: RestProcess;
+  /**
    * Roles that may call the endpoint.
    */
   authorization: Authorization;
@@ -1188,13 +1241,21 @@ export interface QuerySource {
   page_size?: number;
 }
 /**
- * A query-string parameter of a custom endpoint, bound as `:name` in its query.
+ * A parameter of a custom endpoint: from the query string, bound as `:name` in its query, or, for a writing endpoint, a member of its JSON body.
  */
 export interface RestParameter {
   name: Identifier;
   type: "string" | "integer" | "number" | "boolean" | "date";
   required?: boolean;
   description?: PlainText;
+}
+/**
+ * Where a written column's value comes from: exactly one of a parameter, a fixed value or the caller's user name.
+ */
+export interface RestValue {
+  parameter?: Identifier;
+  value?: string | number | boolean;
+  username?: true;
 }
 /**
  * A theme (schema 1.6, E12-002): tokens only, no CSS.

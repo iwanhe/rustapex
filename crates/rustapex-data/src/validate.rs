@@ -148,6 +148,36 @@ impl RuleSet {
         Self { rules }
     }
 
+    /// Rules of a writing REST endpoint (E11-007): its `validations`, whose `item` names a
+    /// parameter, and an implied `required` rule for each required parameter, first.
+    #[must_use]
+    pub fn for_parameters(validations: &[Validation], required: &[&str]) -> Self {
+        let mut rules: Vec<Rule> = required
+            .iter()
+            .map(|name| Rule {
+                id: format!("{name}_required"),
+                item: (*name).to_owned(),
+                label: humanize(name),
+                kind: ValidationType::Required,
+                check: Check::Required,
+                message: None,
+            })
+            .collect();
+        for v in validations {
+            if let Some(check) = check_of(v) {
+                rules.push(Rule {
+                    id: v.id.clone(),
+                    item: v.item.clone(),
+                    label: humanize(&v.item),
+                    kind: v.kind,
+                    check,
+                    message: v.message.clone(),
+                });
+            }
+        }
+        Self { rules }
+    }
+
     /// Validates canonical values (item name → JSON). Returns one error per failing item, in
     /// rule order.
     #[must_use]

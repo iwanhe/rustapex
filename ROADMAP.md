@@ -139,7 +139,8 @@ The acceptance criteria are covered by tests that run in CI:
 Carried forward:
 
 - an OpenAPI document for the platform API (NFR-013 covers application REST APIs only; #162);
-- writing and process endpoints (ADR-0032, #163), application-defined jobs and re-enqueueing dead
+- writing and process endpoints (ADR-0032, #163; done in schema 1.10, ADR-0048, job queueing with
+  #164), application-defined jobs and re-enqueueing dead
   jobs (ADR-0026, #164), separate read and write row policies with a Builder screen (ADR-0029,
   #165 done: read and write policies and operators in schema 1.9, ADR-0047, and the Builder's
   Security tab), webhook retention and rate limits (ADR-0028, #166).
