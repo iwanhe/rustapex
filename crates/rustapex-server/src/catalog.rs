@@ -192,6 +192,35 @@ pub async fn verify(
         );
     }
 
+    // Writing endpoints (E11-007): the table, key and written columns of a `write` process.
+    for e in def.rest_api.iter().flat_map(|a| &a.endpoints) {
+        let Some(rustapex_metadata::model::RestProcess::Write {
+            datasource,
+            schema,
+            table,
+            primary_key,
+            values,
+            ..
+        }) = &e.process
+        else {
+            continue;
+        };
+        let base = format!("/rest_api/endpoints[{}/v{}]/process", e.name, e.version);
+        let mut cols = vec![(format!("{base}/primary_key"), primary_key.clone())];
+        cols.extend(
+            values
+                .keys()
+                .map(|c| (format!("{base}/values/{c}"), c.clone())),
+        );
+        add(
+            datasource,
+            schema.as_deref(),
+            table,
+            format!("{base}/table"),
+            cols,
+        );
+    }
+
     // Row policies (E07-012): the table and columns they name, on every table they limit.
     let secret = |ds: &str| {
         def.datasources
@@ -330,7 +359,9 @@ async fn verify_queries(
             "/rest_api/endpoints[{}/v{}]/source/query",
             e.name, e.version
         );
-        let src = &e.source;
+        let Some(src) = &e.source else {
+            continue;
+        };
         if let Some(planned) = described(
             def,
             registry,

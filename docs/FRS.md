@@ -190,7 +190,9 @@ versioning (P1). **Status:** platform and runtime APIs ✅; generated CRUD API w
 session, application roles and row policies, audited writes, OpenAPI 3.1 per application at
 `/api/v1/rest/{app}/openapi.json`); custom endpoints ✅ (E11-002, ADR-0032: read-only queries
 with typed parameters bound by name, versioned as `/v{n}/{name}`, deprecation, in the OpenAPI
-document). Background jobs ✅
+document); writing and process endpoints ✅ (E11-007, ADR-0048: `post`, `put`, `delete` writing one
+record or submitting or cancelling an approval, with roles, validations, row policies and audit like
+a form submit). Background jobs ✅
 (E11-004, ADR-0026). A PostgreSQL queue claimed with `skip locked` under a lease runs each job
 exactly once across replicas while workers are up. It retries with exponential backoff and ends
 failing jobs as `dead` (audited). Schedules enqueue one job per slot. The `job_events` trail is

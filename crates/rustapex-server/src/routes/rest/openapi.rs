@@ -45,12 +45,17 @@ pub async fn document(state: &AppState, record: &PublishedApp) -> ApiResult<Valu
     }
     let mut endpoints = Vec::new();
     for e in def.rest_api.iter().flat_map(|a| &a.endpoints) {
+        let Some(source) = &e.source else {
+            // Writing endpoints (E11-007) return the record or the workflow outcome.
+            endpoints.push((e, Vec::new()));
+            continue;
+        };
         let planned = crate::queries::plan_for(
             state.datasources(),
             def,
             crate::queries::Binds::Endpoint(e),
-            &e.source.datasource,
-            &e.source.query,
+            &source.datasource,
+            &source.query,
             &[],
         )
         .await?;
@@ -285,6 +290,26 @@ pub fn build(
 
     for (e, columns) in endpoints {
         let schema_name = format!("{}V{}", pascal(&e.name), e.version);
+        if !e.method.is_get() {
+            let (path, item, schema) = writing_endpoint(e, &schema_name);
+            components = components.schema(format!("{schema_name}Parameters"), schema);
+            tags.push(
+                TagBuilder::new()
+                    .name(format!("{}_v{}", e.name, e.version))
+                    .description(Some(format!(
+                        "{}Writing endpoint, version {}. Roles: {}.",
+                        e.description
+                            .as_deref()
+                            .map(|d| format!("{d}. "))
+                            .unwrap_or_default(),
+                        e.version,
+                        e.authorization.roles.join(", ")
+                    )))
+                    .build(),
+            );
+            paths = paths.path(path, item);
+            continue;
+        }
         let mut row = ObjectBuilder::new().schema_type(Type::Object);
         for c in columns {
             // The database does not say whether a query column can be null.
@@ -388,6 +413,89 @@ pub fn build(
         ]))
         .tags(Some(tags))
         .build()
+}
+
+/// A writing endpoint (E11-007): its path, its operation and the schema of its parameters (the
+/// JSON body; a `delete` may also take them from the query string).
+fn writing_endpoint(e: &RestEndpoint, schema_name: &str) -> (String, PathItem, Schema) {
+    use rustapex_metadata::model::{RestMethod, RestProcess};
+    let mut params = ObjectBuilder::new()
+        .schema_type(Type::Object)
+        .additional_properties(Some(AdditionalProperties::FreeForm(false)));
+    for p in &e.parameters {
+        params = params.property(p.name.clone(), parameter_schema(p.kind));
+        if p.required {
+            params = params.required(p.name.clone());
+        }
+    }
+    let (method, code, text) = match (e.method, &e.process) {
+        (_, Some(RestProcess::Workflow { .. })) => (
+            HttpMethod::Post,
+            "200",
+            "The workflow instance after the action.",
+        ),
+        (RestMethod::Post, _) => (HttpMethod::Post, "201", "The record as stored."),
+        (RestMethod::Put, _) => (HttpMethod::Put, "200", "The record as stored."),
+        _ => (HttpMethod::Delete, "200", "The record as it was."),
+    };
+    let op = OperationBuilder::new()
+        .tag(format!("{}_v{}", e.name, e.version))
+        .operation_id(Some(format!("{}_v{}", e.name, e.version)))
+        .summary(Some(e.description.clone().unwrap_or_else(|| {
+            format!("Run {} (version {})", e.name, e.version)
+        })))
+        .deprecated(e.deprecated.then_some(utoipa::openapi::Deprecated::True))
+        .request_body(Some(
+            RequestBodyBuilder::new()
+                .required(Some(if e.method == RestMethod::Delete {
+                    Required::False
+                } else {
+                    Required::True
+                }))
+                .content(
+                    JSON,
+                    ContentBuilder::new()
+                        .schema(Some(Ref::from_schema_name(format!(
+                            "{schema_name}Parameters"
+                        ))))
+                        .build(),
+                )
+                .build(),
+        ))
+        .response(
+            code,
+            ResponseBuilder::new()
+                .description(text)
+                .content(
+                    JSON,
+                    ContentBuilder::new()
+                        .schema(Some(ObjectBuilder::new().schema_type(Type::Object)))
+                        .build(),
+                )
+                .build(),
+        )
+        .response("400", Ref::from_response_name("BadRequest"))
+        .response("401", Ref::from_response_name("Unauthorized"))
+        .response("403", Ref::from_response_name("Forbidden"))
+        .response("404", Ref::from_response_name("NotFound"))
+        .response("409", Ref::from_response_name("Conflict"))
+        .response(
+            "422",
+            ResponseBuilder::new()
+                .description("A parameter failed a validation; nothing was written.")
+                .content(
+                    JSON,
+                    ContentBuilder::new()
+                        .schema(Some(Ref::from_schema_name("Error")))
+                        .build(),
+                )
+                .build(),
+        );
+    (
+        format!("/v{}/{}", e.version, e.name),
+        PathItem::new(method, op.build()),
+        params.into(),
+    )
 }
 
 /// `{ items: [Row], page, page_size, has_more, total? }`.

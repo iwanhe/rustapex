@@ -37,7 +37,7 @@ Workspace
 ## Document
 
 ```yaml
-schema_version: "1.9"          # required, quoted; "1.0" to "1.8" are still accepted
+schema_version: "1.10"         # required, quoted; "1.0" to "1.9" are still accepted
 application: { … }             # required
 datasources: { name: { … } }   # optional
 pages: [ … ]                   # required, at least one
@@ -770,7 +770,7 @@ rest_api:
   key or order column outside `columns`, and `write_authorization` without a write operation.
   Resource names may not look like an endpoint version (`v1`).
 
-`rest_api.endpoints` adds custom read-only endpoints over a query
+`rest_api.endpoints` adds custom endpoints over a query
 ([ADR-0032](adr/0032-custom-rest-endpoints.md)), one per name and version:
 
 ```yaml
@@ -801,6 +801,54 @@ rest_api:
 - Publish checks that every bind names a parameter, and renders and describes the query as for
   reports.
 
+From schema **1.10** ([ADR-0048](adr/0048-writing-and-process-endpoints.md)) an endpoint can write:
+`method: post`, `put` or `delete` runs a `process` instead of a query. Its parameters come from a
+JSON object body (a `delete` may send them as the query string):
+
+```yaml
+rest_api:
+  endpoints:
+    - name: new_request                  # POST /api/v1/rest/{app}/v1/new_request
+      version: 1
+      method: post                       # post creates, put updates, delete deletes
+      parameters:
+        - { name: department, type: string, required: true }
+        - { name: amount, type: number, required: true }
+      validations:                       # as on a page; `item` names a parameter (422 on failure)
+        - { id: amount_positive, type: greater_than, item: amount, value: 0 }
+      process:
+        type: write
+        datasource: primary
+        table: purchase_requests
+        primary_key: id
+        # key: id                        # put and delete: the parameter with the record's key
+        values:                          # column ← parameter, fixed value or the caller's name
+          department: { parameter: department }
+          amount: { parameter: amount }
+          status: { value: DRAFT }
+          created_by: { username: true }
+      authorization: { roles: [APP_USER] }
+    - name: submit_request               # POST …/v1/submit_request {"id": 42, "note": "…"}
+      version: 1
+      method: post
+      parameters:
+        - { name: id, type: integer, required: true }
+        - { name: note, type: string }
+      process: { type: workflow, workflow: purchase_approval, action: submit, key: id, comment: note }
+      authorization: { roles: [APP_USER] }
+```
+
+- A `write` is a form submit over the listed columns: the endpoint's roles, required parameters and
+  `validations` first (nothing is written on `422`), then one transaction with row policies
+  (reading and writing) and the audit record. `post` answers `201` with the stored record, `put`
+  and `delete` `200`. A record outside the caller's rows is `404`; one they may read but not change,
+  or a write that would leave their rows, is `403` and audited as `row_denied`.
+- `workflow` submits a record for approval or cancels it, with the workflow panel's checks.
+- Unknown body members and values of the wrong type are refused with `400`. The primary key is
+  never written: `put` and `delete` name the record with `key`.
+- Queueing an application job from an endpoint comes with application jobs (#164).
+- Publish checks the table and every written column, and that the method fits the process.
+
 ## Validation pipeline
 
 1. **Parse** YAML or JSON (`Format::from_path`: `.json` → JSON, otherwise YAML).
@@ -815,7 +863,9 @@ rest_api:
    not reports, or in a dialect the datasource does not speak; SQL text that is not a single safe
    query; unknown bind variables; (schema 1.8) Oracle datasources in a document older than 1.8,
    or used by a form, editable grid, workflow, REST resource or REST endpoint; (schema 1.9)
-   `applies_to`, row condition operators and fixed values in a document older than 1.9; query lists in a 1.0 document or with other than two columns;
+   `applies_to`, row condition operators and fixed values in a document older than 1.9; (schema
+   1.10) writing endpoints in a document older than 1.10, or whose method, process, key, values or
+   validations do not fit; query lists in a 1.0 document or with other than two columns;
    list parents that are not items on the page, are listed twice, or make a list depend on itself; query builder filters
    with a missing or superfluous operand;
    table reports sorted by a column outside their `columns`; a `timezone` that is not an IANA
@@ -878,6 +928,7 @@ in the same way, schema **1.4** adds `rest_api` (resources and endpoints), and s
 `modal` regions, aggregate query builders and `themes`; its migration also resets a
 `settings.theme` other than `default`, which named nothing before (the look stays the same).
 Schema **1.7** adds `plugin` steps to dynamic actions, schema **1.8** Oracle datasources and
-schema **1.9** `applies_to`, `operator` and `values` in row policies; their migrations only rewrite
-`schema_version`. New applications from the Builder start at 1.9. TypeScript types for the web app are
+schema **1.9** `applies_to`, `operator` and `values` in row policies, and schema **1.10** writing
+REST endpoints; their migrations only rewrite `schema_version`. New applications from the Builder
+start at 1.10. TypeScript types for the web app are
 generated from the schema (`npm run gen:types`); CI fails when they are out of date.
