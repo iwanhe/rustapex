@@ -4,8 +4,8 @@ description: RustAPEX — metadata-driven application platform (server, web app,
 type: application
 # Released together with RustAPEX: version and appVersion always equal the release
 # (checked by scripts/release/prepare.sh).
-version: 0.6.0
-appVersion: "0.6.0"
+version: 0.7.0
+appVersion: "0.7.0"
 home: https://github.com/iwanhe/rustapex
 sources:
   - https://github.com/iwanhe/rustapex
