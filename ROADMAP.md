@@ -13,6 +13,7 @@ backlog in [`docs/FRS.md`](docs/FRS.md#product-backlog).
 | 0.4.0 | Enterprise essentials (Phase 3) ✅ |
 | 0.5.0 | Developer ecosystem, feature-complete MVP (Phase 4) ✅ |
 | 0.6.0 | AI & migration (Phase 5) ✅ |
+| 0.7.0 | Security, integration & jobs (items carried forward from Phase 3) ✅ |
 | 0.8.0 | Beta |
 | 1.0.0 | Stable platform |
 
@@ -315,6 +316,16 @@ Carried forward:
 - readable YAML exports and APEXlang as importer input; converting PL/SQL stays manual
   (ADR-0044, ADR-0045);
 - the Phase 4 items in the backlog (#183 to #186).
+
+## Security, Integration & Jobs ✅ `0.7.0`
+
+The items carried forward from Phase 3: read and write row policies with the Builder's Security tab
+(#165, ADR-0047), writing and process REST endpoints (#163, ADR-0048), application jobs, queueing
+dead jobs again and the Jobs screen (#164, ADR-0049), webhook delivery retention and rate limits
+(#166, ADR-0050). Metadata schema 1.9 to 1.11.
+
+Still in the backlog: the Phase 4 items (#183 to #186), the visual workflow designer (#78), rich
+text, calendar and map components (#79), the WASM plugin sandbox (#80) and OIDC / SSO (#82).
 
 ## MVP scope guard (release 0.5)
 

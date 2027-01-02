@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] — 2027-01-02 — Security, Integration & Jobs
+
 ### Added
 
 - Webhook delivery retention and rate limits (E11-008, #166, ADR-0050); no metadata schema change:
@@ -49,7 +51,7 @@ All notable changes to this project are documented here. The format follows
     writing (`404` / `403` + `row_denied` audit) and the audit record, like a form submit.
   - **`workflow`** submits a record for approval or cancels it, with the workflow panel's checks.
   - OpenAPI operations with request body schemas; publish checks the table and written columns.
-    Queueing application jobs follows with #164.
+    Endpoints queue application jobs too (#164, above).
 
 - Read and write row policies (E07-015, #165 part 1, ADR-0047), metadata schema 1.9:
   - **`applies_to`.** A row policy limits `read`, `write` or both (the default, as before). Users
@@ -66,6 +68,21 @@ All notable changes to this project are documented here. The format follows
   condition; user attribute names declared and removed (not while a policy uses one); users' values
   of the live version listed and set (`roles:manage`, audited, applied at the next request). Policy
   edits are draft edits with undo; a policy that needs schema 1.9 moves the draft there.
+
+### Changed
+
+- Metadata schema 1.11 is the latest version. `app migrate` produces it; documents of 1.0 to 1.8
+  stay valid, and a row policy without `applies_to` limits reading and writing as before.
+- Upgrading deletes old webhook history: finished deliveries not changed for 30 days are removed
+  by the first daily clean-up. Set `RUSTAPEX_WEBHOOK_RETENTION_DAYS` before the upgrade to keep
+  them longer.
+- Existing webhooks get the default limit of 60 requests per minute. Set `rate_limit_per_minute`
+  on a webhook, or `RUSTAPEX_WEBHOOK_RATE_LIMIT_PER_MINUTE`, when a receiver needs more.
+
+### Security
+
+- New permission and token scope `jobs:manage` (ADMIN only) to queue a dead job again. Tokens
+  created before this release do not have it.
 
 ## [0.6.0] — 2026-12-31 — AI & Migration (Phase 5)
 
@@ -915,7 +932,8 @@ All notable changes to this project are documented here. The format follows
 - Documentation: product vision, FRS, architecture, metadata schema, ERD, Page Designer, security,
   deployment, AI architecture, ADR-0001…0009.
 
-[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/iwanhe/rustapex/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.7.0
 [0.6.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.6.0
 [0.5.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.5.0
 [0.4.0]: https://github.com/iwanhe/rustapex/releases/tag/v0.4.0

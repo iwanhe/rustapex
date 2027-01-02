@@ -7,15 +7,14 @@ RustAPEX is a low-code / high-productivity platform inspired by Oracle APEX, red
 modern, open, database-agnostic and AI-ready architecture. Applications are **versioned,
 schema-validated metadata**; a single Rust runtime serves any number of them.
 
-> **Status: `0.6.0` — AI & Migration (Phase 5).** Applications are built in the browser
+> **Status: `0.7.0` — Security, Integration & Jobs.** Applications are built in the browser
 > (pages, menu, Page Designer, CRUD generator, publish and roll back) and run with sign-in, roles,
 > row policies, real PostgreSQL data, validation, LOVs, dynamic actions, approval workflows, audit
-> and a REST API, deployed from Git with environments, approval and rollback. Phase 5 added
-> read-only Oracle datasources for reports, charts, KPIs, cards and lists of values, AI drafts of
-> applications and pages (off by default, validated, never published), and migration from Oracle
-> APEX: an export analyzer with a migration report in five categories, an importer to a draft
-> that always validates, and a versioned JSON contract of the report for APEX2NEXT. The beta is
-> next ([roadmap](ROADMAP.md)). Not for production use yet.
+> and a REST API, deployed from Git with environments, approval and rollback. They can read Oracle
+> data, start from an Oracle APEX export, and be drafted with AI (off by default, never
+> published). 0.7.0 added separate read and write row policies with a Builder screen, REST
+> endpoints that write records and run approvals, scheduled application jobs, and webhook
+> retention and rate limits. The beta is next ([roadmap](ROADMAP.md)). Not for production use yet.
 
 ## What works today
 
@@ -29,9 +28,9 @@ schema-validated metadata**; a single Rust runtime serves any number of them.
 | Builder: applications, pages and menu, Page Designer (palette, canvas, tree, inspector, drag and drop, preview with data, undo/redo), CRUD generator with master-detail, revision diff, publish and rollback, behind sign-in | `apps/web` → `/builder`, `rustapex app generate`, [`docs/PAGE-DESIGNER.md`](docs/PAGE-DESIGNER.md) |
 | Users, sessions, CSRF, rate limits; platform and application roles; personal API tokens | `rustapex user …`, `rustapex token …`, [`docs/SECURITY.md`](docs/SECURITY.md) |
 | Approval workflows: submit, approve, reject, return, cancel, conditional and sequential routing, history, delegation and SLA, task inbox | `/apps/{slug}/inbox`, [`docs/adr/0024-workflow-engine.md`](docs/adr/0024-workflow-engine.md) |
-| Row policies, audit viewer, interactive reports (filters, column chooser, saved settings) | [`docs/adr/0029-row-policies.md`](docs/adr/0029-row-policies.md), `/builder/audit`, [`docs/adr/0030-interactive-reports.md`](docs/adr/0030-interactive-reports.md) |
-| Background jobs, approval emails, webhooks with SSRF protection | `rustapex server --job-workers`, [`docs/adr/0026-background-jobs.md`](docs/adr/0026-background-jobs.md), [`docs/adr/0028-webhooks-and-outbound-http.md`](docs/adr/0028-webhooks-and-outbound-http.md) |
-| REST API: generated resources and versioned custom endpoints, OpenAPI 3.1 per application | `/api/v1/rest/{slug}`, [`docs/METADATA-SCHEMA.md`](docs/METADATA-SCHEMA.md) |
+| Row policies for reading and writing with a Builder *Security* tab, audit viewer, interactive reports (filters, column chooser, saved settings) | [`docs/adr/0047-read-and-write-row-policies.md`](docs/adr/0047-read-and-write-row-policies.md), `/builder/audit`, [`docs/adr/0030-interactive-reports.md`](docs/adr/0030-interactive-reports.md) |
+| Background and scheduled application jobs with a Builder *Jobs* screen, approval emails, webhooks with SSRF protection, retention and rate limits | `rustapex server --job-workers`, `rustapex jobs`, [`docs/adr/0049-application-jobs.md`](docs/adr/0049-application-jobs.md), [`docs/adr/0028-webhooks-and-outbound-http.md`](docs/adr/0028-webhooks-and-outbound-http.md) |
+| REST API: generated resources and versioned custom endpoints that read, write, run approvals or queue jobs, OpenAPI 3.1 per application | `/api/v1/rest/{slug}`, [`docs/METADATA-SCHEMA.md`](docs/METADATA-SCHEMA.md) |
 | Deployment: schema migration chain, packages, environments, promotion with approval for production, rollback, reusable Git workflow | `rustapex app migrate`, `package`, `deploy`, `promote`, `approve`, [`examples/git-deploy`](examples/git-deploy), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
 | Releases: images on GHCR, CLI binaries, Helm chart, CycloneDX SBOMs, keyless signatures | [`docs/RELEASING.md`](docs/RELEASING.md), [`deploy/helm/rustapex`](deploy/helm/rustapex) |
 | Prometheus metrics, OpenTelemetry tracing, k6 benchmark, OpenAPI document of the platform API | `RUSTAPEX_METRICS_BIND`, [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/api/openapi.json`](docs/api/openapi.json) |

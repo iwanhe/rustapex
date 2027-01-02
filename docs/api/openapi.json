@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RustAPEX platform and runtime API",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "description": "The HTTP API of a RustAPEX server. Platform calls authenticate with a personal API token (`Authorization: Bearer rpx_…`, limited to its scopes) or a signed-in session; changes made with a session also send the session's CSRF token in `x-csrf-token`. Errors are JSON: `{\"error\": {\"code\", \"message\"}}`.",
     "license": {
       "name": "Apache-2.0",
